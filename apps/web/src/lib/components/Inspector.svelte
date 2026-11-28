@@ -3,6 +3,7 @@
   import { canPackage, describePart, lifecycleWarning, samePackage, sourcingMismatch, stockState } from '@4k7/parts';
   import { app, type InspectorTab } from '../app.svelte.ts';
   import { catalogueOf } from '../sourcing.ts';
+  import { SPEC_EMPTY, specTab } from '../specdoc.ts';
 
   interface ComponentInfo {
     refdes: string;
@@ -262,9 +263,13 @@
   const open = $derived(diags.filter((d) => !d.waivedBy));
   const waived = $derived(diags.filter((d) => d.waivedBy));
 
+  // the spec of the design as it is (the working copy's get_spec; docs/design/spec.md §7), read-only for now
+  const spec = $derived(specTab(app.k?.spec));
+
   const tabs: { id: InspectorTab; label: string }[] = [
     { id: 'issues', label: 'Issues' },
     { id: 'ledger', label: 'Ledger' },
+    { id: 'spec', label: 'Spec' },
     { id: 'history', label: 'History' },
     { id: 'sel', label: 'Selection' },
   ];
@@ -272,6 +277,7 @@
   function count(t: InspectorTab): string {
     if (t === 'issues') return String(open.length);
     if (t === 'ledger') return String(app.k?.ledger.length ?? 0);
+    if (t === 'spec') return spec ? String(spec.rows.length) : '';
     return '';
   }
 
@@ -349,6 +355,29 @@
           </li>
         {/each}
       </ul>
+    {:else if app.tab === 'spec'}
+      {#if !spec}
+        <div class="empty">{SPEC_EMPTY}</div>
+      {:else}
+        <div class="foot" class:spec-bad={spec.rows.some((r) => r.bad)}>{spec.counts}</div>
+        <ul class="rows">
+          {#each spec.rows as r (r.id)}
+            <li>
+              <details class="row">
+                <summary class="r">
+                  <span class="grow trunc">{r.text}</span>
+                  {#each r.boards as b (b)}<span class="tag">{b}</span>{/each}
+                  <span class="tag" class:err={r.bad} class:warn={r.status.startsWith('unverified')} class:ok={r.status.startsWith('verified')}>{r.status}</span>
+                </summary>
+                <div class="more">
+                  {#each r.how as v, i (i)}<div>{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
+                  {#if !r.how.length}<div class="muted">No verifier yet.</div>{/if}
+                </div>
+              </details>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     {:else if app.tab === 'history'}
       <div class="foot"><button class="btn" disabled={!app.k?.canUndo || !!app.k?.proposal} onclick={() => app.undo()}>Undo last</button></div>
       {#if app.k?.proposal}
@@ -523,6 +552,7 @@
 
 <style>
   .insp { height: 100%; }
+  .spec-bad, .spec-fails { color: var(--err); }
   .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; height: 32px; padding: 0 4px; }
   .tabs button { border: 0; background: transparent; padding: 0 8px; font-size: 12px; color: var(--txt-3); border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 4px; }
   .tabs button[aria-selected="true"] { color: var(--txt); border-bottom-color: var(--accent); font-weight: 600; }

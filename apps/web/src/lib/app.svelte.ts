@@ -125,7 +125,7 @@ const portFromAddress = Number(new URLSearchParams(location.search).get('port'))
 const DISK_RETRY_MS = 4000;
 
 export type View = 'sch' | 'lay' | 'enc' | 'parts' | 'tools' | 'set';
-export type InspectorTab = 'issues' | 'ledger' | 'history' | 'sel';
+export type InspectorTab = 'issues' | 'ledger' | 'spec' | 'history' | 'sel';
 
 export type { ChatFile, ChatItem, Segment } from '@4k7/schema';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpecAnswer } from '@4k7/schema';
-import { specHtml, specLine } from '../src/lib/specdoc.ts';
+import { SPEC_EMPTY, specHtml, specLine, specTab } from '../src/lib/specdoc.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
 type Item = SpecAnswer['items'][number];
@@ -121,5 +121,49 @@ describe('changeset card: spec line', () => {
     ] }, 'user');
     expect(r.status).toBe('ok');
     expect(specLine(k.state().spec, 'The LED stays: the user decides')).toEqual({ counts: 'Spec: 1 of 2 verified · 1 violated', violated: ['The LED board has no LED'], open: 'The LED stays: the user decides' });
+  });
+});
+
+describe('inspector: Spec tab', () => {
+  it('has the counts of the card line and a row per item, violated first', () => {
+    const tab = specTab(answer)!;
+    expect(tab.counts).toBe(specLine(answer, null)!.counts);
+    expect(tab.rows.map((r) => [r.text, r.status])).toEqual([
+      ['Board at most 50 mm wide', 'violated'],
+      ['Input is 5 V <from USB> & nothing else', 'unverified · assumed'],
+      ['Fits the old case', 'unverified'],
+      ['No electrolytic capacitors', 'waived'],
+      ['USB-C input', 'verified'],
+    ]);
+    expect(tab.rows[0]!.bad).toBe(true);
+    expect(tab.rows.slice(1).every((r) => !r.bad)).toBe(true);
+  });
+
+  it('says how each item was verified, in plain text', () => {
+    const how = (text: string) => specTab(answer)!.rows.find((r) => r.text === text)!.how;
+    expect(how('USB-C input')).toEqual([{ text: 'Part: a fitted connector with pins CC1 and CC2', result: 'holds', why: 'J1: 1 fitted connector that has pins CC1 and CC2' }]);
+    expect(how('Board at most 50 mm wide')[0]).toMatchObject({ text: 'Measure: board width at most 50 mm', result: 'fails', why: 'the board is 62 mm wide' });
+    expect(how('Input is 5 V <from USB> & nothing else')[0]!.text).toBe('Check: DRC.TRACK_CURRENT finds nothing on net:+5V');
+    expect(how('Fits the old case')).toEqual([]);
+  });
+
+  it('is null without a spec, and the tab says so', () => {
+    expect(specTab(null)).toBeNull();
+    expect(specTab({ counts: { verified: 0, violated: 0, unverified: 0, waived: 0, assumed: 0 }, items: [] })).toBeNull();
+    expect(SPEC_EMPTY).toBe('No spec yet. The agent writes one with specify.');
+  });
+
+  it("names the board of an item about the second board of a real spec", () => {
+    const k = twoBoards();
+    const r = k.transact({ summary: 'spec', ops: [
+      { op: 'specify', text: 'The LED board has no LED', verify: [{ kind: 'part', category: 'led', board: 'LED board', min: 0, max: 0 }] },
+      { op: 'specify', text: 'At most 200 parts', verify: [{ kind: 'measure', of: 'parts.fitted', max: 200 }] },
+    ] }, 'user');
+    expect(r.status).toBe('ok');
+    const tab = specTab(k.state().spec)!;
+    expect(tab.counts).toBe('Spec: 1 of 2 verified · 1 violated');
+    expect(tab.rows[0]).toMatchObject({ text: 'The LED board has no LED', status: 'violated', bad: true, boards: ['LED board'] });
+    expect(tab.rows[0]!.how[0]!.text).toBe('Part: a fitted led on board LED board, none fitted');
+    expect(tab.rows[1]).toMatchObject({ text: 'At most 200 parts', status: 'verified', boards: [] });
   });
 });
