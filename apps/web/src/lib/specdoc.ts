@@ -4,9 +4,9 @@
  * verifier's check or measure with its result and why). Unverified and assumed items are printed as
  * such, never as passing. The spec comes from the kernel (get_spec); see docs/design/spec.md §7.
  */
-import type { SpecAnswer, SpecVerifierResult } from '@4k7/schema';
+import type { SpecAnswer, SpecStatus, SpecVerifierResult } from '@4k7/schema';
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 const MEASURE: Record<string, [string, string]> = {
@@ -21,8 +21,9 @@ const MEASURE: Record<string, [string, string]> = {
 const range = (min: number | undefined, max: number | undefined, unit: string) =>
   min !== undefined && max !== undefined ? (min === max ? `${min}${unit}` : `${min} to ${max}${unit}`) : min !== undefined ? `at least ${min}${unit}` : `at most ${max}${unit}`;
 
-/** What a verifier looks at, in words (HTML). */
-function verifierText(v: SpecVerifierResult): string {
+/** What a verifier looks at, in words: HTML, or plain text for the Spec tab. */
+function verifierText(v: SpecVerifierResult, plain = false): string {
+  const esc = plain ? (s: string) => s : escHtml;
   const on = 'board' in v && v.board !== undefined ? ` on board ${esc(v.board)}` : '';
   switch (v.kind) {
     case 'part': {
@@ -37,7 +38,7 @@ function verifierText(v: SpecVerifierResult): string {
       return `Measure: ${name}${v.net !== undefined ? ` of ${esc(v.net)}` : ''}${on} ${range(v.min, v.max, unit)}`;
     }
     case 'check':
-      return `Check: <span class="mono">${esc(v.code)}</span> finds nothing${v.entities?.length ? ` on ${esc(list(v.entities))}` : ''}`;
+      return `Check: ${plain ? v.code : `<span class="mono">${esc(v.code)}</span>`} finds nothing${v.entities?.length ? ` on ${esc(list(v.entities))}` : ''}`;
     case 'manual':
       return `Checked by hand${v.note ? ` (${esc(v.note)})` : ''}${v.done ? '' : ', not ticked yet'}`;
   }
@@ -50,9 +51,9 @@ export function specHtml(spec: SpecAnswer | null): string | null {
     const status = it.status === 'violated' ? `<b style="color:#b91c1c">violated</b>` : it.status;
     const assumed = it.assumed ? `<br><span class="muted">assumed, not confirmed</span>` : '';
     const how = it.verify.length
-      ? it.verify.map((v) => `${verifierText(v)} → ${v.result}: ${esc(v.why)}`).join('<br>')
+      ? it.verify.map((v) => `${verifierText(v)} → ${v.result}: ${escHtml(v.why)}`).join('<br>')
       : '<span class="muted">no verifier yet</span>';
-    return `<tr><td>${esc(it.text)}</td><td>${status}${assumed}</td><td>${how}</td></tr>`;
+    return `<tr><td>${escHtml(it.text)}</td><td>${status}${assumed}</td><td>${how}</td></tr>`;
   });
   return (
     `<p>What the design must do, and how each item was checked against the design as it is. An unverified item has not been shown to hold; an assumed one was decided by the AI where the brief left it open and has not been confirmed.</p>` +
@@ -83,4 +84,44 @@ export function specLine(spec: SpecAnswer | null | undefined, specOpen: string |
     violated: spec.items.filter((it) => it.status === 'violated').map((it) => it.text),
     open: specOpen?.trim() || null,
   };
+}
+
+/** The Spec tab's text when the design has no spec. */
+export const SPEC_EMPTY = 'No spec yet. The agent writes one with specify.';
+
+/** One row of the inspector's Spec tab (plain text; the tab renders it). */
+export interface SpecRow {
+  id: string;
+  text: string;
+  /** The status word, with `· assumed` where the agent wrote it and the user has not confirmed it. */
+  status: string;
+  /** Violated: shown first and in red. */
+  bad: boolean;
+  /** The boards the item's verifiers name (a design of several boards). */
+  boards: string[];
+  /** Each verifier in words, with its result and why. */
+  how: { text: string; result: SpecVerifierResult['result']; why: string }[];
+}
+
+const ORDER: Record<SpecStatus, number> = { violated: 0, unverified: 1, waived: 2, verified: 3 };
+
+/**
+ * The inspector's Spec tab, read-only: the card's counts line, then a row per item, violated first, then
+ * unverified, waived and verified. Null when the design has no spec. See docs/design/spec.md §7.
+ */
+export function specTab(spec: SpecAnswer | null | undefined): { counts: string; rows: SpecRow[] } | null {
+  const line = specLine(spec, null);
+  if (!spec || !line) return null;
+  const rows = spec.items
+    .map((it, i) => ({ it, i }))
+    .sort((a, b) => ORDER[a.it.status] - ORDER[b.it.status] || a.i - b.i)
+    .map(({ it }): SpecRow => ({
+      id: it.id,
+      text: it.text,
+      status: it.assumed ? `${it.status} · assumed` : it.status,
+      bad: it.status === 'violated',
+      boards: [...new Set(it.verify.flatMap((v) => ('board' in v && v.board !== undefined ? [v.board] : [])))],
+      how: it.verify.map((v) => ({ text: verifierText(v, true), result: v.result, why: v.why })),
+    }));
+  return { counts: line.counts, rows };
 }

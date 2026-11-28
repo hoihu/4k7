@@ -272,6 +272,11 @@ does not have, or listed that nothing reports. The [scorecard](scorecard.md) use
   item with its status, its text and "assumed" where it is. A row opens to the verifiers, each with its
   result and why. The user adds an item (text only: it starts unverified, and the agent gives it verifiers
   on its next turn), edits the text, ticks a manual verifier, confirms an assumption, removes an item.
+  Built, read-only (the user's edits come next): `specTab` in `apps/web/src/lib/specdoc.ts`, from the working
+  copy's `get_spec` (`KernelState.spec`), so it follows every change. The card's counts line on top; the rows
+  violated first, then unverified, waived, verified (in the spec's order within each), the status word with
+  `· assumed` beside it, the boards the verifiers name; a row opens to each verifier in the design document's
+  words with its result and why. A design without a spec: "No spec yet. The agent writes one with specify."
 - **The changeset card** (built): §5.
 - **The design document** (built: `apps/web/src/lib/specdoc.ts`): a Spec section after the description (the
   overview and the functional blocks), one row per item: its text, its status, "assumed, not confirmed" where
@@ -354,5 +359,5 @@ uses is dropped at the design's first transaction, so the agent must add the con
    design without a spec is untouched; `test:derived`.
 2. **Agent.** The `spec_open` gate in the app and in the headless server, the context lines, the guide
    text, `EvalTask.expect.spec` and the two tasks. `ai-loop.md`.
-3. **App.** The Spec tab, the changeset line (built), the table in the design document (built), the user's own edits.
+3. **App.** The Spec tab (built, read-only), the changeset line (built), the table in the design document (built), the user's own edits.
    `ui.md`, CHANGELOG.
