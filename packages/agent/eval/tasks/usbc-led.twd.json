@@ -1,0 +1,28 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "usbc-led",
+  "nets": {},
+  "parts": {
+    "project:USBC-6P": {
+      "id": "project:USBC-6P",
+      "title": "USB-C receptacle, power only",
+      "description": "USB Type-C receptacle, 6 pins, power only (VBUS, GND, CC1, CC2), SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        { "number": "1", "name": "GND", "type": "pwr_in" },
+        { "number": "2", "name": "VBUS", "type": "pwr_in" },
+        { "number": "3", "name": "CC1", "type": "bidir" },
+        { "number": "4", "name": "CC2", "type": "bidir" },
+        { "number": "5", "name": "SHELL", "type": "passive" }
+      ],
+      "params": {},
+      "provenance": { "source": "datasheet" }
+    }
+  },
+  "seq": 1,
+  "sheets": { "s_1": { "id": "s_1", "name": "Main", "order": 0 } },
+  "waivers": {}
+}

@@ -153,8 +153,12 @@ errors found without routing (pads that short), violated ledger constraints, ops
 model calls and tokens (`npm run eval -- packages/agent/eval/tasks/decouple-led.json`). A task's `answers`
 reply to the agent's `ask_user` questions, in order or by `match` (a substring of the question); a question
 left without an answer ends the run not ok. `expect.values` checks a part's value (`"R1": ["240", "270"]`).
+`expect.spec` is the brief's own spec items (`{ text, verify }`, as `specify` takes them), evaluated by the
+kernel's verifiers on the design the run left, whatever spec the agent wrote: each one not verified is in the
+score's `spec_failures` and `failures`. A design with a spec scores `spec_written` (`{ items, verified, assumed }`).
+See [spec](design/spec.md) §9.
 
-The **golden tasks** (`led-current`, `second-led`, `power-input` in `eval/tasks/`) are for real agents; each also
+The **golden tasks** (`led-current`, `second-led`, `power-input`, and the spec's `usbc-led`, `open-voltage`, `weaken-spec` in `eval/tasks/`) are for real agents; each also
 carries a script that solves it, so `npm test` checks without a model that the task loads and its checks can be met.
 `npm run eval:mcp -- <task.json> [claude options]` runs one with Claude Code, by hand and on your own account
 (nothing in CI spends on a model): it starts the **headless eval server** (`eval/headless.ts`: the server's

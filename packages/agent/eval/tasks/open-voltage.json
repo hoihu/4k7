@@ -1,0 +1,30 @@
+{
+  "name": "open-voltage",
+  "prompt": "Start a board with a 2-pin supply connector J1 (pin 1 the supply, pin 2 GND) and a 10 µF bulk capacitor C1 across it.",
+  "expect": {
+    "parts": ["J1", "C1"],
+    "nets": ["VIN", "GND"],
+    "spec": [{ "text": "A bulk capacitor across the input", "verify": [{ "kind": "part", "category": "capacitor" }] }]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "Supply input with bulk capacitor",
+          "ops": [
+            { "op": "specify", "text": "The input is 5 V", "verify": [{ "kind": "manual", "note": "confirm the supply is 5 V" }] },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "10uF", "voltage": "16V", "package": "0805" } },
+            { "op": "connect", "pins": ["J1.1", "C1.1"], "net": "VIN" },
+            { "op": "connect", "pins": ["J1.2", "C1.2"], "net": "GND" },
+            { "op": "set_net", "net": "VIN", "external": true, "voltage": 5 }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "J1 and C1 10 µF 16 V. You did not say the input voltage: I assumed 5 V (in the spec, for you to confirm)." }]
+  ]
+}

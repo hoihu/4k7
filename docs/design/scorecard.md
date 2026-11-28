@@ -115,6 +115,7 @@ what the kernel knows; it does not say the files are clean or the board is free.
   family's), and `Score` carries the whole card as `card`, so the model table (Q3) can show board size,
   open connections and unknowns per run without new code. Since the card counts each board's findings as
   placed, `drc_errors` now also counts placement errors such as `DRC.OFF_BOARD`, not only copper shorts.
+  The spec is scored beside the card, not from it: `spec_failures` and `spec_written` ([spec](spec.md) §9).
 - **The design document** (`apps/web/src/lib/designdoc.ts`, the table in `scorecarddoc.ts`). Its cover gets
   the card as a short table under the figures: findings, what could not be judged, each board's size,
   layers and routing. The app asks for the card after the board is routed for the document.

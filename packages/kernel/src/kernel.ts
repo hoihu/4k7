@@ -49,6 +49,8 @@ import {
   COPPER_ORDER,
   type SymbolView,
   type SpecAnswer,
+  type SpecItem,
+  type SpecVerifier,
 } from '@4k7/schema';
 import { packageChoice, packageOf, packageOptions, searchParts } from '@4k7/parts';
 import { applyOp } from './apply.ts';
@@ -60,7 +62,8 @@ import { cableLengths, stackCollisions } from './stackfit.ts';
 import { computeHunks, mergeHunks } from './diff.ts';
 import { RejectError, applyWaivers, cardOf, clone, closest, componentsSorted, findComponent, findNet, gcNets, gcParts, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, valueOf, workCopy } from './doc.ts';
 import { Memo, drawingInputs, specInputs } from './derive.ts';
-import { evaluateSpec, specFacts, statusLine, type SpecResult } from './spec.ts';
+import { evaluateSpec, specFacts, statusLine, type SpecFacts, type SpecResult } from './spec.ts';
+import { specify } from './specops.ts';
 import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
@@ -295,13 +298,48 @@ export class Kernel {
   /** The spec's status and findings, or null when the design has no spec. See docs/design/spec.md. */
   private specOf(d: Design): SpecResult | null {
     if (!d.spec) return null;
-    const stack = Object.values(d.spec).some((it) => it.verify.some((v) => v.kind === 'check' && v.code.startsWith('ASM.')));
-    const facts = specFacts(d, {
+    const facts = this.specFactsOf(d, d.spec);
+    return specResults.get(specInputs(d, facts), () => evaluateSpec(d.spec!, d.waivers, facts));
+  }
+
+  /** What the verifiers of `spec` read on `d` (spec.ts), whether or not `spec` is the design's own. */
+  private specFactsOf(d: Design, spec: Record<string, SpecItem>): SpecFacts {
+    const stack = Object.values(spec).some((it) => it.verify.some((v) => v.kind === 'check' && v.code.startsWith('ASM.')));
+    return specFacts(spec === d.spec ? d : { ...d, spec }, {
       findings: () => [...this.analyse(d).diagnostics, ...(stack ? this.assemblyChecks(d) : [])],
       placed: (id) => placedOf(this.focus(d, id)),
       routed: (id) => this.routedFor(d, id),
     });
-    return specResults.get(specInputs(d, facts), () => evaluateSpec(d.spec!, d.waivers, facts));
+  }
+
+  /**
+   * Spec items that are not the design's, given as specify gives them (nets, boards and parts by name),
+   * evaluated on the working copy as its own items would be, without its waivers: the eval's expected
+   * items, held against the design whatever spec the agent wrote (docs/design/spec.md §9). An item the
+   * design cannot take (a net or board it does not have, a verifier specify refuses) comes back with
+   * status 'rejected' and the rejection's message.
+   */
+  checkSpec(items: { text: string; verify: SpecVerifier[] }[]): { text: string; status: SpecAnswer['items'][number]['status'] | 'rejected'; why?: string }[] {
+    const d = this.draft;
+    // specify stores the items (names to ids, its checks) on a scratch copy of the design
+    const scratch = clone(d);
+    delete scratch.spec;
+    const ids = items.map((it) => {
+      try {
+        return { id: specify(scratch, { op: 'specify', text: it.text, verify: it.verify }, 'user').ids![0]! };
+      } catch (e) {
+        if (e instanceof RejectError) return { why: e.rejection.message };
+        throw e;
+      }
+    });
+    const answer = scratch.spec ? evaluateSpec(scratch.spec, {}, this.specFactsOf(d, scratch.spec)).answer : undefined;
+    return items.map((it, i) => {
+      const r = ids[i]!;
+      if (!('id' in r)) return { text: it.text, status: 'rejected', why: r.why };
+      const a = answer!.items.find((x) => x.id === r.id)!;
+      const why = a.verify.find((v) => v.result === 'fails') ?? a.verify.find((v) => v.result === 'unknown');
+      return { text: it.text, status: a.status, ...(a.status !== 'verified' ? { why: why?.why ?? 'nothing verifies it' } : {}) };
+    });
   }
 
   /**
