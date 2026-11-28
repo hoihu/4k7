@@ -25,9 +25,11 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    message that produced it, and (b) as a slim floating bar on the canvas. When there's nothing to
    review, it takes zero space.
 3. **One inspector, tabbed.** Issues · Ledger · Spec · History · Selection share one 280 px column in the
-   schematic, and one closable drawer in layout. The Spec tab (read-only for now) has the spec's counts
-   on top and one row per item, violated first, with its status and the boards it names; a row opens to
-   how each verifier came out ([spec](spec.md) §7).
+   schematic, and one closable drawer in layout. The Spec tab has the spec's counts on top and one row
+   per item, violated first, with its status and the boards it names; a row opens to how each verifier came
+   out ([spec](spec.md) §7). The user adds an item (a field on top), changes its text (in the opened row)
+   and removes it (its ✕), each a user edit through `specify` / `remove_spec` like any other: undoable, in
+   History.
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
