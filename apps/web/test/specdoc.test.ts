@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import type { SpecAnswer } from '@4k7/schema';
+import { specHtml } from '../src/lib/specdoc.ts';
+import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
+
+type Item = SpecAnswer['items'][number];
+const user = { type: 'user' as const };
+const items: Item[] = [
+  {
+    id: 'q_1',
+    text: 'USB-C input',
+    source: user,
+    assumed: false,
+    status: 'verified',
+    verify: [{ kind: 'part', category: 'connector', pins: ['CC1', 'CC2'], result: 'holds', why: 'J1: 1 fitted connector that has pins CC1 and CC2' }],
+  },
+  {
+    id: 'q_2',
+    text: 'Board at most 50 mm wide',
+    source: user,
+    assumed: false,
+    status: 'violated',
+    verify: [{ kind: 'measure', of: 'board.width_mm', max: 50, result: 'fails', why: 'the board is 62 mm wide' }],
+  },
+  {
+    id: 'q_3',
+    text: 'Input is 5 V <from USB> & nothing else',
+    source: { type: 'agent' },
+    assumed: true,
+    status: 'unverified',
+    verify: [{ kind: 'check', code: 'DRC.TRACK_CURRENT', entities: ['net:+5V'], result: 'unknown', why: 'the board is not routed for its placement' }],
+  },
+  {
+    id: 'q_4',
+    text: 'No electrolytic capacitors',
+    source: user,
+    assumed: false,
+    status: 'waived',
+    verify: [{ kind: 'part', text: ['electrolytic'], min: 0, max: 0, result: 'fails', why: 'C3 is a fitted part that matches "electrolytic": none may be' }],
+  },
+  { id: 'q_5', text: 'Fits the old case', source: user, assumed: false, status: 'unverified', verify: [] },
+];
+const answer: SpecAnswer = { counts: { verified: 1, violated: 1, unverified: 2, waived: 1, assumed: 1 }, items };
+const row = (html: string, text: string) => html.split('<tr>').find((r) => r.includes(text))!;
+
+describe('design document: spec section', () => {
+  it('has a row per item with its status and how it was verified', () => {
+    const html = specHtml(answer)!;
+    expect(html).toContain('<th>Item</th><th>Status</th><th>How it was verified</th>');
+    expect(row(html, 'USB-C input')).toContain('verified');
+    expect(row(html, 'USB-C input')).toContain('a fitted connector with pins CC1 and CC2');
+    expect(row(html, 'USB-C input')).toContain('holds: J1: 1 fitted connector');
+    expect(row(html, '50 mm wide')).toContain('violated');
+    expect(row(html, '50 mm wide')).toContain('board width at most 50 mm');
+    expect(row(html, '50 mm wide')).toContain('fails: the board is 62 mm wide');
+    expect(row(html, 'electrolytic capacitors')).toContain('waived');
+    expect(row(html, 'electrolytic capacitors')).toContain('none fitted');
+  });
+
+  it('prints unverified and assumed items as such, never as passing', () => {
+    const html = specHtml(answer)!;
+    const assumed = row(html, 'Input is 5 V');
+    expect(assumed).toContain('unverified');
+    expect(assumed).not.toMatch(/>verified</);
+    expect(assumed).toContain('assumed');
+    expect(assumed).toContain('<span class="mono">DRC.TRACK_CURRENT</span> finds nothing on net:+5V');
+    expect(assumed).toContain('unknown: the board is not routed');
+    expect(row(html, 'old case')).toContain('unverified');
+    expect(row(html, 'old case')).toContain('no verifier yet');
+    expect(row(html, 'USB-C input')).not.toContain('assumed');
+  });
+
+  it('escapes the text', () => {
+    const html = specHtml(answer)!;
+    expect(html).toContain('Input is 5 V &lt;from USB&gt; &amp; nothing else');
+    expect(html).not.toContain('<from USB>');
+  });
+
+  it('is left out without a spec', () => {
+    expect(specHtml(null)).toBeNull();
+    expect(specHtml({ counts: { verified: 0, violated: 0, unverified: 0, waived: 0, assumed: 0 }, items: [] })).toBeNull();
+  });
+
+  it('shows a real spec of a design of two boards, an item about the second board', () => {
+    const k = twoBoards();
+    const r = k.transact({ summary: 'spec', ops: [{ op: 'specify', text: 'The LED board has an LED', verify: [{ kind: 'part', category: 'led', board: 'LED board' }] }] }, 'user');
+    expect(r.status).toBe('ok');
+    const html = specHtml(k.state().spec)!;
+    const led = row(html, 'The LED board has an LED');
+    expect(led).toContain('a fitted led on board LED board');
+    expect(led).toContain('holds: D2');
+    expect(led).toMatch(/>verified</);
+  });
+});

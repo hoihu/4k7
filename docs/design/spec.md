@@ -270,8 +270,12 @@ does not have, or listed that nothing reports. The [scorecard](scorecard.md) use
   result and why. The user adds an item (text only: it starts unverified, and the agent gives it verifiers
   on its next turn), edits the text, ticks a manual verifier, confirms an assumption, removes an item.
 - **The changeset card**: §5.
-- **The design document**: a table after the description: item, status, how it was verified (the check or
-  measure in words). Unverified and assumed items are printed as such.
+- **The design document** (built: `apps/web/src/lib/specdoc.ts`): a Spec section after the description (the
+  overview and the functional blocks), one row per item: its text, its status, "assumed, not confirmed" where
+  it is, and how it was verified: each verifier in words (`Measure: board width at most 50 mm`, `Check:
+  ERC.X finds nothing on U1`) with its result and why. Unverified and assumed items are printed as such; an
+  item without a verifier says so. The app reads `get_spec` after routing the board, as it reads the
+  scorecard; a design without a spec has no section.
 - **The agent's context** (`formatDesignContext` in `packages/agent/src/prompt.ts`): after the diagnostics, a
   line `spec: 9 items, 7 verified, 1 violated, 1 unverified, 2 assumed` (with `1 waived` before `assumed`
   when there are waived items) and one line per item that is not verified: its id, text and why. The
@@ -347,5 +351,5 @@ uses is dropped at the design's first transaction, so the agent must add the con
    design without a spec is untouched; `test:derived`.
 2. **Agent.** The `spec_open` gate in the app and in the headless server, the context lines, the guide
    text, `EvalTask.expect.spec` and the two tasks. `ai-loop.md`.
-3. **App.** The Spec tab, the changeset line, the table in the design document, the user's own edits.
+3. **App.** The Spec tab, the changeset line, the table in the design document (built), the user's own edits.
    `ui.md`, CHANGELOG.
