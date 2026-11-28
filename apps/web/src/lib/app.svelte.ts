@@ -179,6 +179,8 @@ class AppState {
   private turnView: ViewInfo | null = null;
   sheet = $state(0);
   hunkOff = $state<Record<string, boolean>>({});
+  /** The spec_open text of each proposing chat item (by id), shown on its changeset card while it is pending; not saved. */
+  specOpen = $state<Record<number, string>>({});
   hoverHunk = $state<string | null>(null);
   showDiff = $state(true);
   chatOpen = $state(true);
@@ -409,6 +411,7 @@ class AppState {
     this.agent.reset();
     this.chat = [];
     this.hunkOff = {};
+    this.specOpen = {};
     this.rememberProject(id);
     await this.ingest.adoptParts(design).catch(() => {});
     await this.refresh();
@@ -1569,6 +1572,8 @@ class AppState {
         it.segments.push({ type: 'text', text: args.data.summary + (args.data.message ? `\n${args.data.message}` : '') + (args.data.open_connections ? `\nOpen connections: ${args.data.open_connections}` : '') + (args.data.enclosure_findings ? `\nEnclosure: ${args.data.enclosure_findings}` : '') + (args.data.spec_open ? `\nSpec open: ${args.data.spec_open}` : '') });
         if (this.agentRun?.item !== it) it.status = 'done';
         it.changeset = { state: 'pending' };
+        if (args.data.spec_open?.trim()) this.specOpen[it.id] = args.data.spec_open;
+        else delete this.specOpen[it.id];
         this.conversationChanged();
         if (this.settings.mode === 'auto') {
           await this.accept();

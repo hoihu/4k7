@@ -1,11 +1,14 @@
 <script lang="ts">
   import { app, type ChatItem } from '../app.svelte.ts';
+  import { specLine } from '../specdoc.ts';
 
   /** `readonly`: a message of an earlier conversation, never the live proposal. */
   let { item, readonly = false }: { item: ChatItem; readonly?: boolean } = $props();
 
   const live = $derived(!readonly && item.changeset?.state === 'pending' ? app.k?.proposal ?? null : null);
   const delta = $derived(live ? { e: live.after.errors - live.before.errors, w: live.after.warnings - live.before.warnings } : null);
+  // the spec of the design after the changeset (docs/design/spec.md §5); none: no line
+  const spec = $derived(live ? specLine(app.k?.spec, app.specOpen[item.id]) : null);
   const sign = (n: number) => (n > 0 ? `+${n}` : String(n));
 </script>
 
@@ -37,6 +40,13 @@
           </li>
         {/each}
       </ul>
+      {#if spec}
+        <div class="spec" class:bad={spec.violated.length > 0}>
+          <div>{spec.counts}</div>
+          {#each spec.violated as v (v)}<div class="v">✕ {v}</div>{/each}
+          {#if spec.open}<div class="o">{spec.open}</div>{/if}
+        </div>
+      {/if}
       <div class="cs-f">
         <button class="btn pri" onclick={() => app.accept()} disabled={app.running || app.acceptedCount === 0}>Accept {app.acceptedCount}</button>
         <button class="btn" onclick={() => app.reject()} disabled={app.running}>Reject</button>
@@ -60,5 +70,9 @@
   .yn button { border: 0; background: transparent; padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--txt-3); }
   .yn button[aria-pressed="true"].y { background: var(--ok-soft); color: var(--ok); }
   .yn button[aria-pressed="true"].n { background: var(--err-soft); color: var(--err); }
+  .spec { padding: 4px 8px; border-top: 1px solid var(--line); font-size: 11px; color: var(--txt-2); }
+  .spec.bad > div:first-child { color: var(--err); }
+  .spec .v { color: var(--err); padding-left: 8px; }
+  .spec .o { color: var(--txt-3); white-space: pre-wrap; }
   .cs-f { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-top: 1px solid var(--line); }
 </style>

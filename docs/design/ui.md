@@ -57,7 +57,10 @@ Screen space belongs to the design. Chrome has to earn its pixels.
 - **Hints:** suggestions under the composer and in the Selection tab become ledger entries after
   confirmation (shown as dashed chips in the chat).
 - **Review:** ✓/✕ per change, and hovering highlights the change on the canvas. Accept/Reject in the
-  card or in the canvas bar. The diff overlay can be toggled.
+  card or in the canvas bar. The diff overlay can be toggled. Where the design after the changeset has a
+  spec, the card has a spec line above its buttons: `Spec: 7 of 9 verified · 1 violated · 2 assumed`, each
+  violated item by name, and the agent's `spec_open` text (`specLine` in `apps/web/src/lib/specdoc.ts`;
+  [spec](spec.md) §5).
 - **Questions** from the agent come as option buttons, not free text.
 
 - **Hand editing** (2026-10-29), kept small and agent-first: no tools, no buttons. Drag a symbol to
