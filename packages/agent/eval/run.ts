@@ -4,7 +4,7 @@
  * in-process Kernel through the same KernelPort the app's worker implements.
  * See docs/ARCHITECTURE.md §3.9.
  */
-import type { Design, Scorecard, TransactionResult } from '@4k7/schema';
+import type { Design, Scorecard, SpecVerifier, TransactionResult } from '@4k7/schema';
 import { Kernel } from '@4k7/kernel';
 import { Agent } from '../src/loop.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
@@ -23,8 +23,12 @@ export interface EvalTask {
   script?: Block[][];
   /** What the user answers when asked (ask_user); a question with no answer left ends the run not ok. */
   answers?: EvalAnswer[];
-  /** Checked after the run, on top of a clean design. values: a part's value (as get_summary gives it) is one of these. */
-  expect?: { parts?: string[]; nets?: string[]; values?: Record<string, string[]> };
+  /**
+   * Checked after the run, on top of a clean design. values: a part's value (as get_summary gives it) is one of these.
+   * spec: the brief's own spec items, as specify takes them (nets, boards and parts by name), each of which must be
+   * verified on the design the run left, whatever spec the agent wrote (docs/design/spec.md §9).
+   */
+  expect?: { parts?: string[]; nets?: string[]; values?: Record<string, string[]>; spec?: { text: string; verify: SpecVerifier[] }[] };
 }
 
 export interface Score {
@@ -46,6 +50,10 @@ export interface Score {
   tokens_out: number;
   /** Why ok is false, in words. */
   failures: string[];
+  /** The task's expected spec items that are not verified on the design (also in failures). Only for a task with expect.spec. */
+  spec_failures?: string[];
+  /** The items in the design's spec after the run, how many of them are verified and how many assumed (the agent's, unconfirmed). Only for a design with a spec. */
+  spec_written?: { items: number; verified: number; assumed: number };
   /** The design's scorecard after the run (get_scorecard; docs/design/scorecard.md), for the model table. */
   card: Scorecard;
 }
@@ -121,6 +129,16 @@ export function scoreRun(kernel: Kernel, task: EvalTask, run: RunReport): Score 
     const v = state.summary.components.find((c) => c.refdes === ref)?.value;
     if (v !== undefined && !ok.includes(v)) failures.push(`${ref} is ${v}, not ${ok.join(' or ')}`);
   }
+  // the brief's own items, held against the design by the kernel's own verifiers
+  const expected = task.expect?.spec;
+  const specFailures = expected
+    ? kernel
+        .checkSpec(expected)
+        .filter((r) => r.status !== 'verified')
+        .map((r) => `spec: "${r.text}" ${r.status === 'rejected' ? 'not evaluated' : r.status}: ${r.why}`)
+    : undefined;
+  failures.push(...(specFailures ?? []));
+  const written = state.spec;
 
   return {
     task: task.name,
@@ -134,6 +152,8 @@ export function scoreRun(kernel: Kernel, task: EvalTask, run: RunReport): Score 
     tokens_in: run.tokensIn,
     tokens_out: run.tokensOut,
     failures,
+    ...(specFailures ? { spec_failures: specFailures } : {}),
+    ...(written ? { spec_written: { items: written.items.length, verified: written.counts.verified, assumed: written.counts.assumed } } : {}),
     card,
   };
 }

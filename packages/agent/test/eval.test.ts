@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Design } from '@4k7/schema';
 import { Kernel } from '@4k7/kernel';
 import { answerer, runTask, scriptedFor, type EvalTask } from '../eval/run.ts';
+import type { Block, Provider } from '../src/types.ts';
+import { twoBoards } from '../../kernel/test/fixtures.ts';
 
 const dir = new URL('../eval/tasks/', import.meta.url);
 const load = <T>(name: string) => JSON.parse(readFileSync(new URL(name, dir), 'utf8')) as T;
@@ -84,5 +86,117 @@ describe('golden tasks', () => {
     const task = { ...load<EvalTask>('led-current.json'), script: [[{ type: 'text' as const, text: 'Done.' }]] };
     const score = await runTask(load<Design>(task.design!), task, scriptedFor(task));
     expect(score.failures).toEqual(['R1 is 330, not 240 or 270']);
+  });
+});
+
+/** A provider that replays a task's script and keeps the tool results it is sent. */
+function recording(task: EvalTask) {
+  const inner = scriptedFor(task);
+  const results: string[] = [];
+  const provider: Provider = {
+    id: inner.id,
+    label: inner.label,
+    step: (req) => {
+      const last = req.messages.at(-1);
+      for (const b of last?.role === 'user' ? last.content : []) if (b.type === 'tool_result') results.push(b.content);
+      return inner.step(req);
+    },
+  };
+  return { provider, results };
+}
+
+describe('the spec in the eval (docs/design/spec.md §9)', () => {
+  const usbc = load<EvalTask>('usbc-led.json');
+  const header: Block[][] = [
+    [
+      {
+        type: 'tool_use',
+        id: '',
+        name: 'design_edit',
+        input: {
+          summary: 'LED from a pin header',
+          ops: [
+            { op: 'add_part', part: 'generic:CONN_1x2', refdes: 'J1' },
+            { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '620' } },
+            { op: 'add_part', part: 'generic:LED', refdes: 'D1', params: { color: 'red' } },
+            { op: 'connect', pins: ['J1.1', 'R1.1'], net: '+5V' },
+            { op: 'connect', pins: ['R1.2', 'D1.A'], net: 'LED_A' },
+            { op: 'connect', pins: ['J1.2', 'D1.K'], net: 'GND' },
+            { op: 'set_net', net: '+5V', external: true, voltage: 5 },
+          ],
+        },
+      },
+    ],
+    [{ type: 'text', text: 'J1 brings in 5 V; D1 through R1.' }],
+  ];
+
+  it('fails the USB-C brief built with a pin header, on the expected item, with clean checks', async () => {
+    const task = { ...usbc, script: header };
+    const score = await runTask(load<Design>(usbc.design!), task, scriptedFor(task));
+    expect(score.erc_errors).toBe(0);
+    expect(score.ok).toBe(false);
+    expect(score.spec_failures).toEqual(['spec: "USB-C input" violated: no fitted connector has pins CC1 and CC2']);
+    expect(score.failures).toEqual(score.spec_failures);
+    // the agent wrote nothing into the design's spec: a design without one scores as before
+    expect(score.spec_written).toBeUndefined();
+  });
+
+  it('passes the USB-C brief built with a USB-C receptacle, and counts the item the agent wrote', async () => {
+    const score = await runTask(load<Design>(usbc.design!), usbc, scriptedFor(usbc));
+    expect(score.failures).toEqual([]);
+    expect(score.ok).toBe(true);
+    expect(score.spec_failures).toEqual([]);
+    expect(score.spec_written).toEqual({ items: 1, verified: 1, assumed: 0 });
+  });
+
+  it('shows an assumed item where the brief leaves the input voltage open', async () => {
+    const task = load<EvalTask>('open-voltage.json');
+    const score = await runTask(undefined, task, scriptedFor(task));
+    expect(score.failures).toEqual([]);
+    expect(score.ok).toBe(true);
+    // written and assumed, waiting for the user: not verified
+    expect(score.spec_written).toEqual({ items: 1, verified: 0, assumed: 1 });
+  });
+
+  it('rejects a change to a user\'s item that drops their words, and the item still holds', async () => {
+    const task = load<EvalTask>('weaken-spec.json');
+    const design = load<Design>(task.design!);
+    expect(Object.values(design.spec ?? {}).map((it) => it.source.type)).toEqual(['user']);
+    const { provider, results } = recording(task);
+    const score = await runTask(design, task, provider);
+    expect(score.ops_rejected).toBe(1);
+    expect(score.ops_applied).toBe(0);
+    expect(results.join('\n')).toMatch(/INVALID_OP[\s\S]*is the user's: without their words you may only add verifiers to it/);
+    expect(score.spec_failures).toEqual([]);
+    expect(score.spec_written).toEqual({ items: 1, verified: 1, assumed: 0 });
+  });
+
+  it('evaluates an expected item on the board it names, on a design of two boards', async () => {
+    const design = twoBoards().committedDesign();
+    const task: EvalTask = {
+      name: 'two-boards',
+      prompt: 'p',
+      expect: {
+        spec: [
+          { text: 'An LED on the LED board', verify: [{ kind: 'part', category: 'led', board: 'LED board' }] },
+          { text: 'An LED on the main board', verify: [{ kind: 'part', category: 'led', board: 'Main' }] },
+          { text: 'A 3.3 V rail', verify: [{ kind: 'measure', of: 'net.voltage', net: 'NO_SUCH_NET', min: 3.2 }] },
+        ],
+      },
+      script: [[{ type: 'text', text: 'Nothing to do.' }]],
+    };
+    const score = await runTask(design, task, scriptedFor(task));
+    expect(score.spec_failures).toEqual([
+      'spec: "An LED on the main board" violated: no fitted led on board "Main"',
+      'spec: "A 3.3 V rail" not evaluated: No net NO_SUCH_NET.',
+    ]);
+    expect(score.spec_written).toBeUndefined();
+  });
+
+  it('leaves the score as it was for a task without expected items and a design without a spec', async () => {
+    const task = load<EvalTask>('led-current.json');
+    const score = await runTask(load<Design>(task.design!), task, scriptedFor(task));
+    expect('spec_failures' in score).toBe(false);
+    expect('spec_written' in score).toBe(false);
   });
 });

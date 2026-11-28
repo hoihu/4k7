@@ -1,0 +1,37 @@
+{
+  "name": "usbc-led",
+  "prompt": "An indicator board powered from USB-C: a USB-C receptacle J1 (5 V on VBUS) and a red LED D1 at about 5 mA through R1. The project has a USB-C part.",
+  "design": "usbc-led.twd.json",
+  "expect": {
+    "parts": ["J1", "R1", "D1"],
+    "nets": ["+5V", "GND"],
+    "spec": [{ "text": "USB-C input", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"] }] }]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "USB-C input and indicator LED",
+          "ops": [
+            { "op": "specify", "text": "Powered from USB-C", "quote": "powered from USB-C", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"] }] },
+            { "op": "add_part", "part": "project:USBC-6P", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "620" } },
+            { "op": "add_part", "part": "generic:LED", "refdes": "D1", "params": { "color": "red" } },
+            { "op": "connect", "pins": ["J1.VBUS", "R1.1"], "net": "+5V" },
+            { "op": "connect", "pins": ["J1.CC1", "R2.1"], "net": "CC1" },
+            { "op": "connect", "pins": ["J1.CC2", "R3.1"], "net": "CC2" },
+            { "op": "connect", "pins": ["R1.2", "D1.A"], "net": "LED_A" },
+            { "op": "connect", "pins": ["J1.GND", "J1.SHELL", "R2.2", "R3.2", "D1.K"], "net": "GND" },
+            { "op": "set_net", "net": "+5V", "external": true, "voltage": 5 }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "J1 is the USB-C receptacle with 5.1 kΩ on CC1 and CC2; D1 at (5 − 2) V / 620 Ω ≈ 4.8 mA." }]
+  ]
+}

@@ -309,15 +309,25 @@ on `spec_open` above. The changeset card's spec line comes with the app's pull r
 
 ## 9. The eval
 
-`EvalTask.expect` gets `spec?: { text: string; verify: SpecVerifier[] }[]`: the brief's own items, written
+Built (`packages/agent/eval/run.ts`, tests in `packages/agent/test/eval.test.ts`). `EvalTask.expect` gets `spec?: { text: string; verify: SpecVerifier[] }[]`: the brief's own items, written
 by whoever wrote the task and evaluated on the design the run left, whatever the agent wrote into the
 design's spec. `Score` gets `spec_failures` (the items that do not hold, into `failures`) and
 `spec_written` (how many items the agent wrote, and how many of those are verified), so a run cannot pass
 by writing a weak spec, and how well agents write specs can be read off the [model table](../ROADMAP.md) (Q3).
 
-Two tasks come with A2: the LED board that asks for USB-C (scripted once with the pin header, which must
-fail, and once right), and a brief that leaves the input voltage open (the run must leave an assumed item). A third, scripted,
-tries to weaken a user's item without a quote and must be rejected.
+The items are given as `specify` takes them (nets, boards and parts by name) and evaluated by
+`Kernel.checkSpec`: stored the way `specify` stores them, on a scratch copy, and evaluated with the same
+facts and `evaluateSpec` as the design's own, without its waivers (a task's item cannot be waived). An item
+is a failure unless verified: `spec: "USB-C input" violated: no fitted connector has pins CC1 and CC2`; one
+the design cannot take (a net it does not have) is `not evaluated` with the rejection's message. `spec_written`
+is `{ items, verified, assumed }` from `get_spec` (an assumed item counts as verified if its verifiers hold).
+A task without `expect.spec` has no `spec_failures`, a design without a spec no `spec_written`.
+
+Two tasks come with A2: the LED board that asks for USB-C (`usbc-led`, scripted once with the pin header, which must
+fail, and once right), and a brief that leaves the input voltage open (`open-voltage`: the run must leave an assumed item). A third, scripted,
+tries to weaken a user's item without a quote and must be rejected (`weaken-spec`). The built-in library has no
+USB-C receptacle, so `usbc-led` starts from a design that carries one in its `parts`; a part card no component
+uses is dropped at the design's first transaction, so the agent must add the connector in its first edit.
 
 ## 10. Not in this step
 
