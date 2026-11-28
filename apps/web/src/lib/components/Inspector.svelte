@@ -4,6 +4,7 @@
   import { app, type InspectorTab } from '../app.svelte.ts';
   import { catalogueOf } from '../sourcing.ts';
   import { SPEC_EMPTY, specTab } from '../specdoc.ts';
+  import { specEdit, type SpecAction } from '../specedit.ts';
 
   interface ComponentInfo {
     refdes: string;
@@ -263,8 +264,20 @@
   const open = $derived(diags.filter((d) => !d.waivedBy));
   const waived = $derived(diags.filter((d) => d.waivedBy));
 
-  // the spec of the design as it is (the working copy's get_spec; docs/design/spec.md §7), read-only for now
+  // the spec of the design as it is (the working copy's get_spec; docs/design/spec.md §7)
   const spec = $derived(specTab(app.k?.spec));
+  let newSpec = $state('');
+
+  /** A Spec tab action, sent as the user's edit; false when it was refused (the field keeps its text). */
+  async function specAct(a: SpecAction): Promise<boolean> {
+    const e = specEdit(a);
+    if (!e) return true;
+    if ('error' in e) {
+      app.flash(e.error);
+      return false;
+    }
+    return app.userEdit(e.summary, e.ops);
+  }
 
   const tabs: { id: InspectorTab; label: string }[] = [
     { id: 'issues', label: 'Issues' },
@@ -356,6 +369,10 @@
         {/each}
       </ul>
     {:else if app.tab === 'spec'}
+      <form class="r" onsubmit={async (e) => { e.preventDefault(); if (await specAct({ kind: 'add', text: newSpec })) newSpec = ''; }}>
+        <input class="grow" bind:value={newSpec} placeholder="What the product must do" disabled={!!app.k?.proposal} />
+        <button class="btn" disabled={!!app.k?.proposal || !newSpec.trim()}>Add</button>
+      </form>
       {#if !spec}
         <div class="empty">{SPEC_EMPTY}</div>
       {:else}
@@ -368,8 +385,10 @@
                   <span class="grow trunc">{r.text}</span>
                   {#each r.boards as b (b)}<span class="tag">{b}</span>{/each}
                   <span class="tag" class:err={r.bad} class:warn={r.status.startsWith('unverified')} class:ok={r.status.startsWith('verified')}>{r.status}</span>
+                  <button class="ib x" aria-label="Remove {r.text}" disabled={!!app.k?.proposal} onclick={(e) => { e.preventDefault(); void specAct({ kind: 'remove', id: r.id, was: r.text }); }}>✕</button>
                 </summary>
                 <div class="more">
+                  <input class="spec-text" value={r.text} aria-label="Text of {r.id}" disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'edit', id: r.id, text: el.value, was: r.text }))) el.value = r.text; }} />
                   {#each r.how as v, i (i)}<div>{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
                   {#if !r.how.length}<div class="muted">No verifier yet.</div>{/if}
                 </div>
@@ -553,6 +572,7 @@
 <style>
   .insp { height: 100%; }
   .spec-bad, .spec-fails { color: var(--err); }
+  .spec-text { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; height: 32px; padding: 0 4px; }
   .tabs button { border: 0; background: transparent; padding: 0 8px; font-size: 12px; color: var(--txt-3); border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 4px; }
   .tabs button[aria-selected="true"] { color: var(--txt); border-bottom-color: var(--accent); font-weight: 600; }
