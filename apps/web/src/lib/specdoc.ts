@@ -59,3 +59,28 @@ export function specHtml(spec: SpecAnswer | null): string | null {
     `<table><thead><tr><th>Item</th><th>Status</th><th>How it was verified</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
   );
 }
+
+/** The changeset card's spec line (plain text; the card renders it). */
+export interface SpecLine {
+  /** `Spec: 7 of 9 verified · 1 violated · 1 unverified · 1 waived · 2 assumed`, zero counts left out. */
+  counts: string;
+  /** The text of each violated item. */
+  violated: string[];
+  /** The agent's spec_open text, if the proposal carried one. */
+  open: string | null;
+}
+
+/**
+ * The spec line on the changeset card: the counts of the design after the changeset, the violated items by
+ * name and the agent's spec_open. Null when the design has no spec (no line). See docs/design/spec.md §5.
+ */
+export function specLine(spec: SpecAnswer | null | undefined, specOpen: string | undefined | null): SpecLine | null {
+  if (!spec?.items.length) return null;
+  const c = spec.counts;
+  const rest = (['violated', 'unverified', 'waived', 'assumed'] as const).filter((k) => c[k] > 0).map((k) => `${c[k]} ${k}`);
+  return {
+    counts: [`Spec: ${c.verified} of ${spec.items.length} verified`, ...rest].join(' · '),
+    violated: spec.items.filter((it) => it.status === 'violated').map((it) => it.text),
+    open: specOpen?.trim() || null,
+  };
+}

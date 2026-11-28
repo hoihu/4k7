@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpecAnswer } from '@4k7/schema';
-import { specHtml } from '../src/lib/specdoc.ts';
+import { specHtml, specLine } from '../src/lib/specdoc.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
 type Item = SpecAnswer['items'][number];
@@ -90,5 +90,36 @@ describe('design document: spec section', () => {
     expect(led).toContain('a fitted led on board LED board');
     expect(led).toContain('holds: D2');
     expect(led).toMatch(/>verified</);
+  });
+});
+
+describe('changeset card: spec line', () => {
+  it('counts the items, waived before assumed, and names the violated ones', () => {
+    expect(specLine(answer, undefined)).toEqual({ counts: 'Spec: 1 of 5 verified · 1 violated · 2 unverified · 1 waived · 1 assumed', violated: ['Board at most 50 mm wide'], open: null });
+  });
+
+  it('leaves zero counts out', () => {
+    const one: SpecAnswer = { counts: { verified: 1, violated: 0, unverified: 0, waived: 0, assumed: 0 }, items: [items[0]!] };
+    expect(specLine(one, undefined)).toEqual({ counts: 'Spec: 1 of 1 verified', violated: [], open: null });
+  });
+
+  it("shows the agent's spec_open text", () => {
+    expect(specLine(answer, '  The width comes in step 3 of the plan. ')?.open).toBe('The width comes in step 3 of the plan.');
+    expect(specLine(answer, '  ')?.open).toBeNull();
+  });
+
+  it('is null without a spec', () => {
+    expect(specLine(null, 'x')).toBeNull();
+    expect(specLine({ counts: { verified: 0, violated: 0, unverified: 0, waived: 0, assumed: 0 }, items: [] }, undefined)).toBeNull();
+  });
+
+  it('reads a real spec of two boards, an item about the second board violated', () => {
+    const k = twoBoards();
+    const r = k.transact({ summary: 'spec', ops: [
+      { op: 'specify', text: 'The LED board has an LED', verify: [{ kind: 'part', category: 'led', board: 'LED board' }] },
+      { op: 'specify', text: 'The LED board has no LED', verify: [{ kind: 'part', category: 'led', board: 'LED board', min: 0, max: 0 }] },
+    ] }, 'user');
+    expect(r.status).toBe('ok');
+    expect(specLine(k.state().spec, 'The LED stays: the user decides')).toEqual({ counts: 'Spec: 1 of 2 verified · 1 violated', violated: ['The LED board has no LED'], open: 'The LED stays: the user decides' });
   });
 });

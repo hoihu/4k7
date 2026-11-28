@@ -236,7 +236,10 @@ board's:
 - With a violated item and no `spec_open`, `propose` is refused with the list, as it is for open
   connections without `open_connections`.
 - The changeset card shows the spec line whenever the design has a spec: `Spec: 7 of 9 verified · 1
-  violated · 1 unverified · 2 assumed`, the violated ones by name, and the agent's `spec_open` text under it.
+  violated · 1 unverified · 2 assumed` (`1 waived` before `assumed` where there are waived items; zero counts
+  left out), the violated ones by name, and the agent's `spec_open` text under it. Built: `specLine` in
+  `apps/web/src/lib/specdoc.ts`, from the working copy's `get_spec`; the card shows it while the changeset
+  is pending, and the `spec_open` text is held in the app for that card, not saved with the conversation.
 
 So a brief that is not met can still be proposed, but not as if it were met. In Auto mode a changeset with
 `spec_open` commits as today and the line stays in the conversation.
@@ -269,7 +272,7 @@ does not have, or listed that nothing reports. The [scorecard](scorecard.md) use
   item with its status, its text and "assumed" where it is. A row opens to the verifiers, each with its
   result and why. The user adds an item (text only: it starts unverified, and the agent gives it verifiers
   on its next turn), edits the text, ticks a manual verifier, confirms an assumption, removes an item.
-- **The changeset card**: §5.
+- **The changeset card** (built): §5.
 - **The design document** (built: `apps/web/src/lib/specdoc.ts`): a Spec section after the description (the
   overview and the functional blocks), one row per item: its text, its status, "assumed, not confirmed" where
   it is, and how it was verified: each verifier in words (`Measure: board width at most 50 mm`, `Check:
@@ -351,5 +354,5 @@ uses is dropped at the design's first transaction, so the agent must add the con
    design without a spec is untouched; `test:derived`.
 2. **Agent.** The `spec_open` gate in the app and in the headless server, the context lines, the guide
    text, `EvalTask.expect.spec` and the two tasks. `ai-loop.md`.
-3. **App.** The Spec tab, the changeset line, the table in the design document (built), the user's own edits.
+3. **App.** The Spec tab, the changeset line (built), the table in the design document (built), the user's own edits.
    `ui.md`, CHANGELOG.
