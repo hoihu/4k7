@@ -95,12 +95,16 @@ export interface SpecRow {
   text: string;
   /** The status word, with `· assumed` where the agent wrote it and the user has not confirmed it. */
   status: string;
+  /** Decided by the agent, not confirmed by the user yet. */
+  assumed: boolean;
   /** Violated: shown first and in red. */
   bad: boolean;
   /** The boards the item's verifiers name (a design of several boards). */
   boards: string[];
   /** Each verifier in words, with its result and why. */
   how: { text: string; result: SpecVerifierResult['result']; why: string }[];
+  /** The kind of each verifier, in the order of `how` (a manual one can be ticked). */
+  kinds: SpecVerifierResult['kind'][];
 }
 
 const ORDER: Record<SpecStatus, number> = { violated: 0, unverified: 1, waived: 2, verified: 3 };
@@ -119,9 +123,11 @@ export function specTab(spec: SpecAnswer | null | undefined): { counts: string; 
       id: it.id,
       text: it.text,
       status: it.assumed ? `${it.status} · assumed` : it.status,
+      assumed: it.assumed,
       bad: it.status === 'violated',
       boards: [...new Set(it.verify.flatMap((v) => ('board' in v && v.board !== undefined ? [v.board] : [])))],
       how: it.verify.map((v) => ({ text: verifierText(v, true), result: v.result, why: v.why })),
+      kinds: it.verify.map((v) => v.kind),
     }));
   return { counts: line.counts, rows };
 }

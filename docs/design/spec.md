@@ -282,7 +282,12 @@ does not have, or listed that nothing reports. The [scorecard](scorecard.md) use
   the kernel gives it a fresh one; no verifiers, so it is unverified), edit is `specify` with the id and the
   new text (the verifiers stay; an assumed item becomes the user's, as any user `specify` makes it), remove is
   `remove_spec`. Text shorter than 3 characters is refused in the app. Ticking a manual verifier and
-  confirming an assumption without changing it come next.
+  confirming an assumption are built too: a manual verifier in an opened row has a checkbox, sent as `specify`
+  with the id and `done` (true or false; the op sets every manual verifier of the item, there is none for one of
+  several; text and the other verifiers stay), and an assumed row has a Confirm button, sent as `specify` with
+  the id only (nothing changes but the source, which becomes the user's). Confirm on an item that is not
+  assumed sends nothing; a tick on a verifier that is not manual is refused in the app. A tick on an assumed
+  item confirms it as well, as any user `specify` does.
 - **The changeset card** (built): §5.
 - **The design document** (built: `apps/web/src/lib/specdoc.ts`): a Spec section after the description (the
   overview and the functional blocks), one row per item: its text, its status, "assumed, not confirmed" where
@@ -365,6 +370,7 @@ uses is dropped at the design's first transaction, so the agent must add the con
    design without a spec is untouched; `test:derived`.
 2. **Agent.** The `spec_open` gate in the app and in the headless server, the context lines, the guide
    text, `EvalTask.expect.spec` and the two tasks. `ai-loop.md`.
-3. **App.** The Spec tab (built, read-only), the changeset line (built), the table in the design document (built), the user's own edits (add, edit
-   text, remove built; ticking a manual verifier and confirming an assumption next).
+3. **App.** The changeset line (built), the table in the design document (built), and the Spec tab (built):
+   the items with their status and verifiers, and the user's own edits there (add, edit text, remove, tick a
+   manual verifier, confirm an assumption).
    `ui.md`, CHANGELOG.

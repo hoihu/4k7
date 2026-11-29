@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SpecAnswer, Transaction } from '@4k7/schema';
 import type { Kernel } from '@4k7/kernel';
 import { specEdit } from '../src/lib/specedit.ts';
+import { specTab } from '../src/lib/specdoc.ts';
 import { onShownBoard } from '../src/lib/shownBoard.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
@@ -33,6 +34,25 @@ describe('the Spec tab: an action to its op', () => {
 
   it('removes an item with remove_spec', () => {
     expect(specEdit({ kind: 'remove', id: 'q_2', was: 'Two layers' })).toEqual({ summary: 'Spec: remove "Two layers"', ops: [{ op: 'remove_spec', id: 'q_2' }] });
+  });
+
+  it('ticks and unticks the manual verifier of an item with specify done: text, id and other verifiers are left alone', () => {
+    const tick = specEdit({ kind: 'tick', id: 'q_3', was: 'Fits the old case', verifier: 'manual', done: true });
+    expect(tick).toEqual({ summary: 'Spec: ticked "Fits the old case"', ops: [{ op: 'specify', id: 'q_3', done: true }] });
+    const op = (tick as { ops: object[] }).ops[0]!;
+    expect(op).not.toHaveProperty('text');
+    expect(op).not.toHaveProperty('verify');
+    expect(specEdit({ kind: 'tick', id: 'q_3', was: 'Fits the old case', verifier: 'manual', done: false })).toEqual({ summary: 'Spec: tick taken back on "Fits the old case"', ops: [{ op: 'specify', id: 'q_3', done: false }] });
+  });
+
+  it('refuses to tick a verifier the kernel judges', () => {
+    for (const verifier of ['part', 'measure', 'check'] as const) expect(specEdit({ kind: 'tick', id: 'q_1', was: 'USB-C input', verifier, done: true })).toHaveProperty('error');
+  });
+
+  it('confirms an assumed item with specify and its id only; a confirmed one has nothing to send', () => {
+    const e = specEdit({ kind: 'confirm', id: 'q_2', was: 'Input is 5 V', assumed: true });
+    expect(e).toEqual({ summary: 'Spec: confirm "Input is 5 V"', ops: [{ op: 'specify', id: 'q_2' }] });
+    expect(specEdit({ kind: 'confirm', id: 'q_2', was: 'Input is 5 V', assumed: false })).toBeNull();
   });
 });
 
@@ -72,5 +92,39 @@ describe('the Spec tab on a design of several boards', () => {
     expect(spec(k).items.find((x) => x.id === led)!.text).toBe('An LED on the LED board');
     k.undo();
     expect(spec(k).items.map((x) => x.id)).toEqual([led]);
+  });
+  it('ticks a manual verifier and confirms an assumed item through the kernel, each undoable', () => {
+    const k = twoBoards();
+    const agent = k.transact({ summary: 'spec', ops: [
+      { op: 'specify', text: 'The LED board fits the old case', verify: [{ kind: 'part', category: 'led', board: 'LED board' }, { kind: 'manual', note: 'try it in the case' }] },
+      { op: 'specify', text: 'Two boards', verify: [{ kind: 'measure', of: 'board.layers', min: 2, board: 'LED board' }] },
+    ] }, 'agent');
+    expect(agent.status, JSON.stringify(agent.rejection)).toBe('ok');
+    k.accept();
+    const [fits, two] = [agent.results[0]!.ids![0]!, agent.results[1]!.ids![0]!];
+    const item = (id: string) => spec(k).items.find((x) => x.id === id)!;
+    const before = item(fits);
+    expect(before).toMatchObject({ status: 'unverified', assumed: true, verify: [{ result: 'holds' }, { kind: 'manual', result: 'unknown' }] });
+    expect(item(two).assumed).toBe(true);
+    expect(specTab(spec(k))!.rows.find((r) => r.id === fits)).toMatchObject({ assumed: true, kinds: ['part', 'manual'] });
+
+    send(k, specEdit({ kind: 'tick', id: fits, was: before.text, verifier: 'manual', done: true }));
+    expect(item(fits)).toMatchObject({ id: fits, text: before.text, status: 'verified', verify: [before.verify[0], { kind: 'manual', note: 'try it in the case', done: true, result: 'holds' }] });
+
+    const twoBefore = item(two);
+    send(k, specEdit({ kind: 'confirm', id: two, was: 'Two boards', assumed: true }));
+    expect(item(two)).toEqual({ ...twoBefore, source: { type: 'user' }, assumed: false });
+    expect(spec(k).counts.assumed).toBe(0);
+
+    k.undo();
+    expect(item(two).assumed).toBe(true);
+    k.undo();
+    expect(item(fits)).toMatchObject({ status: 'unverified', assumed: true, verify: [{}, { kind: 'manual', result: 'unknown' }] });
+    expect(item(fits).verify[1]).not.toHaveProperty('done');
+
+    // and unticking takes it back
+    k.redo();
+    send(k, specEdit({ kind: 'tick', id: fits, was: before.text, verifier: 'manual', done: false }));
+    expect(item(fits)).toMatchObject({ status: 'unverified', verify: [{}, { kind: 'manual', result: 'unknown' }] });
   });
 });

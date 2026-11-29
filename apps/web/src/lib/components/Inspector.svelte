@@ -389,7 +389,8 @@
                 </summary>
                 <div class="more">
                   <input class="spec-text" value={r.text} aria-label="Text of {r.id}" disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'edit', id: r.id, text: el.value, was: r.text }))) el.value = r.text; }} />
-                  {#each r.how as v, i (i)}<div>{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
+                  {#if r.assumed}<button class="btn" disabled={!!app.k?.proposal} onclick={() => void specAct({ kind: 'confirm', id: r.id, was: r.text, assumed: r.assumed })}>Confirm</button>{/if}
+                  {#each r.how as v, i (i)}<div>{#if r.kinds[i] === 'manual'}<input type="checkbox" aria-label="Checked by hand: {r.text}" checked={v.result === 'holds'} disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'tick', id: r.id, was: r.text, verifier: 'manual', done: el.checked }))) el.checked = !el.checked; }} /> {/if}{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
                   {#if !r.how.length}<div class="muted">No verifier yet.</div>{/if}
                 </div>
               </details>
