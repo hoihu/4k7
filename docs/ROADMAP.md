@@ -178,7 +178,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 
 | Id | What | Done when | Size | Needs | State |
 |---|---|---|---|---|---|
-| L1 | **Firmware hand-off.** The pin map as a query, then as a C header and a devicetree overlay; a guide for terminal agents that keep a firmware repository in step with pin swaps | A swap accepted in 4k7 changes `pins.h` in the same agent turn | M | | in flight: pin map (#260), C header and devicetree overlay built; terminal-agent guide open |
+| L1 | **Firmware hand-off.** The pin map as a query, then as a C header and a devicetree overlay; a guide for terminal agents that keep a firmware repository in step with pin swaps | A swap accepted in 4k7 changes `pins.h` in the same agent turn | M | | done: pin map (#260), C header and devicetree overlay (#282), terminal-agent guide (`get_guide firmware`) |
 | L2 | **Bring-up session.** Measured values, typed or photographed, held against what the power tree and the benches expect; a diagnosis; errata stored in the design | A rail that reads low is recorded with its cause and its fix | M | | open |
 | L3 | **Revisions.** A design marked as ordered (rev A, its fingerprint frozen); rev B starts from the open errata; the document lists what changed since | The rev B golden brief passes | M | X7, L2 | open |
 | L4 | **Proven blocks.** An index of the blocks of all projects with whether their board was built and brought up; the agent searches every project and prefers a proven block | "A 3.3 V buck" returns the user's own block that worked on rev A of another board | M | L2 | open |

@@ -211,7 +211,8 @@ The design is not finished when the Gerbers are written, and the agent should no
   agent that drives 4k7 over MCP often has the firmware repository open as well, which no other PCB tool's
   agent has. Its guide tells it to read how the firmware uses a pin before it proposes a swap (and to set
   the net's `needs`), and to regenerate the header in the turn in which the swap is accepted. It can write a
-  bring-up sketch from the pin map: toggle each output, scan each bus.
+  bring-up sketch from the pin map: toggle each output, scan each bus. That guide is built: `get_guide firmware`
+  ([firmware.md](firmware.md)).
 - **Bring-up session (L2).** The bring-up sheet becomes a session in the app. The user types what they
   measure, or attaches a photo of the meter or the scope. The agent holds each value against what the power
   tree, the current check and the benches expect, and where it is off works through the causes with the
