@@ -1,0 +1,71 @@
+{
+  "name": "esp32c3-sensor",
+  "prompt": "A small Wi-Fi sensor board: an ESP32-C3 module with its PCB antenna, a 3.3 V supply from 5 V on J1 (pin 1 +5V, pin 2 GND), and an I2C temperature and humidity sensor with pull-ups. Keep the copper away from the antenna and give it a boot jumper. The project has the module and an SHT40.",
+  "design": "esp32c3-sensor.twd.json",
+  "expect": {
+    "parts": ["J1", "U1", "U2", "U3"],
+    "nets": ["+5V", "+3V3", "GND", "SDA", "SCL"],
+    "spec": [
+      { "text": "An ESP32-C3 module", "verify": [{ "kind": "part", "category": "ic", "text": ["ESP32-C3"] }] },
+      { "text": "An I2C sensor", "verify": [{ "kind": "part", "category": "ic", "pins": ["SDA", "SCL"] }] },
+      { "text": "3.3 V supply", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] },
+      { "text": "Pull-ups and decoupling where the parts need them", "verify": [{ "kind": "check", "code": "SEM.PULL" }, { "kind": "check", "code": "SEM.DECOUPLING" }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "ESP32-C3 module, 3.3 V LDO and SHT40 on I2C",
+          "ops": [
+            { "op": "specify", "text": "An ESP32-C3 module with its PCB antenna", "quote": "an ESP32-C3 module with its PCB antenna", "verify": [{ "kind": "part", "category": "ic", "text": ["ESP32-C3"] }] },
+            { "op": "specify", "text": "An I2C temperature and humidity sensor", "quote": "an I2C temperature and humidity sensor", "verify": [{ "kind": "part", "category": "ic", "pins": ["SDA", "SCL"] }] },
+            { "op": "add_part", "part": "project:ESP32-C3-MINI-1", "refdes": "U1" },
+            { "op": "add_part", "part": "project:SHT40-AD1B", "refdes": "U3" },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J2" },
+            { "op": "add_part", "part": "ams:AMS1117-3.3", "refdes": "U2" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R4", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R5", "params": { "resistance": "4.7k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R6", "params": { "resistance": "4.7k" } },
+            { "op": "connect", "pins": ["J1.1", "U2.VIN", "C1.1"], "net": "+5V" },
+            { "op": "connect", "pins": ["U2.VOUT", "C2.1", "U1.3V3", "C3.1", "C4.1", "R1.1", "R2.1", "R3.1", "R4.1", "R5.1", "R6.1", "U3.VDD", "C6.1"], "net": "+3V3" },
+            { "op": "connect", "pins": ["U1.EN", "R1.2", "C5.1"], "net": "EN" },
+            { "op": "connect", "pins": ["U1.IO9", "R2.2", "J2.1"], "net": "BOOT" },
+            { "op": "connect", "pins": ["U1.IO2", "R3.2"], "net": "IO2" },
+            { "op": "connect", "pins": ["U1.IO8", "R4.2"], "net": "IO8" },
+            { "op": "connect", "pins": ["U1.IO4", "R5.2", "U3.SDA"], "net": "SDA" },
+            { "op": "connect", "pins": ["U1.IO5", "R6.2", "U3.SCL"], "net": "SCL" },
+            { "op": "connect", "pins": ["J1.2", "J2.2", "U2.GND", "C1.2", "C2.2", "C3.2", "C4.2", "C5.2", "C6.2", "U3.VSS", "U1.GND"], "net": "GND" },
+            { "op": "set_net", "net": "+5V", "external": true, "voltage": 5 },
+            { "op": "set_net", "net": "+3V3", "voltage": 3.3, "max_current": 0.35 },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "3.3 V supply", "refs": ["J1", "C1", "U2", "C2"] },
+                { "title": "ESP32-C3 module", "refs": ["U1", "C3", "C4", "R1", "C5", "R2", "R3", "R4"] },
+                { "title": "Boot jumper", "refs": ["J2"] },
+                { "title": "Temperature and humidity sensor", "refs": ["R5", "R6", "U3", "C6"] }
+              ]
+            },
+            { "op": "add_keepout", "name": "antenna keep-out", "part": "U1", "rect": { "x_mm": -6.6, "y_mm": -8.3, "width_mm": 13.2, "height_mm": 5.2 }, "forbid": ["tracks", "vias", "pours", "parts"] },
+            { "op": "specify", "text": "A 3.3 V supply", "quote": "a 3.3 V supply from 5 V", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "U1 ESP32-C3-MINI-1 on +3V3 from U2 AMS1117-3.3, with 10 µF + 100 nF at its 3V3 pin and EN on 10k/1 µF; IO2 and IO8 pulled up, IO9 pulled up with J2 as the boot jumper to GND (datasheet Table 4-3, p. 13). U3 SHT40 on IO4 (SDA) and IO5 (SCL) with 4.7k pull-ups. A keep-out covers the antenna end of the module (Figure 3-1, p. 10)." }]
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "stm32-usb-swd",
+  "nets": {},
+  "parts": {
+    "project:STM32F103C8T6": {
+      "id": "project:STM32F103C8T6",
+      "mpn": "STM32F103C8T6",
+      "manufacturer": "STMicroelectronics",
+      "title": "STM32F103",
+      "description": "STM32F103 Arm Cortex-M3 MCU, 64 KB flash, 72 MHz, USB full speed device, 2.0-3.6 V, LQFP-48",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "LQFP-48",
+      "datasheet": "https://www.st.com/resource/en/datasheet/stm32f103c8.pdf",
+      "pins": [
+        { "number": "1", "name": "VBAT", "type": "pwr_in", "side": "top", "maxVoltage": 4 },
+        { "number": "2", "name": "PC13-TAMPER-RTC", "type": "bidir", "side": "left" },
+        { "number": "3", "name": "PC14-OSC32_IN", "type": "bidir", "side": "left" },
+        { "number": "4", "name": "PC15-OSC32_OUT", "type": "bidir", "side": "left" },
+        { "number": "5", "name": "PD0-OSC_IN", "type": "in", "side": "left" },
+        { "number": "6", "name": "PD1-OSC_OUT", "type": "out", "side": "left" },
+        { "number": "7", "name": "NRST", "type": "in", "side": "left", "description": "Reset, internal pull-up" },
+        { "number": "8", "name": "VSSA", "type": "pwr_in", "side": "bottom" },
+        { "number": "9", "name": "VDDA", "type": "pwr_in", "side": "top", "maxVoltage": 4 },
+        { "number": "10", "name": "PA0-WKUP", "type": "bidir", "side": "right" },
+        { "number": "11", "name": "PA1", "type": "bidir", "side": "right" },
+        { "number": "12", "name": "PA2", "type": "bidir", "side": "right" },
+        { "number": "13", "name": "PA3", "type": "bidir", "side": "right" },
+        { "number": "14", "name": "PA4", "type": "bidir", "side": "right" },
+        { "number": "15", "name": "PA5", "type": "bidir", "side": "right" },
+        { "number": "16", "name": "PA6", "type": "bidir", "side": "right" },
+        { "number": "17", "name": "PA7", "type": "bidir", "side": "right" },
+        { "number": "18", "name": "PB0", "type": "bidir", "side": "left" },
+        { "number": "19", "name": "PB1", "type": "bidir", "side": "left" },
+        { "number": "20", "name": "PB2/BOOT1", "type": "bidir", "side": "left" },
+        { "number": "21", "name": "PB10", "type": "bidir", "side": "left" },
+        { "number": "22", "name": "PB11", "type": "bidir", "side": "left" },
+        { "number": "23", "name": "VSS_1", "type": "pwr_in", "side": "bottom" },
+        { "number": "24", "name": "VDD_1", "type": "pwr_in", "side": "top", "maxVoltage": 4 },
+        { "number": "25", "name": "PB12", "type": "bidir", "side": "left" },
+        { "number": "26", "name": "PB13", "type": "bidir", "side": "left" },
+        { "number": "27", "name": "PB14", "type": "bidir", "side": "left" },
+        { "number": "28", "name": "PB15", "type": "bidir", "side": "left" },
+        { "number": "29", "name": "PA8", "type": "bidir", "side": "right" },
+        { "number": "30", "name": "PA9", "type": "bidir", "side": "right" },
+        { "number": "31", "name": "PA10", "type": "bidir", "side": "right" },
+        { "number": "32", "name": "PA11", "type": "bidir", "side": "right", "description": "USBDM (USB D-)" },
+        { "number": "33", "name": "PA12", "type": "bidir", "side": "right", "description": "USBDP (USB D+), 1.5k pull-up to 3.3 V for full speed" },
+        { "number": "34", "name": "PA13", "type": "bidir", "side": "right", "description": "JTMS-SWDIO" },
+        { "number": "35", "name": "VSS_2", "type": "pwr_in", "side": "bottom" },
+        { "number": "36", "name": "VDD_2", "type": "pwr_in", "side": "top", "maxVoltage": 4 },
+        { "number": "37", "name": "PA14", "type": "bidir", "side": "right", "description": "JTCK-SWCLK" },
+        { "number": "38", "name": "PA15", "type": "bidir", "side": "right" },
+        { "number": "39", "name": "PB3", "type": "bidir", "side": "left", "description": "JTDO, SWO (traceswo)" },
+        { "number": "40", "name": "PB4", "type": "bidir", "side": "left" },
+        { "number": "41", "name": "PB5", "type": "bidir", "side": "left" },
+        { "number": "42", "name": "PB6", "type": "bidir", "side": "left" },
+        { "number": "43", "name": "PB7", "type": "bidir", "side": "left" },
+        { "number": "44", "name": "BOOT0", "type": "in", "side": "left", "description": "Low: boot from flash" },
+        { "number": "45", "name": "PB8", "type": "bidir", "side": "left" },
+        { "number": "46", "name": "PB9", "type": "bidir", "side": "left" },
+        { "number": "47", "name": "VSS_3", "type": "pwr_in", "side": "bottom" },
+        { "number": "48", "name": "VDD_3", "type": "pwr_in", "side": "top", "maxVoltage": 4 }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "VDD_1", "min": "4.7uF", "note": "100 nF at each VDD pin plus one 4.7 uF" },
+        { "kind": "decouple", "pin": "VDDA", "min": "1uF", "note": "10 nF + 1 uF" },
+        { "kind": "pull", "pin": "BOOT0", "direction": "down" }
+      ],
+      "notes": [
+        "Pins: DS5319, Table 5 Pin definitions, LQFP48 column. Power supply scheme: Figure 14.",
+        "USB needs the 8 MHz HSE crystal (PLL to 48 MHz) and 1.5 k from PA12 (D+) to 3.3 V."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:USB_MICRO_B": {
+      "id": "project:USB_MICRO_B",
+      "mpn": "105017-0001",
+      "manufacturer": "Molex",
+      "title": "USB micro-B receptacle",
+      "description": "USB 2.0 Micro-B receptacle, 5 pins and shell, SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        { "number": "1", "name": "VBUS", "type": "passive" },
+        { "number": "2", "name": "D-", "type": "passive" },
+        { "number": "3", "name": "D+", "type": "passive" },
+        { "number": "4", "name": "ID", "type": "passive" },
+        { "number": "5", "name": "GND", "type": "passive" },
+        { "number": "6", "name": "SHIELD", "type": "passive" }
+      ],
+      "params": {},
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:CORTEX_DEBUG_10": {
+      "id": "project:CORTEX_DEBUG_10",
+      "mpn": "FTSH-105-01-L-DV-K",
+      "manufacturer": "Samtec",
+      "title": "Cortex Debug 10-pin",
+      "description": "Arm Cortex Debug connector (SWD), 2 x 5, 1.27 mm pitch, keyed, SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        { "number": "1", "name": "VTref", "type": "passive", "side": "left" },
+        { "number": "2", "name": "SWDIO/TMS", "type": "passive", "side": "right" },
+        { "number": "3", "name": "GND", "type": "passive", "side": "left" },
+        { "number": "4", "name": "SWCLK/TCK", "type": "passive", "side": "right" },
+        { "number": "5", "name": "GND", "type": "passive", "side": "left" },
+        { "number": "6", "name": "SWO/TDO", "type": "passive", "side": "right" },
+        { "number": "7", "name": "KEY", "type": "nc", "side": "left" },
+        { "number": "8", "name": "NC/TDI", "type": "passive", "side": "right" },
+        { "number": "9", "name": "GNDDetect", "type": "passive", "side": "left" },
+        { "number": "10", "name": "nRESET", "type": "passive", "side": "right" }
+      ],
+      "params": {},
+      "notes": [
+        "Pin-out of Arm's 10-pin Cortex Debug connector; pin 7 is the key."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:XTAL_8MHZ": {
+      "id": "project:XTAL_8MHZ",
+      "mpn": "ABLS-8.000MHZ-B4-T",
+      "manufacturer": "Abracon",
+      "title": "Crystal 8 MHz",
+      "description": "Crystal 8 MHz, 18 pF load, HC-49/US SMD, 2 pads",
+      "category": "crystal",
+      "refPrefix": "Y",
+      "pins": [
+        { "number": "1", "name": "1", "type": "passive" },
+        { "number": "2", "name": "2", "type": "passive" }
+      ],
+      "params": {},
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}

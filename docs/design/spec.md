@@ -352,6 +352,12 @@ tries to weaken a user's item without a quote and must be rejected (`weaken-spec
 USB-C receptacle, so `usbc-led` starts from a design that carries one in its `parts`; a part card no component
 uses is dropped at the design's first transaction, so the agent must add the connector in its first edit.
 
+The golden briefs of [Q2](../ROADMAP.md) are tasks of this kind, each with its own `expect.spec` and a scripted solution
+that writes the brief's items with `specify` and meets them on clean checks: `usbc-led`, `buck-12v` (the library's
+TPS54331), `esp32c3-sensor` (an ESP32-C3-MINI-1 and an SHT40 as project parts, a keep-out on the antenna end) and
+`stm32-usb-swd` (an STM32F103C8T6, a micro-B receptacle, a Cortex debug header and a crystal as project parts). The
+STM32 brief is also scripted without its SWD header, which must fail on that item.
+
 ## 10. Not in this step
 
 | Later | With |
