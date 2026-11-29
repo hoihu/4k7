@@ -1,0 +1,121 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "esp32c3-sensor",
+  "nets": {},
+  "parts": {
+    "project:ESP32-C3-MINI-1": {
+      "id": "project:ESP32-C3-MINI-1",
+      "mpn": "ESP32-C3-MINI-1-N4X",
+      "manufacturer": "Espressif",
+      "title": "ESP32-C3-MINI-1",
+      "description": "ESP32-C3 Wi-Fi and Bluetooth LE module, on-board PCB antenna, 4 MB flash, 3.0-3.6 V, LGA-53 13.2 x 16.6 mm",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "LGA-53",
+      "datasheet": "https://www.espressif.com/documentation/esp32-c3-mini-1_datasheet_en.pdf",
+      "pins": [
+        { "number": "1", "name": "GND", "type": "pwr_in" },
+        { "number": "2", "name": "GND", "type": "pwr_in" },
+        { "number": "3", "name": "3V3", "type": "pwr_in" },
+        { "number": "4", "name": "NC", "type": "nc" },
+        { "number": "5", "name": "IO2", "type": "bidir", "description": "Strapping: pull up" },
+        { "number": "6", "name": "IO3", "type": "bidir" },
+        { "number": "7", "name": "NC", "type": "nc" },
+        { "number": "8", "name": "EN", "type": "in", "description": "High: chip on; do not leave floating" },
+        { "number": "9", "name": "NC", "type": "nc" },
+        { "number": "10", "name": "NC", "type": "nc" },
+        { "number": "11", "name": "GND", "type": "pwr_in" },
+        { "number": "12", "name": "IO0", "type": "bidir" },
+        { "number": "13", "name": "IO1", "type": "bidir" },
+        { "number": "14", "name": "GND", "type": "pwr_in" },
+        { "number": "15", "name": "NC", "type": "nc" },
+        { "number": "16", "name": "IO10", "type": "bidir" },
+        { "number": "17", "name": "NC", "type": "nc" },
+        { "number": "18", "name": "IO4", "type": "bidir" },
+        { "number": "19", "name": "IO5", "type": "bidir" },
+        { "number": "20", "name": "IO6", "type": "bidir" },
+        { "number": "21", "name": "IO7", "type": "bidir" },
+        { "number": "22", "name": "IO8", "type": "bidir", "description": "Strapping: pull up" },
+        { "number": "23", "name": "IO9", "type": "bidir", "description": "Strapping: high (weak pull-up) = SPI boot, low at reset = download boot" },
+        { "number": "24", "name": "NC", "type": "nc" },
+        { "number": "25", "name": "NC", "type": "nc" },
+        { "number": "26", "name": "IO18", "type": "bidir" },
+        { "number": "27", "name": "IO19", "type": "bidir" },
+        { "number": "28", "name": "NC", "type": "nc" },
+        { "number": "29", "name": "NC", "type": "nc" },
+        { "number": "30", "name": "RXD0", "type": "bidir" },
+        { "number": "31", "name": "TXD0", "type": "bidir" },
+        { "number": "32", "name": "NC", "type": "nc" },
+        { "number": "33", "name": "NC", "type": "nc" },
+        { "number": "34", "name": "NC", "type": "nc" },
+        { "number": "35", "name": "NC", "type": "nc" },
+        { "number": "36", "name": "GND", "type": "pwr_in" },
+        { "number": "37", "name": "GND", "type": "pwr_in" },
+        { "number": "38", "name": "GND", "type": "pwr_in" },
+        { "number": "39", "name": "GND", "type": "pwr_in" },
+        { "number": "40", "name": "GND", "type": "pwr_in" },
+        { "number": "41", "name": "GND", "type": "pwr_in" },
+        { "number": "42", "name": "GND", "type": "pwr_in" },
+        { "number": "43", "name": "GND", "type": "pwr_in" },
+        { "number": "44", "name": "GND", "type": "pwr_in" },
+        { "number": "45", "name": "GND", "type": "pwr_in" },
+        { "number": "46", "name": "GND", "type": "pwr_in" },
+        { "number": "47", "name": "GND", "type": "pwr_in" },
+        { "number": "48", "name": "GND", "type": "pwr_in" },
+        { "number": "49", "name": "GND", "type": "pwr_in" },
+        { "number": "50", "name": "GND", "type": "pwr_in" },
+        { "number": "51", "name": "GND", "type": "pwr_in" },
+        { "number": "52", "name": "GND", "type": "pwr_in" },
+        { "number": "53", "name": "GND", "type": "pwr_in" }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "3V3", "min": "10uF" },
+        { "kind": "pull", "pin": "EN", "direction": "up", "note": "10k to 3V3 with 1 uF to GND (RC delay)" }
+      ],
+      "notes": [
+        "Pins: datasheet v2.2, Table 3-1 Pin Definitions (p. 11). Strapping pins IO2, IO8, IO9: Table 4-3 (p. 13).",
+        "The antenna end (top, above pins 36-48) wants a keep-out: Figure 3-1 (p. 10)."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:SHT40-AD1B": {
+      "id": "project:SHT40-AD1B",
+      "mpn": "SHT40-AD1B-R2",
+      "manufacturer": "Sensirion",
+      "title": "SHT40",
+      "description": "Humidity and temperature sensor, I2C (address 0x44), 1.08-3.6 V, DFN-4 1.5 x 1.5 mm",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "DFN-4",
+      "pins": [
+        { "number": "1", "name": "SDA", "type": "bidir" },
+        { "number": "2", "name": "SCL", "type": "in" },
+        { "number": "3", "name": "VDD", "type": "pwr_in", "maxVoltage": 3.6 },
+        { "number": "4", "name": "VSS", "type": "pwr_in" }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "VDD", "min": "100nF" },
+        { "kind": "pull", "pin": "SDA", "direction": "up" },
+        { "kind": "pull", "pin": "SCL", "direction": "up" }
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}

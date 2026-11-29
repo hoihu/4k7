@@ -1,0 +1,61 @@
+{
+  "name": "buck-12v",
+  "prompt": "I need a 5 V rail at up to 1 A from a 12 V input on J1 (pin 1 +12V, pin 2 GND), with a buck regulator, not a linear one: its input and output caps, the inductor and the feedback divider. Bring 5 V out on J2.",
+  "expect": {
+    "parts": ["J1", "J2", "U1", "L1", "D1"],
+    "nets": ["+12V", "+5V", "GND"],
+    "spec": [
+      { "text": "A buck regulator", "verify": [{ "kind": "part", "category": "ic", "text": ["buck"] }] },
+      { "text": "12 V input", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+12V", "min": 11.4, "max": 12.6 }] },
+      { "text": "5 V rail", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }] },
+      { "text": "Capacitors rated for their rails", "verify": [{ "kind": "check", "code": "SEM.CAP_VOLTAGE" }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "12 V to 5 V buck with TPS54331",
+          "ops": [
+            { "op": "specify", "text": "A buck regulator, not a linear one", "quote": "with a buck regulator, not a linear one", "verify": [{ "kind": "part", "category": "ic", "text": ["buck"] }] },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J2" },
+            { "op": "add_part", "part": "ti:TPS54331DR", "refdes": "U1" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "10uF", "voltage": "25V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "100nF", "voltage": "25V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "16V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "10nF", "voltage": "16V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "4.7nF", "voltage": "16V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "47pF", "voltage": "16V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:L", "refdes": "L1", "params": { "inductance": "10uH", "current": "3A" } },
+            { "op": "add_part", "part": "generic:D", "refdes": "D1", "params": { "mpn": "B340A", "vr": "40V", "current": "3A" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "22uF", "voltage": "16V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C8", "params": { "capacitance": "22uF", "voltage": "16V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "52.3k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "10k" } },
+            { "op": "connect", "pins": ["J1.1", "U1.VIN", "C1.1", "C2.1"], "net": "+12V" },
+            { "op": "connect", "pins": ["U1.BOOT", "C3.1"], "net": "BOOT" },
+            { "op": "connect", "pins": ["U1.PH", "C3.2", "L1.1", "D1.K"], "net": "SW" },
+            { "op": "connect", "pins": ["U1.SS", "C4.1"], "net": "SS" },
+            { "op": "connect", "pins": ["U1.COMP", "R3.1", "C6.1"], "net": "COMP" },
+            { "op": "connect", "pins": ["R3.2", "C5.1"], "net": "COMP_RC" },
+            { "op": "connect", "pins": ["L1.2", "C7.1", "C8.1", "R1.1", "J2.1"], "net": "+5V" },
+            { "op": "connect", "pins": ["U1.VSNS", "R1.2", "R2.1"], "net": "FB" },
+            { "op": "connect", "pins": ["J1.2", "J2.2", "U1.GND", "C1.2", "C2.2", "C4.2", "C5.2", "C6.2", "D1.A", "C7.2", "C8.2", "R2.2"], "net": "GND" },
+            { "op": "no_connect", "pins": ["U1.EN"] },
+            { "op": "set_net", "net": "+12V", "external": true, "voltage": 12 },
+            { "op": "set_net", "net": "+5V", "voltage": 5 },
+            { "op": "specify", "text": "A 5 V rail", "quote": "I need a 5 V rail", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }] },
+            { "op": "constrain", "kind": "arrangement", "a": "U1", "value": "compact" },
+            { "op": "constrain", "kind": "arrangement", "a": "R1", "value": "up" }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "U1 TPS54331 from +12V: 0.8 V × (1 + 52.3k / 10k) = 4.98 V on +5V; L1 10 µH (about 0.4 A ripple at 570 kHz), D1 B340A as the catch diode, 2 × 22 µF out, 10 µF + 100 nF in, 100 nF BOOT to PH, EN left open (internal pull-up)." }]
+  ]
+}

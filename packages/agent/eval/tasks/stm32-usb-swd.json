@@ -1,0 +1,74 @@
+{
+  "name": "stm32-usb-swd",
+  "prompt": "An STM32 board that talks USB: a USB micro-B port wired to the STM32's USB pins, powered from VBUS through a 3.3 V LDO, decoupling on every supply pin, and an SWD header so I can flash and debug it. The project has an STM32F103C8T6, a micro-B receptacle, a 10-pin Cortex debug header and an 8 MHz crystal.",
+  "design": "stm32-usb-swd.twd.json",
+  "expect": {
+    "parts": ["U1", "U2", "J1", "J2", "Y1"],
+    "nets": ["VBUS", "+3V3", "GND", "USB_DP", "USB_DM", "SWDIO", "SWCLK", "NRST"],
+    "spec": [
+      { "text": "An STM32", "verify": [{ "kind": "part", "category": "ic", "text": ["STM32"] }] },
+      { "text": "A USB device port", "verify": [{ "kind": "part", "category": "connector", "pins": ["D+", "D-", "VBUS"] }] },
+      { "text": "SWD header", "verify": [{ "kind": "part", "category": "connector", "pins": ["SWDIO", "SWCLK"] }] },
+      { "text": "3.3 V from VBUS through an LDO", "verify": [{ "kind": "part", "category": "ic", "text": ["LDO"] }, { "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "STM32F103 with USB micro-B, 3.3 V LDO and SWD header",
+          "ops": [
+            { "op": "specify", "text": "A USB micro-B port wired to the STM32's USB pins", "quote": "a USB micro-B port wired to the STM32's USB pins", "verify": [{ "kind": "part", "category": "connector", "pins": ["D+", "D-", "VBUS"] }] },
+            { "op": "specify", "text": "An SWD header to flash and debug it", "quote": "an SWD header so I can flash and debug it", "verify": [{ "kind": "part", "category": "connector", "pins": ["SWDIO", "SWCLK"] }] },
+            { "op": "add_part", "part": "project:STM32F103C8T6", "refdes": "U1" },
+            { "op": "add_part", "part": "project:USB_MICRO_B", "refdes": "J1" },
+            { "op": "add_part", "part": "project:CORTEX_DEBUG_10", "refdes": "J2" },
+            { "op": "add_part", "part": "project:XTAL_8MHZ", "refdes": "Y1" },
+            { "op": "add_part", "part": "ams:AMS1117-3.3", "refdes": "U2" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "4.7uF", "voltage": "10V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C8", "params": { "capacitance": "10nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C9", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C10", "params": { "capacitance": "20pF", "voltage": "50V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C11", "params": { "capacitance": "20pF", "voltage": "50V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "1.5k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "10k" } },
+            { "op": "connect", "pins": ["J1.VBUS", "U2.VIN", "C1.1"], "net": "VBUS" },
+            { "op": "connect", "pins": ["U2.VOUT", "C2.1", "U1.VDD_1", "U1.VDD_2", "U1.VDD_3", "U1.VBAT", "U1.VDDA", "C3.1", "C4.1", "C5.1", "C6.1", "C7.1", "C8.1", "R1.1", "J2.VTref"], "net": "+3V3" },
+            { "op": "connect", "pins": ["J1.D-", "U1.PA11"], "net": "USB_DM" },
+            { "op": "connect", "pins": ["J1.D+", "U1.PA12", "R1.2"], "net": "USB_DP" },
+            { "op": "connect", "pins": ["J2.SWDIO/TMS", "U1.PA13"], "net": "SWDIO" },
+            { "op": "connect", "pins": ["J2.SWCLK/TCK", "U1.PA14"], "net": "SWCLK" },
+            { "op": "connect", "pins": ["J2.SWO/TDO", "U1.PB3"], "net": "SWO" },
+            { "op": "connect", "pins": ["J2.nRESET", "U1.NRST", "C9.1"], "net": "NRST" },
+            { "op": "connect", "pins": ["U1.BOOT0", "R2.1"], "net": "BOOT0" },
+            { "op": "connect", "pins": ["U1.PD0-OSC_IN", "Y1.1", "C10.1"], "net": "OSC_IN" },
+            { "op": "connect", "pins": ["U1.PD1-OSC_OUT", "Y1.2", "C11.1"], "net": "OSC_OUT" },
+            { "op": "connect", "pins": ["J1.GND", "J1.SHIELD", "U2.GND", "C1.2", "C2.2", "U1.VSS_1", "U1.VSS_2", "U1.VSS_3", "U1.VSSA", "C3.2", "C4.2", "C5.2", "C6.2", "C7.2", "C8.2", "C9.2", "C10.2", "C11.2", "R2.2", "J2.3", "J2.5", "J2.GNDDetect"], "net": "GND" },
+            { "op": "no_connect", "pins": ["J1.ID", "J2.NC/TDI"] },
+            { "op": "set_net", "net": "VBUS", "external": true, "voltage": 5 },
+            { "op": "set_net", "net": "+3V3", "voltage": 3.3, "max_current": 0.1 },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "3.3 V supply", "refs": ["C1", "U2", "C2"] },
+                { "title": "MCU and USB", "refs": ["U1", "J1", "R1", "C3", "C4", "C5", "C6", "C7", "C8", "R2", "C9", "Y1", "C10", "C11"] },
+                { "title": "SWD", "refs": ["J2"] }
+              ]
+            },
+            { "op": "specify", "text": "3.3 V from VBUS through an LDO", "quote": "powered from VBUS through a 3.3 V LDO", "verify": [{ "kind": "part", "category": "ic", "text": ["LDO"] }, { "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "U1 STM32F103C8T6: PA11/PA12 to J1's D−/D+ with 1.5 kΩ from D+ to +3V3 (full speed), 8 MHz Y1 with 20 pF for the 48 MHz USB clock, 100 nF at each VDD plus 4.7 µF, 10 nF + 1 µF on VDDA, BOOT0 to GND through 10k. J2 Cortex debug: SWDIO (PA13), SWCLK (PA14), SWO (PB3), nRESET, VTref on +3V3. U2 AMS1117-3.3 from VBUS with 10 µF in and out." }]
+  ]
+}
