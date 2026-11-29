@@ -1,0 +1,119 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "hbridge-5a",
+  "nets": {},
+  "parts": {
+    "project:IR2104S": {
+      "id": "project:IR2104S",
+      "mpn": "IR2104STRPBF",
+      "manufacturer": "Infineon",
+      "title": "IR2104S",
+      "description": "Half-bridge gate driver, 600 V, high and low side with fixed dead time, VCC 10-20 V, logic inputs 3.3 V compatible (VIH 3 V), SOIC-8",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "SOIC-8",
+      "datasheet": "https://www.infineon.com/assets/row/public/documents/24/49/infineon-ir2104-datasheet-en.pdf",
+      "pins": [
+        {
+          "number": "1",
+          "name": "VCC",
+          "type": "pwr_in",
+          "side": "top",
+          "description": "Low side and logic supply, 10–20 V",
+          "maxVoltage": 25
+        },
+        {
+          "number": "2",
+          "name": "IN",
+          "type": "in",
+          "side": "left",
+          "description": "Logic input for HO and LO, in phase with HO"
+        },
+        {
+          "number": "3",
+          "name": "SD",
+          "type": "in",
+          "side": "left",
+          "description": "Logic input for shutdown (active low)"
+        },
+        {
+          "number": "4",
+          "name": "COM",
+          "type": "pwr_in",
+          "side": "bottom",
+          "description": "Low side return"
+        },
+        {
+          "number": "5",
+          "name": "LO",
+          "type": "out",
+          "side": "right",
+          "description": "Low side gate drive output"
+        },
+        {
+          "number": "6",
+          "name": "VS",
+          "type": "passive",
+          "side": "right",
+          "description": "High side floating supply return (the half-bridge's output)"
+        },
+        {
+          "number": "7",
+          "name": "HO",
+          "type": "out",
+          "side": "right",
+          "description": "High side gate drive output"
+        },
+        {
+          "number": "8",
+          "name": "VB",
+          "type": "pwr_in",
+          "side": "right",
+          "description": "High side floating supply: bootstrap capacitor to VS"
+        }
+      ],
+      "params": {},
+      "requirements": [
+        {
+          "kind": "decouple",
+          "pin": "VCC",
+          "min": "1uF",
+          "src": {
+            "source": "datasheet",
+            "note": "typical connection, p. 1"
+          }
+        },
+        {
+          "kind": "cap_between",
+          "pins": [
+            "VB",
+            "VS"
+          ],
+          "value": "1uF",
+          "src": {
+            "source": "datasheet",
+            "note": "bootstrap capacitor, typical connection p. 1"
+          }
+        }
+      ],
+      "notes": [
+        "Lead assignments: datasheet p. 4 (8 Lead SOIC). VCC 10-20 V (recommended operating conditions, p. 2); VIH 3 V (p. 3).",
+        "A bootstrap diode from VCC to VB and a capacitor from VB to VS supply the high side."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}

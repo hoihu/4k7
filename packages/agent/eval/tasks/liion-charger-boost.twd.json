@@ -1,0 +1,207 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "liion-charger-boost",
+  "nets": {},
+  "parts": {
+    "project:USBC-6P": {
+      "id": "project:USBC-6P",
+      "title": "USB-C receptacle, power only",
+      "description": "USB Type-C receptacle, 6 pins, power only (VBUS, GND, CC1, CC2), SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        {
+          "number": "1",
+          "name": "GND",
+          "type": "pwr_in"
+        },
+        {
+          "number": "2",
+          "name": "VBUS",
+          "type": "pwr_in"
+        },
+        {
+          "number": "3",
+          "name": "CC1",
+          "type": "bidir"
+        },
+        {
+          "number": "4",
+          "name": "CC2",
+          "type": "bidir"
+        },
+        {
+          "number": "5",
+          "name": "SHELL",
+          "type": "passive"
+        }
+      ],
+      "params": {},
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:MCP73831T-2ACI/OT": {
+      "id": "project:MCP73831T-2ACI/OT",
+      "mpn": "MCP73831T-2ACI/OT",
+      "manufacturer": "Microchip",
+      "title": "MCP73831",
+      "description": "Single-cell Li-ion / Li-polymer charger, linear, 4.20 V, 15-500 mA set by PROG, 3.75-6 V in, SOT-23-5",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "SOT-23-5",
+      "datasheet": "https://ww1.microchip.com/downloads/en/DeviceDoc/MCP73831-Family-Data-Sheet-DS20001984H.pdf",
+      "pins": [
+        {
+          "number": "1",
+          "name": "STAT",
+          "type": "out",
+          "side": "right",
+          "description": "Charge status: low while charging, high when done, high-Z in shutdown"
+        },
+        {
+          "number": "2",
+          "name": "VSS",
+          "type": "pwr_in",
+          "side": "bottom"
+        },
+        {
+          "number": "3",
+          "name": "VBAT",
+          "type": "pwr_out",
+          "side": "right",
+          "description": "Charge output to the cell's +; 4.7 µF to VSS"
+        },
+        {
+          "number": "4",
+          "name": "VDD",
+          "type": "pwr_in",
+          "side": "left",
+          "description": "Supply 3.75-6 V; 4.7 µF to VSS",
+          "maxVoltage": 7
+        },
+        {
+          "number": "5",
+          "name": "PROG",
+          "type": "passive",
+          "side": "left",
+          "description": "RPROG to VSS sets the charge current: IREG = 1000 V / RPROG"
+        }
+      ],
+      "params": {},
+      "requirements": [
+        {
+          "kind": "decouple",
+          "pin": "VDD",
+          "min": "4.7uF",
+          "src": {
+            "source": "datasheet",
+            "note": "DS20001984H §3.1, p. 11: bypass VDD with at least 4.7 µF"
+          }
+        },
+        {
+          "kind": "decouple",
+          "pin": "VBAT",
+          "min": "4.7uF",
+          "src": {
+            "source": "datasheet",
+            "note": "DS20001984H §3.2, p. 11: at least 4.7 µF for loop stability"
+          }
+        }
+      ],
+      "notes": [
+        "Pinout: DS20001984H Table 3-1, p. 11 (SOT-23-5).",
+        "IREG (mA) = 1000 / RPROG (kΩ): 2 kΩ gives 500 mA, 10 kΩ 100 mA (§5.1.2, p. 15)."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:MT3608": {
+      "id": "project:MT3608",
+      "mpn": "MT3608",
+      "manufacturer": "Aerosemi",
+      "title": "MT3608",
+      "description": "Boost converter, 2-24 V in, up to 28 V out, 4 A switch current limit, 1.2 MHz, Vref 0.6 V, SOT-23-6",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "SOT-23-6",
+      "datasheet": "https://www.olimex.com/Products/Breadboarding/BB-PWR-3608/resources/MT3608.pdf",
+      "pins": [
+        {
+          "number": "1",
+          "name": "SW",
+          "type": "pwr_out",
+          "side": "right",
+          "description": "Switch node: the inductor and the rectifier's anode",
+          "maxVoltage": 28
+        },
+        {
+          "number": "2",
+          "name": "GND",
+          "type": "pwr_in",
+          "side": "bottom"
+        },
+        {
+          "number": "3",
+          "name": "FB",
+          "type": "in",
+          "side": "right",
+          "description": "Feedback, Vref = 0.6 V"
+        },
+        {
+          "number": "4",
+          "name": "EN",
+          "type": "in",
+          "side": "left",
+          "description": "High: on. Tie to IN for automatic start-up"
+        },
+        {
+          "number": "5",
+          "name": "IN",
+          "type": "pwr_in",
+          "side": "left",
+          "description": "Supply 2-24 V; bypass locally",
+          "maxVoltage": 24
+        },
+        {
+          "number": "6",
+          "name": "NC",
+          "type": "nc",
+          "side": "bottom"
+        }
+      ],
+      "params": {},
+      "requirements": [
+        {
+          "kind": "decouple",
+          "pin": "IN",
+          "min": "10uF",
+          "src": {
+            "source": "datasheet",
+            "note": "capacitor selection, p. 6: 22 µF in and out recommended"
+          }
+        }
+      ],
+      "notes": [
+        "Pinout: datasheet pin description, p. 2.",
+        "Vout = 0.6 V × (1 + R1/R2) (p. 6). Inductor 4.7-22 µH, ceramic 22 µF in and out, Schottky rectifier rated above Vout (p. 6).",
+        "SW is a switching node, not a power output."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}

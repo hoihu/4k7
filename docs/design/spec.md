@@ -355,8 +355,11 @@ uses is dropped at the design's first transaction, so the agent must add the con
 The golden briefs of [Q2](../ROADMAP.md) are tasks of this kind, each with its own `expect.spec` and a scripted solution
 that writes the brief's items with `specify` and meets them on clean checks: `usbc-led`, `buck-12v` (the library's
 TPS54331), `esp32c3-sensor` (an ESP32-C3-MINI-1 and an SHT40 as project parts, a keep-out on the antenna end) and
-`stm32-usb-swd` (an STM32F103C8T6, a micro-B receptacle, a Cortex debug header and a crystal as project parts). The
-STM32 brief is also scripted without its SWD header, which must fail on that item.
+`stm32-usb-swd` (an STM32F103C8T6, a micro-B receptacle, a Cortex debug header and a crystal as project parts),
+`opamp-frontend` (the library's LM358), `hbridge-5a` (two IR2104S as project parts, four generic N-channel MOSFETs, the
+motor and supply nets' `max_current` as the 5 A item) and `liion-charger-boost` (a USB-C receptacle, an MCP73831 and an
+MT3608 as project parts). The STM32 brief is also scripted without its SWD header, and the power bank without its
+charger; each must fail on that item.
 
 ## 10. Not in this step
 

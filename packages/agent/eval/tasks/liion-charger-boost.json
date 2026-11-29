@@ -1,0 +1,78 @@
+{
+  "name": "liion-charger-boost",
+  "prompt": "A small power bank: 5 V in from a USB-C receptacle J1, a single-cell Li-ion charger at about 500 mA for the cell on J2 (pin 1 +, pin 2 −) with a charging LED, and a boost converter from the cell back to 5 V on J3 (pin 1 +5V, pin 2 GND), with its inductor and caps. The project has a USB-C part, the MCP73831 and the MT3608.",
+  "design": "liion-charger-boost.twd.json",
+  "expect": {
+    "parts": ["J1", "J2", "J3", "U1", "U2", "L1"],
+    "nets": ["VBUS", "VBAT", "+5V", "GND"],
+    "values": { "R3": ["2k"] },
+    "spec": [
+      { "text": "USB-C 5 V input", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"] }, { "kind": "measure", "of": "net.voltage", "net": "VBUS", "min": 4.75, "max": 5.25 }] },
+      { "text": "A single-cell Li-ion charger", "verify": [{ "kind": "part", "category": "ic", "text": ["Li-ion"] }] },
+      { "text": "A boost converter back to 5 V", "verify": [{ "kind": "part", "category": "ic", "text": ["boost"] }, { "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }] },
+      { "text": "Decoupling where the parts need it", "verify": [{ "kind": "check", "code": "SEM.DECOUPLING" }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "USB-C in, MCP73831 charger at 500 mA, MT3608 boost to 5 V",
+          "ops": [
+            { "op": "specify", "text": "A single-cell Li-ion charger at about 500 mA", "quote": "a single-cell Li-ion charger at about 500 mA", "verify": [{ "kind": "part", "category": "ic", "text": ["Li-ion"] }] },
+            { "op": "add_part", "part": "project:USBC-6P", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "project:MCP73831T-2ACI/OT", "refdes": "U1" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "4.7uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "2k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R4", "params": { "resistance": "470" } },
+            { "op": "add_part", "part": "generic:LED", "refdes": "D1", "params": { "color": "red" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "4.7uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J2" },
+            { "op": "add_part", "part": "project:MT3608", "refdes": "U2" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "22uF", "voltage": "10V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:L", "refdes": "L1", "params": { "inductance": "22uH", "current": "2A" } },
+            { "op": "add_part", "part": "generic:D", "refdes": "D2", "params": { "mpn": "SS34", "vr": "40V", "current": "3A", "package": "SMA" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R5", "params": { "resistance": "73.2k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R6", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "22uF", "voltage": "10V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J3" },
+            { "op": "connect", "pins": ["J1.VBUS", "U1.VDD", "C1.1", "R4.1"], "net": "VBUS" },
+            { "op": "connect", "pins": ["J1.CC1", "R1.1"], "net": "CC1" },
+            { "op": "connect", "pins": ["J1.CC2", "R2.1"], "net": "CC2" },
+            { "op": "connect", "pins": ["U1.PROG", "R3.1"], "net": "PROG" },
+            { "op": "connect", "pins": ["R4.2", "D1.A"], "net": "LED_A" },
+            { "op": "connect", "pins": ["D1.K", "U1.STAT"], "net": "STAT" },
+            { "op": "connect", "pins": ["U1.VBAT", "C2.1", "J2.1", "U2.IN", "U2.EN", "C3.1", "L1.1"], "net": "VBAT" },
+            { "op": "connect", "pins": ["U2.SW", "L1.2", "D2.A"], "net": "SW" },
+            { "op": "connect", "pins": ["D2.K", "R5.1", "C4.1", "J3.1"], "net": "+5V" },
+            { "op": "connect", "pins": ["U2.FB", "R5.2", "R6.1"], "net": "FB" },
+            { "op": "connect", "pins": ["J1.GND", "J1.SHELL", "R1.2", "R2.2", "U1.VSS", "C1.2", "R3.2", "C2.2", "J2.2", "U2.GND", "C3.2", "R6.2", "C4.2", "J3.2"], "net": "GND" },
+            { "op": "no_connect", "pins": ["U2.NC"] },
+            { "op": "set_net", "net": "VBUS", "external": true, "voltage": 5 },
+            { "op": "set_net", "net": "VBAT", "voltage": 4.2 },
+            { "op": "set_net", "net": "+5V", "voltage": 5 },
+            { "op": "set_symbol", "ref": "U1", "layout": { "left": ["VDD", "PROG"], "right": ["STAT", "VBAT"], "bottom": ["VSS"] } },
+            { "op": "set_symbol", "ref": "U2", "layout": { "left": ["IN", "EN"], "right": ["SW", "FB"], "bottom": ["GND", "NC"] } },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "USB-C input", "refs": ["J1", "R1", "R2"] },
+                { "title": "Li-ion charger", "refs": ["C1", "R4", "D1", "U1", "R3", "C2", "J2"] },
+                { "title": "Boost to 5 V", "refs": ["C3", "L1", "U2", "D2", "R5", "R6", "C4", "J3"] }
+              ]
+            },
+            { "op": "specify", "text": "5 V in from a USB-C receptacle", "quote": "5 V in from a USB-C receptacle J1", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"] }, { "kind": "measure", "of": "net.voltage", "net": "VBUS", "min": 4.75, "max": 5.25 }] },
+            { "op": "specify", "text": "A boost converter from the cell back to 5 V", "quote": "a boost converter from the cell back to 5 V", "verify": [{ "kind": "part", "category": "ic", "text": ["boost"] }, { "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }] },
+            { "op": "specify", "text": "The charger and the boost with their caps", "quote": "with its inductor and caps", "verify": [{ "kind": "check", "code": "SEM.DECOUPLING" }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "J1 USB-C with 5.1 kΩ on CC1 and CC2 brings in VBUS. U1 MCP73831 (4.20 V) with 4.7 µF at VDD and at VBAT (datasheet §3.1, §3.2, p. 11); R3 2 kΩ on PROG: 1000 V / 2 kΩ = 500 mA (§5.1.2, p. 15). D1 with R4 470 Ω from VBUS sinks into STAT and lights while charging. U2 MT3608 from VBAT, EN tied to its input for automatic start, 22 µH L1 and an SS34 Schottky, 22 µF in and out (p. 6); 0.6 V × (1 + 73.2k / 10k) = 4.99 V on +5V. U2 runs from the cell whenever it is connected, also while it charges." }]
+  ]
+}
