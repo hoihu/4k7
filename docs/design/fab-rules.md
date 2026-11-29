@@ -28,6 +28,7 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 |---|---|
 | `track`, `clearance` | rule floors; `DRC.FAB_TRACK` for a track narrower than `track` (per-net widths) |
 | `viaDrill`, `viaPad` | rule floors; `DRC.FAB_VIA` |
+| `viaRing` | `DRC.FAB_VIA_RING` on every via whose (pad − drill) / 2 is below it; `set_board`, `add_vias`, `draw_via` and `edit_copper` refuse such vias or via rules (`FAB_LIMIT`), on top of the drill + 0.1 mm floor that holds without a profile |
 | `annularRing` | `DRC.FAB_RING` on plated component and mounting holes, (pad − drill) / 2 |
 | `pthDrill`, `npthDrill` | `DRC.FAB_HOLE` |
 | `holeToHole`, `padHoleToHole` | `DRC.FAB_HOLE_SPACING`: wall between holes; the second applies when a component or mounting hole is involved |
@@ -77,6 +78,8 @@ Two routes, both ending in the same `FabProfile`:
 **1. Presets** ship with the app (`fabPresets()`): JLCPCB (2 and 4 layers, 1 and 2 oz),
 PCBWay (2 and 4 layers, 1 oz) and Eurocircuits. Each says which capabilities page it was read
 from and on which date, and carries the caveats the page gives (conditions, derived values).
+JLCPCB (read 2026-11-29): via ring 0.05 mm (0.075 preferred); the 4-layer 1 oz component-hole ring is
+0.15 mm (it was 0.2 before, the recommended value) and 4-layer boards are at most 663 × 593 mm.
 
 Eurocircuits does not publish one set of numbers but a **classification**: a pattern class
 (3–9: track, gap, annular ring) combined with a drill class (A–E: smallest hole). Its two tables

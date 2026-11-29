@@ -18,6 +18,8 @@ export interface FabLimits {
   /** Via: smallest drill and smallest pad diameter. */
   viaDrill?: number;
   viaPad?: number;
+  /** Smallest via ring, (pad − drill) / 2, on every layer. */
+  viaRing?: number;
   /** Smallest annular ring of a plated component hole, (pad − drill) / 2. */
   annularRing?: number;
   /** Smallest drilled hole of a plated component pad; of a non-plated (mounting) hole. */
@@ -85,7 +87,8 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
       clearance: track,
       viaDrill: 0.15,
       viaPad: 0.25,
-      annularRing: oz === 1 ? (layers === 2 ? 0.18 : 0.2) : 0.254,
+      viaRing: 0.05,
+      annularRing: oz === 1 ? (layers === 2 ? 0.18 : 0.15) : 0.254,
       pthDrill: 0.15,
       npthDrill: 0.5,
       holeToHole: 0.2,
@@ -95,13 +98,16 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
       silkHeight: 1,
       maskBridge: 0.1,
       minBoard: [3, 3],
-      ...(layers === 2 ? { maxBoard: [670, 600] as [number, number] } : {}),
+      maxBoard: layers === 2 ? [670, 600] : [663, 593],
     },
-    source: { url: JLC_URL, checked: CHECKED },
+    source: { url: JLC_URL, checked: '2026-11-29' },
     origin: 'preset',
     notes: [
       'Via 0.1 mm hole / 0.2 mm pad exists only for boards ≤ 1 mm thick with ENIG or OSP finish; the limits here are the standard 0.15 / 0.25 mm.',
-      'The annular ring is the absolute minimum for plated component holes; JLCPCB recommends 0.25 mm or more.',
+      'Via ring: the via pad is at least the hole + 0.1 mm; 0.075 mm ring (hole + 0.15 mm) preferred.',
+      layers === 4 && oz === 1
+        ? 'The annular ring is the absolute minimum for plated component holes (multilayer, 1 oz); 0.20 mm recommended.'
+        : 'The annular ring is the absolute minimum for plated component holes; JLCPCB recommends 0.25 mm or more.',
       'Hole-to-hole: 0.2 mm between vias, 0.45 mm when a component hole is involved.',
     ],
   };

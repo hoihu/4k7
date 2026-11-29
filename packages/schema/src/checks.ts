@@ -42,6 +42,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRC.FAB_SPOKE': {},
   'DRC.FAB_TRACK': {},
   'DRC.FAB_VIA': {},
+  'DRC.FAB_VIA_RING': {},
   'DRC.FLOATING_PLANE': {},
   'DRC.IR_DROP': { unknownWhen: ['DRC.CURRENT_UNKNOWN'] },
   'DRC.KEEPOUT': {},

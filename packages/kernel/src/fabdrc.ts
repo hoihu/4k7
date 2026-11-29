@@ -5,7 +5,8 @@
  */
 import { fabRuleIssues, MASK_MARGIN } from '@4k7/schema';
 import type { Diagnostic, BoardPad, BoardView, CopperLayer } from '@4k7/schema';
-import { padGap } from './drc.ts';
+import { copperName, padGap } from './drc.ts';
+import { idOf } from './geom.ts';
 import { segSegDist } from './geom.ts';
 
 interface Hole {
@@ -223,6 +224,16 @@ export function fabCopperDrc(b: BoardView): Diagnostic[] {
     if ((l.viaDrill !== undefined && v.drill < l.viaDrill - EPS) || (l.viaPad !== undefined && v.pad < l.viaPad - EPS)) {
       seen.add(key);
       out.push({ code: 'DRC.FAB_VIA', severity: 'error', message: `Vias ${mm(v.drill)} drill / ${mm(v.pad)} pad are below ${fab.house}'s smallest (${l.viaDrill !== undefined ? mm(l.viaDrill) : '–'} / ${l.viaPad !== undefined ? mm(l.viaPad) : '–'}).`, at: { x: v.x, y: v.y }, entities: [] });
+    }
+  }
+  // the ring of every via, (pad − drill) / 2, on every layer
+  const ring = l.viaRing;
+  if (ring !== undefined) {
+    for (const v of b.vias) {
+      const has = (v.pad - v.drill) / 2;
+      if (has >= ring - 1e-9) continue;
+      const id = idOf(v);
+      out.push({ code: 'DRC.FAB_VIA_RING', severity: 'error', message: `${copperName(b, 'via', v)} at ${mm(v.x)}, ${mm(v.y)}: ${mm(v.drill)} drill / ${mm(v.pad)} pad leave a ${mm(Math.max(0, has))} copper ring; ${fab.house} needs ${mm(ring)} (pad at least ${mm(v.drill + 2 * ring)}).`, at: { x: v.x, y: v.y }, entities: id ? [id] : [] });
     }
   }
   // thermal-relief spokes are copper too

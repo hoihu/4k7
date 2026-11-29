@@ -434,6 +434,7 @@ const fabLimitsInput = z.object({
   clearance_mm: z.number().positive().describe('Smallest copper-to-copper gap'),
   via_drill_mm: z.number().positive().optional().describe('Smallest via drill (finished hole)'),
   via_pad_mm: z.number().positive().optional().describe('Smallest via pad diameter'),
+  via_ring_mm: z.number().positive().optional().describe('Smallest via ring, (pad − drill) / 2'),
   annular_ring_mm: z.number().positive().optional().describe('Smallest annular ring of a plated component hole, (pad − drill) / 2. If the fab measures it from the drill tool, add half the tool allowance'),
   pth_drill_mm: z.number().positive().optional().describe('Smallest plated component hole'),
   npth_drill_mm: z.number().positive().optional().describe('Smallest non-plated (mounting) hole'),
