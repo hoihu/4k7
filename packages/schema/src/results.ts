@@ -581,6 +581,8 @@ export interface PinMapMcu {
   unused: string[];
   /** With format 'c': a C header of these pins (#define PIN_<NET> <n>), to paste into firmware. */
   header?: string;
+  /** With format 'dts': a Zephyr devicetree overlay of these pins (<net>-gpios in zephyr,user), no pinctrl. */
+  overlay?: string;
 }
 
 export interface PinMapEntry {

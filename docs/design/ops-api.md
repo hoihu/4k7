@@ -322,6 +322,30 @@ above it; the unused GPIOs are one comment at the end.
 /* Unused GPIOs: PB3 (pin 2), PB4 (pin 3), PB0 (pin 5), PB1 (pin 6) */
 ```
 
+**`format: "dts"`** adds `overlay` to each MCU: a Zephyr devicetree overlay built from the same entries
+(`dtsOverlay`). The same comment naming the MCU, its part, its board (several boards) and the design, and a
+line saying no pinctrl is generated, then in `/ { zephyr,user { … }; };` one `<net>-gpios = <&<ctrl> <n>
+GPIO_ACTIVE_HIGH>;` per pin. `<net>` is the net name lower-cased, every run of other characters one `-`, a
+leading digit prefixed `pin-`; a name taken already gets `-2`, `-3`. `<ctrl>` and `<n>` come from the pin
+name by the header's rule (`gpioOf`): `GPIO<n>`, `GP<n>` give `&gpio0 n` (RP2040); `IO<n>` gives `&gpio0 n`
+below 32, else `&gpio1 n-32` (ESP32); `P<letter><n>` gives `&gpio<letter> n` (the STM32 labels, `&gpiob 2`).
+Any other name gives the property commented out, with why. A pin whose function in use is a bus's (SDA,
+SCL, SCK, MOSI, MISO, TX, RX, or an I2C/SPI/UART function such as `SPI0_CSn`) is still listed, its comment
+saying to move it to a pinctrl node: pinctrl is vendor-specific and left to the firmware author. The
+`WARNING` comments and the unused GPIOs are as in the header.
+
+```dts
+/ {
+	zephyr,user {
+		/* WARNING: J4.1 (SCK) meets J5.1 (SCK_LED): two nets joined */
+		sck-gpios = <&gpiob 2 GPIO_ACTIVE_HIGH>;  /* PB2, pin 7, uses SCK: a bus function, move it to a pinctrl node */
+		/* nreset-gpios  -- RUN, pin 3, function unknown: the pin name gives no GPIO number */
+	};
+};
+
+/* Unused GPIOs: PB3 (pin 2), PB4 (pin 3), PB0 (pin 5), PB1 (pin 6) */
+```
+
 ## 7. Blocks of another project (`list_blocks`, `import_block`)
 
 `design_query list_blocks { project }` reads another project in the projects folder, by its id (the file
