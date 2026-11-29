@@ -11,7 +11,7 @@ import { boardInputs, Memo } from './derive.ts';
 import { currentCheck, currentDrc } from './current.ts';
 import { applyWaivers, boardCopy, cardOf, clone, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
 import { viewOf } from './drawing.ts';
-import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padShorts, planeViaDrc, splitDrc, thermalDrc } from './drc.ts';
+import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padShorts, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
 import { fabCopperDrc, fabPlacementDrc } from './fabdrc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { keepoutDrc } from './keepout.ts';
@@ -196,7 +196,7 @@ export function placeBoard(d: Design, sch: SchematicView): BoardView {
     view.diagnostics.push(...panelTabDrc(view));
   }
   // (pads that touch: a short, from the placement on, routed or not)
-  view.diagnostics.push(...fabPlacementDrc(view, boardName(d), !!d.focus), ...keepoutDrc(view), ...padShorts(view));
+  view.diagnostics.push(...fabPlacementDrc(view, boardName(d), !!d.focus), ...viaRuleDrc(view, boardName(d), !!d.focus), ...keepoutDrc(view), ...padShorts(view));
   applyWaivers(d, view.diagnostics);
   return view;
 }

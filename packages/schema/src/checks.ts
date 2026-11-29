@@ -65,6 +65,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRC.UNROUTED': {},
   'DRC.VIA_CURRENT': { unknownWhen: ['DRC.CURRENT_UNKNOWN', 'DRC.CURRENT_UNVERIFIED'] },
   'DRC.VIA_IN_PAD': {},
+  'DRC.VIA_RULE_RING': {},
   // ENC
   'ENC.BLOCKED': {},
   'ENC.BRIDGE': {},
