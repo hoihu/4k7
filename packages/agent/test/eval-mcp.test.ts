@@ -92,6 +92,10 @@ describe('headless eval server (/mcp without a tab)', () => {
     // the kernel's answer, as the app gives it: every guide there is
     expect(JSON.parse(out(bad))).toEqual({ error: `No guide "nope". Guides: ${GuideTopic.options.join(', ')}.`, guides: GuideTopic.options });
     expect(out(bad)).toContain('boards');
+    expect(out(bad)).toContain('firmware');
+    const firmware = await call('design_query', { op: 'get_guide', topic: 'firmware' });
+    const fw = readFileSync(new URL('../../../docs/design/firmware.md', import.meta.url), 'utf8');
+    expect(out(firmware)).toBe(fw.replace(/^#[^\n]*\n+(>[^\n]*\n)+\n*/, ''));
   });
 
   it('answers list_blocks through the kernel: there is no projects folder in the eval', async () => {

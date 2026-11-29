@@ -58,11 +58,30 @@ describe('get_guide from the guides the app hands over', () => {
     expect(lamp(true).query({ op: 'get_guide', topic: 'boards' }, { guides })).toMatch(/board/i);
   });
 
+  it('serves the firmware guide, the same on a design of several boards', () => {
+    const doc = readFileSync(new URL('../../../docs/design/firmware.md', import.meta.url), 'utf8');
+    for (const k of [lamp(), lamp(true)]) {
+      const out = k.query({ op: 'get_guide', topic: 'firmware' }, { guides });
+      expect(out).toBe(doc.replace(HEADER, ''));
+      expect(out as string).toContain('get_pinmap');
+    }
+  });
+
+  it('has a design doc for every topic, and the app hands each one over', () => {
+    const app = readFileSync(new URL('../../../apps/web/src/lib/app.svelte.ts', import.meta.url), 'utf8');
+    for (const t of GuideTopic.options) {
+      expect(guides![t], t).toMatch(/^# /);
+      expect(app, t).toContain(`docs/design/${t.replace('_', '-')}.md?raw`);
+      expect(app, t).toMatch(new RegExp(`GUIDES[^\\n]*\\b${t}: `));
+    }
+  });
+
   it('lists every guide for a topic it does not have', () => {
     const out = lamp().query({ op: 'get_guide', topic: 'nope' }, { guides }) as { error: string; guides: string[] };
     expect(out.error).toBe(`No guide "nope". Guides: ${GuideTopic.options.join(', ')}.`);
     expect(out.guides).toEqual(GuideTopic.options);
     expect(out.guides).toContain('boards');
+    expect(out.guides).toContain('firmware');
     expect(lamp().query({ op: 'get_guide' }, { guides })).toMatchObject({ guides: GuideTopic.options });
   });
 

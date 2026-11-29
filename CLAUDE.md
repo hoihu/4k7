@@ -91,6 +91,7 @@ Start with `docs/ARCHITECTURE.md` (overview, package table, roadmap).
 | `fab-rules.md`, `fab-check.md`, `assembly.md` | Manufacturer limits; production files read back and checked (`packages/fab`); polarity marks, pick-and-place |
 | `sourcing.md`, `cost.md` | Catalogue lookup, stock check, order cost (`packages/parts`); `cost.md` is the cost agent's guide |
 | `enclosure.md`, `mechanics.md` | Enclosure script (`packages/fab`); agent guide `get_guide mechanics` |
+| `firmware.md` | Keeping a firmware repository in step with the pin map (`get_pinmap`); agent guide `get_guide firmware` |
 | `ui.md` | UI concept (`apps/web`) |
 
 `docs/ROADMAP.md` is the plan for what comes next: packages by id (Q, A, X, P, S, L) with what makes each done, their
@@ -99,7 +100,7 @@ built code. `docs/MARKET_REVIEW.md` is a source of the roadmap; the table at its
 `docs/design/spec.md` (A1, A2), `scorecard.md` (Q1) and `kicad-export.md` (X1, X2) are the designs of the first
 packages: build from them, and correct them in the same PR where the code has to differ.
 
-Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `boards.md`) are text the agent itself reads: write them to the agent.
+Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `boards.md`, `firmware.md`) are text the agent itself reads: write them to the agent.
 
 ## Conventions
 
