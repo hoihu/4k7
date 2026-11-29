@@ -28,8 +28,8 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    schematic, and one closable drawer in layout. The Spec tab has the spec's counts on top and one row
    per item, violated first, with its status and the boards it names; a row opens to how each verifier came
    out ([spec](spec.md) §7). The user adds an item (a field on top), changes its text (in the opened row)
-   and removes it (its ✕), each a user edit through `specify` / `remove_spec` like any other: undoable, in
-   History.
+   and removes it (its ✕), ticks a manual verifier (its checkbox) and confirms an assumed item (Confirm),
+   each a user edit through `specify` / `remove_spec` like any other: undoable, in History.
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
