@@ -69,7 +69,7 @@ describe('agent eval runner', () => {
 });
 
 describe('golden tasks', () => {
-  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json']) {
+  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json', 'opamp-frontend.json', 'hbridge-5a.json', 'liion-charger-boost.json']) {
     it(`${file} parses, its design loads clean, and its scripted solution scores ok`, async () => {
       const task = load<EvalTask>(file);
       expect(task.prompt.length).toBeGreaterThan(20);
@@ -95,6 +95,23 @@ describe('golden tasks', () => {
     expect(score.erc_errors).toBe(0);
     expect(score.spec_failures).toEqual(['spec: "SWD header" violated: no fitted connector has pins SWDIO and SWCLK']);
     expect(score.failures).toEqual(['no part J2', ...score.spec_failures!]);
+  });
+
+  it('fails the power-bank brief built without its charger IC, on the expected item, with clean checks', async () => {
+    const task = load<EvalTask>('liion-charger-boost.json');
+    const edit = task.script![0]![0]! as Extract<Block, { type: 'tool_use' }>;
+    const input = edit.input as { summary: string; ops: Record<string, unknown>[] };
+    // no U1, nor what only hangs on it (the PROG resistor, the charging LED)
+    const gone = ['U1', 'R3', 'R4', 'D1'];
+    const ops = input.ops
+      .filter((op) => !gone.includes(String(op.refdes ?? op.ref)) && op.op !== 'describe' && !(op.op === 'specify' && String(op.text).includes('charger')))
+      .map((op) => (Array.isArray(op.pins) ? { ...op, pins: op.pins.filter((p: string) => !gone.includes(p.split('.')[0]!)) } : op))
+      .filter((op) => !Array.isArray(op.pins) || op.pins.length);
+    const script = [[{ ...edit, input: { ...input, ops } }], ...task.script!.slice(1)];
+    const score = await runTask(load<Design>(task.design!), { ...task, script }, scriptedFor({ ...task, script }));
+    expect(score.erc_errors).toBe(0);
+    expect(score.spec_failures).toEqual(['spec: "A single-cell Li-ion charger" violated: no fitted ic matches "li-ion"']);
+    expect(score.failures).toEqual(['no part U1', ...score.spec_failures!]);
   });
 
   it('fails a part whose value is not one the task accepts', async () => {

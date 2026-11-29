@@ -1,0 +1,108 @@
+{
+  "name": "hbridge-5a",
+  "prompt": "An H-bridge for a 12 V DC motor that draws up to 5 A: 12 V in on J1 (pin 1 +12V, pin 2 GND) with bulk capacitance, the motor on J2, and the logic inputs IN_A, IN_B and an enable on J3 (pin 4 GND) from a 3.3 V MCU. Four N-channel MOSFETs with two half-bridge drivers, and the motor and supply nets sized for 5 A. The project has the IR2104S driver.",
+  "design": "hbridge-5a.twd.json",
+  "expect": {
+    "parts": ["J1", "J2", "J3", "U1", "U2", "Q1", "Q2", "Q3", "Q4"],
+    "nets": ["+12V", "GND", "MOTOR_A", "MOTOR_B", "IN_A", "IN_B", "EN"],
+    "spec": [
+      { "text": "Four N-channel MOSFETs", "verify": [{ "kind": "part", "category": "transistor", "min": 4 }] },
+      { "text": "Two half-bridge drivers", "verify": [{ "kind": "part", "category": "ic", "text": ["half-bridge"], "min": 2 }] },
+      { "text": "12 V supply", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+12V", "min": 11.4, "max": 12.6 }] },
+      {
+        "text": "Motor and supply nets sized for 5 A",
+        "verify": [
+          { "kind": "measure", "of": "net.max_current", "net": "MOTOR_A", "min": 5 },
+          { "kind": "measure", "of": "net.max_current", "net": "MOTOR_B", "min": 5 },
+          { "kind": "measure", "of": "net.max_current", "net": "+12V", "min": 5 }
+        ]
+      }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "5 A H-bridge: two IR2104S and four N-channel MOSFETs",
+          "ops": [
+            { "op": "specify", "text": "Four N-channel MOSFETs", "quote": "Four N-channel MOSFETs with two half-bridge drivers", "verify": [{ "kind": "part", "category": "transistor", "min": 4 }] },
+            { "op": "specify", "text": "Two half-bridge drivers", "quote": "Four N-channel MOSFETs with two half-bridge drivers", "verify": [{ "kind": "part", "category": "ic", "text": ["half-bridge"], "min": 2 }] },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J1" },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J2" },
+            { "op": "add_part", "part": "generic:CONN_1x4", "refdes": "J3" },
+            { "op": "add_part", "part": "generic:CP", "refdes": "C1", "params": { "capacitance": "470uF", "voltage": "25V" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "10uF", "voltage": "25V", "package": "1206" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "25V", "package": "0603" } },
+            { "op": "add_part", "part": "project:IR2104S", "refdes": "U1" },
+            { "op": "add_part", "part": "project:IR2104S", "refdes": "U2" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "1uF", "voltage": "25V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "1uF", "voltage": "25V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:D", "refdes": "D1", "params": { "mpn": "US1D", "vr": "200V", "current": "1A", "package": "SMA" } },
+            { "op": "add_part", "part": "generic:D", "refdes": "D2", "params": { "mpn": "US1D", "vr": "200V", "current": "1A", "package": "SMA" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "1uF", "voltage": "25V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "1uF", "voltage": "25V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "10" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "10" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "10" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R4", "params": { "resistance": "10" } },
+            { "op": "add_part", "part": "generic:NMOS", "refdes": "Q1", "params": { "mpn": "AO3400A", "vds": "30V", "id": "5.7A" } },
+            { "op": "add_part", "part": "generic:NMOS", "refdes": "Q2", "params": { "mpn": "AO3400A", "vds": "30V", "id": "5.7A" } },
+            { "op": "add_part", "part": "generic:NMOS", "refdes": "Q3", "params": { "mpn": "AO3400A", "vds": "30V", "id": "5.7A" } },
+            { "op": "add_part", "part": "generic:NMOS", "refdes": "Q4", "params": { "mpn": "AO3400A", "vds": "30V", "id": "5.7A" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R5", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R6", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R7", "params": { "resistance": "10k" } },
+            { "op": "connect", "pins": ["J1.1", "C1.+", "C2.1", "C3.1", "U1.VCC", "U2.VCC", "C4.1", "C5.1", "D1.A", "D2.A", "Q1.D", "Q3.D"], "net": "+12V" },
+            { "op": "connect", "pins": ["D1.K", "U1.VB", "C6.1"], "net": "VB_A" },
+            { "op": "connect", "pins": ["D2.K", "U2.VB", "C7.1"], "net": "VB_B" },
+            { "op": "connect", "pins": ["U1.HO", "R1.1"], "net": "HO_A" },
+            { "op": "connect", "pins": ["R1.2", "Q1.G"], "net": "GATE_HA" },
+            { "op": "connect", "pins": ["U1.LO", "R2.1"], "net": "LO_A" },
+            { "op": "connect", "pins": ["R2.2", "Q2.G"], "net": "GATE_LA" },
+            { "op": "connect", "pins": ["U2.HO", "R3.1"], "net": "HO_B" },
+            { "op": "connect", "pins": ["R3.2", "Q3.G"], "net": "GATE_HB" },
+            { "op": "connect", "pins": ["U2.LO", "R4.1"], "net": "LO_B" },
+            { "op": "connect", "pins": ["R4.2", "Q4.G"], "net": "GATE_LB" },
+            { "op": "connect", "pins": ["U1.VS", "C6.2", "Q1.S", "Q2.D", "J2.1"], "net": "MOTOR_A" },
+            { "op": "connect", "pins": ["U2.VS", "C7.2", "Q3.S", "Q4.D", "J2.2"], "net": "MOTOR_B" },
+            { "op": "connect", "pins": ["J3.1", "U1.IN", "R5.1"], "net": "IN_A" },
+            { "op": "connect", "pins": ["J3.2", "U2.IN", "R6.1"], "net": "IN_B" },
+            { "op": "connect", "pins": ["J3.3", "U1.SD", "U2.SD", "R7.1"], "net": "EN" },
+            { "op": "connect", "pins": ["J1.2", "J3.4", "C1.-", "C2.2", "C3.2", "C4.2", "C5.2", "U1.COM", "U2.COM", "Q2.S", "Q4.S", "R5.2", "R6.2", "R7.2"], "net": "GND" },
+            { "op": "set_net", "net": "+12V", "external": true, "voltage": 12, "max_current": 5, "track_mm": 2 },
+            { "op": "set_net", "net": "GND", "max_current": 5, "track_mm": 2 },
+            { "op": "set_net", "net": "MOTOR_A", "max_current": 5, "track_mm": 2 },
+            { "op": "set_net", "net": "MOTOR_B", "max_current": 5, "track_mm": 2 },
+            { "op": "constrain", "kind": "arrangement", "a": "C6", "value": "up" },
+            { "op": "constrain", "kind": "arrangement", "a": "C7", "value": "up" },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "12 V input", "refs": ["J1", "C1", "C2", "C3"] },
+                { "title": "Logic inputs", "refs": ["J3", "R5", "R6", "R7"] },
+                { "title": "Gate driver A", "refs": ["C4", "D1", "U1", "C6", "R1", "R2"] },
+                { "title": "Gate driver B", "refs": ["C5", "D2", "U2", "C7", "R3", "R4"] },
+                { "title": "H-bridge and motor", "refs": ["Q1", "Q2", "Q3", "Q4", "J2"] }
+              ]
+            },
+            { "op": "specify", "text": "A 12 V supply", "quote": "12 V in on J1", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+12V", "min": 11.4, "max": 12.6 }] },
+            {
+              "op": "specify",
+              "text": "The motor and supply nets sized for 5 A",
+              "quote": "the motor and supply nets sized for 5 A",
+              "verify": [
+                { "kind": "measure", "of": "net.max_current", "net": "MOTOR_A", "min": 5 },
+                { "kind": "measure", "of": "net.max_current", "net": "MOTOR_B", "min": 5 },
+                { "kind": "measure", "of": "net.max_current", "net": "+12V", "min": 5 }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "U1 and U2 IR2104S drive one half each: IN high turns HO (Q1, Q3) on, IN low turns LO (Q2, Q4) on, with the driver's dead time between; EN on both SD pins switches the bridge off (VIH 3 V, so 3.3 V logic drives it; datasheet p. 3). Each has 1 µF at VCC from +12V, a US1D bootstrap diode and 1 µF from VB to VS (typical connection, p. 1). Q1–Q4 AO3400A (30 V, 5.7 A, SOT-23) through 10 Ω gate resistors; at 5 A continuous they run warm, so give their drains copper on the board. 470 µF + 10 µF + 100 nF on +12V. IN_A, IN_B and EN have 10k pull-downs, so the bridge is off with J3 unplugged. +12V, GND, MOTOR_A and MOTOR_B are set to 5 A with 2 mm tracks (about 0.3 mm per amp on 1 oz copper)." }]
+  ]
+}
