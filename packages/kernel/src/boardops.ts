@@ -9,7 +9,7 @@ import { dropOffset, keepPlacement, placedOf, storedPlacement } from './board.ts
 import { autoPlanes, padNet } from './placer.ts';
 import { routability } from './congestion.ts';
 import { boardCopy, cardOf, findNet, madeBy, nextId, pinLabel, reject, resolveComponent, resolvePins } from './doc.ts';
-import { underBody, viaRingIssue } from './drc.ts';
+import { fabViaRingIssue, underBody, viaRingIssue } from './drc.ts';
 import { r3 } from './geom.ts';
 import { constrain } from './netops.ts';
 import { boardOutline, pathFigures, pathPolygon } from './outline.ts';
@@ -70,6 +70,8 @@ export function setBoard(d: Design, op: Extract<EditOp, { op: 'set_board' }>): O
   // the resulting rules, also when only one of the two changes
   const ring = (op.via_drill_mm !== undefined || op.via_pad_mm !== undefined) && viaRingIssue(b.rules.viaDrill, b.rules.viaPad, 'via_pad_mm');
   if (ring) reject({ code: 'BOARD_INVALID', message: ring });
+  const fabRing = (op.via_drill_mm !== undefined || op.via_pad_mm !== undefined) && fabViaRingIssue(b.fab, b.rules.viaDrill, b.rules.viaPad, 'via_pad_mm');
+  if (fabRing) reject({ code: 'FAB_LIMIT', message: `${fabRing} Or choose another profile with set_fab_profile.` });
   rule('edgeClearance', op.edge_clearance_mm, 'edge clearance');
   if (op.layers && b.fab) {
     // a bigger stack can raise the limit (inner-layer edge distance)
@@ -129,6 +131,7 @@ export function setFabProfile(d: Design, op: Extract<EditOp, { op: 'set_fab_prof
       clearance: i.clearance_mm,
       ...(i.via_drill_mm !== undefined ? { viaDrill: i.via_drill_mm } : {}),
       ...(i.via_pad_mm !== undefined ? { viaPad: i.via_pad_mm } : {}),
+      ...(i.via_ring_mm !== undefined ? { viaRing: i.via_ring_mm } : {}),
       ...(i.annular_ring_mm !== undefined ? { annularRing: i.annular_ring_mm } : {}),
       ...(i.pth_drill_mm !== undefined ? { pthDrill: i.pth_drill_mm } : {}),
       ...(i.npth_drill_mm !== undefined ? { npthDrill: i.npth_drill_mm } : {}),
@@ -549,6 +552,8 @@ export function addVias(d: Design, op: Extract<EditOp, { op: 'add_vias' }>): OpR
   const size = op.size_mm ?? Math.max(b.rules.viaPad, drill + 0.2);
   const ring = viaRingIssue(drill, size);
   if (ring) reject({ code: 'BOARD_INVALID', message: ring });
+  const fabRing = fabViaRingIssue(b.fab, drill, size);
+  if (fabRing) reject({ code: 'FAB_LIMIT', message: fabRing });
   const pitch = op.pitch_mm ?? VIA_PITCH[op.kind];
   if (op.kind !== 'points' && op.kind !== 'drop' && (op.kind !== 'tie' || op.pitch_mm !== undefined) && pitch < size + 0.1) reject({ code: 'BOARD_INVALID', message: `Vias ${size} mm wide ${pitch} mm apart would touch; give pitch_mm at least ${r3(size + 0.1)} mm.` });
   const netOf = (name: string) => {

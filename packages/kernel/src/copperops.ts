@@ -10,12 +10,12 @@
  * (RouteHelperResult), so the kernel stays responsive and the user can watch and stop it.
  */
 import type { ImportSources } from './importops.ts';
-import { DEFAULT_BOARD, padHasPin, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
+import { DEFAULT_BOARD, padHasPin, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
 import { boardRouteInput, copperKey, placedOf, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, neckDrc, viaRingIssue } from './drc.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, viaRingIssue } from './drc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { padPointDist } from './keep.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
@@ -573,16 +573,18 @@ export function drawVia(d: Design, op: Extract<EditOp, { op: 'draw_via' }>): OpR
   if (!net) reject({ code: 'NET_UNKNOWN', message: `No net "${op.net}".`, candidates: Object.values(d.nets).map((n) => n.name) });
   const drill = op.drill_mm ?? b.rules.viaDrill;
   const size = op.size_mm ?? Math.max(b.rules.viaPad, drill + 0.2);
-  viaSize(drill, size);
+  viaSize(drill, size, b.fab);
   if (b.keepouts?.length) rejectViaInKeepout(placedOf(d), op.at[0], op.at[1], size);
   const via: DrawnVia = { id: nextId(dc, 'v'), netId: net!.id, x: r3(op.at[0]), y: r3(op.at[1]), drill, pad: size };
   dc.vias.push(via);
   return { op: op.op, effect: `via ${via.id}: ${net!.name} at ${via.x}, ${via.y} (${drill}/${size} mm)`, ids: ['board', via.id] };
 }
 
-function viaSize(drill: number, size: number) {
+function viaSize(drill: number, size: number, fab?: FabProfile) {
   const why = viaRingIssue(drill, size);
   if (why) reject({ code: 'BOARD_INVALID', message: why });
+  const fabWhy = fabViaRingIssue(fab, drill, size);
+  if (fabWhy) reject({ code: 'FAB_LIMIT', message: fabWhy });
 }
 
 /** Whether a track's end (point index 0 or the last) lies on a pad of its net (it stays there when the track is shifted). */
@@ -668,7 +670,7 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
     for (const v of vias) {
       const drill = op.drill_mm ?? v.drill;
       const size = op.size_mm ?? Math.max(v.pad, drill + 0.2);
-      viaSize(drill, size);
+      viaSize(drill, size, b.fab);
       Object.assign(v, { drill, pad: size });
     }
     did.push(`vias ${op.drill_mm ?? '…'}/${op.size_mm ?? '…'} mm`);

@@ -3,7 +3,7 @@
  * between tracks, vias and pads of different nets on the same layer.
  */
 import { cutoutDistance, insideBoard, padCapsule, roundPadDist } from '@4k7/schema';
-import type { Diagnostic, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
+import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { idOf, neckReach, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
 
@@ -42,6 +42,14 @@ export const VIA_RING_MIN = 0.1;
 export function viaRingIssue(drill: number, pad: number, field = 'size_mm'): string | undefined {
   if (pad >= drill + VIA_RING_MIN - 1e-9) return undefined;
   return `A ${pad} mm via pad round a ${drill} mm drill leaves no copper ring; give ${field} at least ${Math.round((drill + VIA_RING_MIN) * 1000) / 1000} mm.`;
+}
+
+/** Why a via of this drill and pad is below the fab profile's via ring (FabLimits.viaRing), or undefined. See docs/design/fab-rules.md. */
+export function fabViaRingIssue(fab: FabProfile | undefined, drill: number, pad: number, field = 'size_mm'): string | undefined {
+  const min = fab?.limits.viaRing;
+  if (min === undefined || (pad - drill) / 2 >= min - 1e-9) return undefined;
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  return `A ${pad} mm via pad round a ${drill} mm drill leaves a ${r(Math.max(0, (pad - drill) / 2))} mm copper ring; ${fab!.house} needs ${min} mm (${fab!.tier}): give ${field} at least ${r(drill + 2 * min)} mm.`;
 }
 
 /** The board's via rules (set_board via_drill_mm / via_pad_mm) give every routed via a ring. `several`: the message names the board. */
