@@ -35,6 +35,21 @@ export const copperName = (b: Pick<BoardView, 'netNames'>, kind: 'track' | 'via'
   return id ? `${kind} ${id} (${net})` : `${kind} ${net}`;
 };
 
+/** A via's pad is at least its drill + this (mm), or it leaves no copper ring (JLCPCB: 0.1 mm, 0.15 preferred). */
+export const VIA_RING_MIN = 0.1;
+
+/** Why a via of this drill and pad is refused, or undefined when its ring is wide enough. */
+export function viaRingIssue(drill: number, pad: number, field = 'size_mm'): string | undefined {
+  if (pad >= drill + VIA_RING_MIN - 1e-9) return undefined;
+  return `A ${pad} mm via pad round a ${drill} mm drill leaves no copper ring; give ${field} at least ${Math.round((drill + VIA_RING_MIN) * 1000) / 1000} mm.`;
+}
+
+/** The board's via rules (set_board via_drill_mm / via_pad_mm) give every routed via a ring. `several`: the message names the board. */
+export function viaRuleDrc(b: BoardView, board: string, several = false): Diagnostic[] {
+  const why = viaRingIssue(b.rules.viaDrill, b.rules.viaPad, 'via_pad_mm');
+  return why ? [{ code: 'DRC.VIA_RULE_RING', severity: 'error', message: `${several ? `Board "${board}": ` : ''}The board's via rules: ${why} Fix them with set_board${several ? ` board: "${board}"` : ''}.`, entities: [board] }] : [];
+}
+
 /**
  * Clearance between the copper of different nets on each layer. `focus`: only findings that
  * involve these drawn tracks and vias (by id), e.g. what an op just drew.

@@ -15,7 +15,7 @@ import { boardRouteInput, copperKey, placedOf, softened, storedPlacement } from 
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, neckDrc } from './drc.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, neckDrc, viaRingIssue } from './drc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { padPointDist } from './keep.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
@@ -581,7 +581,8 @@ export function drawVia(d: Design, op: Extract<EditOp, { op: 'draw_via' }>): OpR
 }
 
 function viaSize(drill: number, size: number) {
-  if (size < drill + 0.1) reject({ code: 'BOARD_INVALID', message: `A ${size} mm via pad round a ${drill} mm drill leaves no copper ring; give size_mm at least ${r3(drill + 0.1)} mm.` });
+  const why = viaRingIssue(drill, size);
+  if (why) reject({ code: 'BOARD_INVALID', message: why });
 }
 
 /** Whether a track's end (point index 0 or the last) lies on a pad of its net (it stays there when the track is shifted). */

@@ -67,7 +67,8 @@ On a design of several boards it does this on every board, or with `board` on th
 tier of the same house: [multi-board](multi-board.md) §5).
 
 `set_board` also gained `via_drill_mm`, `via_pad_mm` and `edge_clearance_mm`; those three rules
-were fixed defaults before.
+were fixed defaults before. It refuses a via pad less than the drill + 0.1 mm (the rule of `add_vias` and
+`draw_via`, checked on the resulting rules); a design that has such rules gets `DRC.VIA_RULE_RING`.
 
 ## Where the limits come from
 

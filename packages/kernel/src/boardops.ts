@@ -9,7 +9,7 @@ import { dropOffset, keepPlacement, placedOf, storedPlacement } from './board.ts
 import { autoPlanes, padNet } from './placer.ts';
 import { routability } from './congestion.ts';
 import { boardCopy, cardOf, findNet, madeBy, nextId, pinLabel, reject, resolveComponent, resolvePins } from './doc.ts';
-import { underBody } from './drc.ts';
+import { underBody, viaRingIssue } from './drc.ts';
 import { r3 } from './geom.ts';
 import { constrain } from './netops.ts';
 import { boardOutline, pathFigures, pathPolygon } from './outline.ts';
@@ -67,6 +67,9 @@ export function setBoard(d: Design, op: Extract<EditOp, { op: 'set_board' }>): O
   rule('powerTrack', op.power_track_mm, 'power track');
   rule('viaDrill', op.via_drill_mm, 'via drill');
   rule('viaPad', op.via_pad_mm, 'via pad');
+  // the resulting rules, also when only one of the two changes
+  const ring = (op.via_drill_mm !== undefined || op.via_pad_mm !== undefined) && viaRingIssue(b.rules.viaDrill, b.rules.viaPad, 'via_pad_mm');
+  if (ring) reject({ code: 'BOARD_INVALID', message: ring });
   rule('edgeClearance', op.edge_clearance_mm, 'edge clearance');
   if (op.layers && b.fab) {
     // a bigger stack can raise the limit (inner-layer edge distance)
@@ -544,7 +547,8 @@ export function addVias(d: Design, op: Extract<EditOp, { op: 'add_vias' }>): OpR
   const b = boardCopy(d);
   const drill = op.drill_mm ?? b.rules.viaDrill;
   const size = op.size_mm ?? Math.max(b.rules.viaPad, drill + 0.2);
-  if (size < drill + 0.1) reject({ code: 'BOARD_INVALID', message: `A ${size} mm via pad round a ${drill} mm drill leaves no copper ring; give size_mm at least ${drill + 0.1} mm.` });
+  const ring = viaRingIssue(drill, size);
+  if (ring) reject({ code: 'BOARD_INVALID', message: ring });
   const pitch = op.pitch_mm ?? VIA_PITCH[op.kind];
   if (op.kind !== 'points' && op.kind !== 'drop' && (op.kind !== 'tie' || op.pitch_mm !== undefined) && pitch < size + 0.1) reject({ code: 'BOARD_INVALID', message: `Vias ${size} mm wide ${pitch} mm apart would touch; give pitch_mm at least ${r3(size + 0.1)} mm.` });
   const netOf = (name: string) => {
