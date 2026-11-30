@@ -158,7 +158,8 @@ function shapePolys(s: FabShape): number[][] {
 
 /* the grid */
 
-interface Grid {
+/** A grid of cells `res` mm wide from x0, y0 (files' mm), W by H cells. */
+export interface Grid {
   x0: number;
   y0: number;
   W: number;
@@ -208,8 +209,8 @@ function scan(g: Grid, ps: number[][], span: (j: number, i0: number, i1: number)
   }
 }
 
-/** A layer's copper: its objects in order, dark ones adding, clear ones erasing. */
-function draw(g: Grid, objects: FabObject[]): Uint8Array {
+/** A layer's copper: its objects in order, dark ones adding, clear ones erasing (also filecheck.ts, on a small grid round each hole). */
+export function draw(g: Grid, objects: FabObject[]): Uint8Array {
   const px = new Uint8Array(g.W * g.H);
   for (const o of objects) {
     const v = o.dark ? 1 : 0;

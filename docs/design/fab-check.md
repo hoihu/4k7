@@ -111,6 +111,27 @@ lines as comments. A build not released says `-dev` after the version.
   its pads) was kept as copper joined to nothing, without a word: the router keeps the biggest island
   when none is touched. `Zone.floating` marks it and `DRC.FLOATING_PLANE` warns.
 
+## The ring round each plated hole (`packages/fab/src/filecheck.ts`)
+
+Groundwork for a CAM-style annular-ring check of the files (2026-11-30), beside the model's
+`DRC.FAB_VIA_RING`: not shown in the checks, the viewer or the export yet. `checkHoleRings(set,
+{ viaRing, pthRing }, design?)` takes every plated hole of the drill files to every copper layer:
+
+- **RING**: the narrowest copper from the hole's wall outwards, 0 where the wall is not all in copper;
+- **NO_PAD**: no copper at the hole on that layer (a via's pad missing from an inner layer);
+- **OFFSET**: the hole more than 0.01 mm off its round pad's centre (the drill file rounds to 0.001).
+
+A hole in a round flash that nothing cleared after it is measured exactly (the pad's radius less the
+hole's and the offset); copper joined to the pad (a track, a plane) does not count, as in a fab's
+check. Everything else (a plane, a square or oval pad, a slot, a cleared flash) is drawn with the
+netlist check's raster on a 5 µm grid round the hole and sampled along rays out of the wall, about one
+per cell of the wall: right to within a cell. The rule: `pthRing` for a hole at a pad with a drill of
+the design, `viaRing` for the design's vias and for holes at no pad (our drill files mark neither),
+and for every hole without a design. `filecheck.test.ts` has hand-written cases (a good via, an
+eccentric drill, pad = drill, a missing In1.Cu pad, a via in a plane and near its cut-out) and the
+files 4k7 writes: 4 and 2 layers, a 0.55 / 0.5 via flagged on all four layers (0.025 against 0.05),
+both boards of a design of two and a panel, clean.
+
 ## Tests
 
 `netcheck.test.ts`: the check on hand-written Gerbers (a short and its spot, overlapping pads, an open and

@@ -9,6 +9,7 @@ export * from './enclosure.ts';
 export * from './enclosure-api.ts';
 export * from './print.ts';
 export * from './netcheck.ts';
+export * from './filecheck.ts';
 export * from './netdesign.ts';
 export * from './ipc356.ts';
 export * from './fabdiag.ts';
