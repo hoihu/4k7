@@ -465,7 +465,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
  * vias placed on purpose and, with drawn copper, that copper; `extra` adds to it.
  */
 export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInput> = {}): RouteInput {
-  const { powerNets, planes, netWidths, gaps, routeFirst, netLayers } = routeSetup(d, b);
+  const { powerNets, planes, netWidths, gaps, routeFirst, netLayers, holeCopper } = routeSetup(d, b);
   // the lines at a set impedance and the planes under them (the router keeps those planes whole)
   const lines: NonNullable<RouteInput['lines']> = [];
   for (const v of b.impedance ?? []) {
@@ -484,6 +484,7 @@ export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInp
     ...(routeFirst.size ? { routeFirst } : {}),
     ...(Object.keys(netLayers).length ? { netLayers } : {}),
     ...(Object.keys(gaps).length ? { pourGaps: gaps } : {}),
+    ...(holeCopper ? { holeCopper } : {}),
     ...(lines.length ? { lines } : {}),
     ...(b.impedance?.some((v) => v.layers.length) ? { controlled: b.impedance.filter((v) => v.layers.length).map((v) => ({ id: v.id, nets: v.nets, layers: v.layers.map((l) => ({ layer: l.layer, width: l.width, ...(l.gap !== undefined ? { gap: l.gap } : {}) })) })), netNames: b.netNames } : {}),
     planes: planes.map(({ netId, layer, area, style }) => ({ netId, layer, ...(area ? { area } : {}), ...(style ? { style } : {}) })),
@@ -570,13 +571,20 @@ function routeSetup(d: Design, b: BoardView) {
   for (const v of b.impedance ?? []) if (v.layers[0]) for (const id of v.nets) netWidths[id] = v.layers[0].width;
   // how far the pours keep from a line at a set impedance
   const gaps = pourGaps(b.impedance);
+  // the fab's distance from a hole's wall to other copper, which the pours keep (routepours.ts)
+  const l = b.fab?.limits;
+  const holeCopper = l && Object.fromEntries((['holeToCopperInner', 'pthToCopperInner', 'viaHoleToTrack', 'pthHoleToTrack'] as const).flatMap((k) => (l[k] !== undefined ? [[k, l[k]]] : [])));
+  // (in the key only where it reaches past a pad plus the clearance: other boards keep their copper)
+  const reach = (pth: boolean) => Math.max(...(pth ? [l?.pthToCopperInner, l?.pthHoleToTrack] : [l?.holeToCopperInner, l?.viaHoleToTrack]).map((x) => x ?? 0.25));
+  const viaSizes = [[b.rules.viaDrill, b.rules.viaPad], ...(d.board?.vias ?? []).map((g) => [g.drill ?? b.rules.viaDrill, g.size ?? b.rules.viaPad])];
+  const holesCut = viaSizes.some(([dr, pad]) => dr! / 2 + reach(false) > pad! / 2 + b.rules.clearance + 1e-9) || b.parts.some((p) => p.pads.some((q) => q.drill && !q.npth && (q.slot ? Math.min(q.slot.w, q.slot.h) : q.drill) / 2 + reach(true) > Math.min(q.w, q.h) / 2 + b.rules.clearance + 1e-9));
   // (locked copper is in this key, not in the placement's: locking re-routes without making the routing out of date)
   const locked = b.drawn ? [] : (d.board?.locked ?? []);
   // nets routed first, and the layer a net's tracks keep to (set_net route_first, layer; layout.md §5.10)
   const routeFirst = new Set(Object.values(d.nets).filter((n) => n.attrs.routeFirst).map((n) => n.id));
   const netLayers: Record<string, CopperLayer> = Object.fromEntries(Object.values(d.nets).flatMap((n) => (n.attrs.layer && b.layers.includes(n.attrs.layer) ? [[n.id, n.attrs.layer]] : [])));
   const steer = routeFirst.size || Object.keys(netLayers).length ? ['steer', [...routeFirst].sort(), Object.entries(netLayers).sort()] : [];
-  const key = hash(stableJson([COPPER_FORMAT, b.placementKey, [...powerNets].sort(), Object.entries(netWidths).sort(), ...(b.drawn ? ['drawn', b.drawn] : []), ...(Object.keys(gaps).length ? ['gaps', Object.entries(gaps).sort()] : []), ...(locked.length ? ['locked', locked] : []), ...steer]));
+  const key = hash(stableJson([COPPER_FORMAT, b.placementKey, [...powerNets].sort(), Object.entries(netWidths).sort(), ...(b.drawn ? ['drawn', b.drawn] : []), ...(Object.keys(gaps).length ? ['gaps', Object.entries(gaps).sort()] : []), ...(holesCut ? ['holes', holeCopper ?? {}] : []), ...(locked.length ? ['locked', locked] : []), ...steer]));
   // the pads dropping through vias the agent placed (add_vias drop), per net
   const drops = (d.board?.vias ?? []).filter((g) => g.kind === 'drop');
   // the connections the agent laid (a change routes that net again)
@@ -592,7 +600,7 @@ function routeSetup(d: Design, b: BoardView) {
         .map((id) => [id, hash(stableJson([powerNets.has(id), netWidths[id] ?? null, drops.filter((g) => g.netId === id).map((g) => [g.pad, g.offsets ?? g.count ?? null, g.drill ?? null, g.size ?? null]), planes.filter((pl) => pl.netId === id).map((pl) => [pl.layer, !!pl.area, pl.style ?? null]), ...(gaps[id] !== undefined ? [gaps[id]] : []), ...(laid.some((t) => t.netId === id) ? ['laid', laid.filter((t) => t.netId === id)] : []), ...(locked.some((l) => l.netId === id) ? ['locked', locked.filter((l) => l.netId === id)] : []), ...(routeFirst.has(id) ? ['first'] : []), ...(netLayers[id] ? ['layer', netLayers[id]] : [])]))]),
     ),
   };
-  return { powerNets, planes, netWidths, gaps, routeFirst, netLayers, key, basis };
+  return { powerNets, planes, netWidths, gaps, routeFirst, netLayers, holeCopper, key, basis };
 }
 
 /** The key copper routed for this design's board now would be kept under (see BoardSettings.copper). */

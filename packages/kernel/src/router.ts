@@ -12,7 +12,7 @@
  * grid passes follow (horizontal on F.Cu, vertical on B.Cu, vias cheap; see Style): a board
  * routed to the last connection matters more than tidy tracks or few vias. The best pass wins.
  */
-import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
+import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
 import { neckReach, r3, segDist, segmentsOf } from './geom.ts';
 import { Heap } from './heap.ts';
 import { keptCopper, type KeptCopper } from './keep.ts';
@@ -54,6 +54,11 @@ export interface RouteInput {
    * so the ground does not change it).
    */
   pourGaps?: Record<string, number>;
+  /**
+   * The fab's distance from a plated hole's wall to copper not joined to it (FabLimits; absent, 0.25 mm):
+   * the planes and pours are cut round another net's via or plated pad at least this far from its drill.
+   */
+  holeCopper?: Pick<FabLimits, 'holeToCopperInner' | 'pthToCopperInner' | 'viaHoleToTrack' | 'pthHoleToTrack'>;
   /**
    * Lines at a set impedance: on a layer, the plane under them (`over`, its net `plane`, `h` below).
    * Under their tracks that are there before the routing (drawn, or kept from the routing before),

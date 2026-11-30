@@ -141,8 +141,10 @@ holding a pad or via of the hole's net in the design, are its own; any other cop
 copper joined only farther away is flagged too where the design does not place a pad of it there.
 A wall within half a cell of the limit passes. Not measured: a via's pad to other copper (the model's
 clearance DRC covers that) and non-plated holes. On the files 4k7 writes, B3 shows on tight rules
-only: 0.4 / 0.3 vias at 0.1 mm clearance leave the other net's plane 0.15 mm from the wall (antipads
-cut round the pad), against JLCPCB's 0.2; the default 0.6 / 0.3 vias at 0.2 mm leave 0.35 mm.
+only: 0.4 / 0.3 vias at 0.1 mm clearance left the other net's plane 0.15 mm from the wall (antipads
+cut round the pad), against JLCPCB's 0.2; the default 0.6 / 0.3 vias at 0.2 mm leave 0.35 mm. Since
+the antipads are cut from the drill too (layout.md §5.1), the tight board measures 0.1975 mm (0.2 to
+one cell) and passes.
 `holeclear.test.ts` has both, hand-written cases and the 2-layer, two-board and panel files (clean).
 
 ## Tests
