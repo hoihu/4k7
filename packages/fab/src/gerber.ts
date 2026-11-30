@@ -461,14 +461,21 @@ export function silkTexts(b: BoardView, side: 'top' | 'bottom', parts = b.parts.
  * Excellon, metric, decimal coordinates: plated holes (vias, through-hole pads, plated
  * mounting holes), or with `plated = false` the non-plated ones (mounting holes). A slotted
  * hole is routed with its width's tool from one end's centre to the other (G00 … M15 G01 … M16).
+ * With `filled` (the main plated file's name): only the vias to fill and cap, a reference list
+ * for the fab (filledViaFiles); the main file keeps them as well.
  */
-export function drill(b: BoardView, plated = true, head: { project: string; stamp?: FabStamp } = { project: 'board' }): string {
-  const holes: { d: number; x: number; y: number; to?: [number, number] }[] = [
-    ...(plated ? b.vias.map((v) => ({ d: v.drill, x: v.x, y: v.y })) : []),
-    ...b.parts.flatMap((p) => p.pads.filter((q) => q.drill && !!q.npth !== plated).map((q) => ({ d: q.drill!, ...slotEnds(q) }))),
-  ];
+export function drill(b: BoardView, plated = true, head: { project: string; stamp?: FabStamp } = { project: 'board' }, filled?: string): string {
+  const holes: { d: number; x: number; y: number; to?: [number, number] }[] = filled
+    ? b.vias.filter((v) => v.fill === 'filled-capped').map((v) => ({ d: v.drill, x: v.x, y: v.y }))
+    : [
+        ...(plated ? b.vias.map((v) => ({ d: v.drill, x: v.x, y: v.y })) : []),
+        ...b.parts.flatMap((p) => p.pads.filter((q) => q.drill && !!q.npth !== plated).map((q) => ({ d: q.drill!, ...slotEnds(q) }))),
+      ];
   const sizes = [...new Set(holes.map((x) => x.d.toFixed(3)))].sort();
-  const lines = ['M48', ...stampLines(head.project, head.stamp).map((l) => `; ${l}`), `; ${plated ? 'PLATED' : 'NON-PLATED'} holes`, '; FORMAT={-:-/ absolute / metric / decimal}', 'FMAT,2', 'METRIC,TZ'];
+  const what = filled
+    ? ['; PLATED holes: vias epoxy filled and capped (IPC-4761 type VII, JLCPCB POFV)', `; Reference only: these holes are in ${filled} too. Drill from that file; fill and cap these.`]
+    : [`; ${plated ? 'PLATED' : 'NON-PLATED'} holes`];
+  const lines = ['M48', ...stampLines(head.project, head.stamp).map((l) => `; ${l}`), ...what, '; FORMAT={-:-/ absolute / metric / decimal}', 'FMAT,2', 'METRIC,TZ'];
   sizes.forEach((s, i) => lines.push(`T${i + 1}C${s}`));
   lines.push('%', 'G90', 'G05');
   const at = (x: number, y: number) => `X${x.toFixed(3)}Y${(b.outline.h - y).toFixed(3)}`;
@@ -644,11 +651,19 @@ export function pickAndPlace(b: BoardView, placements: Record<string, HousePlace
   ]);
 }
 
+/** The vias to fill and cap, as a reference drill file beside the main one; none when the board has no such via. Not part of gerbers(), so a read-back does not count those holes twice. */
+export function filledViaFiles(b: BoardView, project: string, stamp?: FabStamp): FabFile[] {
+  if (!b.vias.some((v) => v.fill === 'filled-capped')) return [];
+  const base = project.replace(/[^\w.-]+/g, '_') || 'board';
+  return [{ name: `${base}-filled-vias.drl`, content: drill(b, true, { project, stamp: stamp ?? UNSTAMPED }, `${base}-PTH.drl`) }];
+}
+
 /** Gerbers, drill, the netlist (IPC-D-356A, for the house's electrical test), BOM (in the assembly house's form, see bom), pick-and-place (in the house's frame where `placements` say it) and the fabrication notes (stack-up, impedance, finish; see fabnotes.ts). */
 export function fabFiles(b: BoardView, project: string, house?: string, placements?: Record<string, HousePlacement>, stamp?: FabStamp): FabFile[] {
   const base = project.replace(/[^\w.-]+/g, '_') || 'board';
   return [
     ...gerbers(b, project, undefined, stamp),
+    ...filledViaFiles(b, project, stamp),
     { name: `${base}-IPC356.ipc`, content: ipc356(b, project, { stamp }) },
     { name: `${base}-BOM.csv`, content: bom(b, house) },
     { name: `${base}-PnP.csv`, content: pickAndPlace(b, placements) },

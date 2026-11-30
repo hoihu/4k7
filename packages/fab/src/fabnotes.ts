@@ -74,6 +74,13 @@ export function impedanceLines(b: Pick<BoardView, 'impedance' | 'netNames'>): st
 /** The finish and colours: the design does not choose them, so the order does. */
 export const FINISH_TEXT = 'Surface finish, solder mask colour and silkscreen colour are not set in the design: choose them when you order.';
 
+/** The vias to fill and cap (Via.fill) in words; empty: none. JLCPCB fills only when the order says so (POFV). See docs/design/fab-rules.md. */
+export function filledViaLines(b: Pick<BoardView, 'vias'>): string[] {
+  const filled = b.vias.filter((v) => v.fill === 'filled-capped');
+  if (!filled.length) return [];
+  const holes = [...new Set(filled.map((v) => v.drill))].sort((a, c) => a - c).map((d) => `Ø${r(d)} mm`);
+  return [`Via-in-pad: ${filled.length} via${filled.length === 1 ? '' : 's'} epoxy filled and capped (POFV, IPC-4761 type VII), hole ${holes.join(', ')}. Order option at JLCPCB: Via Covering = Epoxy Filled & Capped.`];
+}
 
 /** How a house is to be given the stack-up, the impedance table and the finish. */
 function houseLines(house: House, b: BoardView, s: Stackup, file: string): string[] {
@@ -84,6 +91,7 @@ function houseLines(house: House, b: BoardView, s: Stackup, file: string): strin
   const out: string[] = [];
   if (house === 'JLCPCB') {
     out.push(`${set('Set in the order form')} JLCPCB builds from the order form, not from notes in the zip.`);
+    if (filledViaLines(b).length) out.push('Via Covering: Epoxy Filled & Capped, for the vias in pads above.');
     if (!lines) out.push('Impedance Control: No (no line on this board is routed at a set impedance).');
     else if (b.layers.length === 2) out.push('JLCPCB controls impedance from 4 layers only: order without impedance control. On 2 layers the core is nominal (1.6 mm ±10 %, εr 4.5), so a line comes out within about ±15 %.');
     else {
@@ -134,6 +142,8 @@ export function fabNotes(b: BoardView, project: string, file: string, stamp?: Fa
     'FINISH',
     ...indent([FINISH_TEXT]),
   ];
+  const filled = filledViaLines(b);
+  if (filled.length) out.push('', 'VIAS IN PADS', ...indent([...filled, `They are listed in ${file.replace(/-fab-notes\.txt$/, '-filled-vias.drl')} for reference; they are drilled from the main plated drill file.`]));
   for (const house of HOUSES) out.push('', `FOR ${house.toUpperCase()}`, ...indent(houseLines(house, b, s, file)));
   return out.join('\n') + '\n';
 }
