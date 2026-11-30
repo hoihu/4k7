@@ -5,10 +5,10 @@
  * positions in the board's coordinates. See docs/design/fab-check.md.
  */
 import type { BoardView, Diagnostic, FabLimits, Severity } from '@4k7/schema';
-import { readFabFiles } from './fabread.ts';
+import { readFabFiles, type FabSet } from './fabread.ts';
 import { gerbers } from './gerber.ts';
 import { checkHoleClearance, checkHoleRings, type ClearanceFinding, type RingFinding } from './filecheck.ts';
-import { checkFabSet, type CopperCheck, type CopperFindingKind } from './netcheck.ts';
+import { checkFabSet, type CopperCheck, type CopperFindingKind, type NetDesign } from './netcheck.ts';
 import { boardNetDesign } from './netdesign.ts';
 
 export const FAB_CODES = { short: 'FAB.SHORT', open: 'FAB.OPEN', pad: 'FAB.PAD_MISSING', floating: 'FAB.FLOATING' } as const satisfies Record<CopperFindingKind, string>;
@@ -26,11 +26,13 @@ export type BoardFilesCheck = CopperCheck & { rings?: RingFinding[]; holeCopper?
 
 /** The board's files made as the export makes them (not stamped), read back and held against it; null without copper. */
 export function checkBoardFiles(b: BoardView): BoardFilesCheck | null {
-  const set = readFabFiles(gerbers(b, 'board'));
-  const design = boardNetDesign(b);
-  const c = checkFabSet(set, design, { fresh: true });
+  return checkFileSet(readFabFiles(gerbers(b, 'board')), boardNetDesign(b), b.fab?.limits ?? {}, { fresh: true });
+}
+
+/** Files read back (the board's, or its panel's as the export writes them): the netlist check and the holes against the fab's limits, from one read. */
+export function checkFileSet(set: FabSet, design: NetDesign, l: Partial<FabLimits>, opts: { fresh?: boolean } = {}): BoardFilesCheck | null {
+  const c = checkFabSet(set, design, opts);
   if (!c) return null;
-  const l: Partial<FabLimits> = b.fab?.limits ?? {};
   const rings = checkHoleRings(set, { viaRing: l.viaRing ?? RING, pthRing: l.annularRing ?? RING }, design);
   return { ...c, rings, holeCopper: checkHoleClearance(set, l, design) };
 }

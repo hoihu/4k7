@@ -35,7 +35,7 @@ says which pad touches which net's copper on which layer; at most three spots pe
 
 spiral2 (110 × 150 mm, four layers, 455 pads, 348 plated holes) takes about 0.4 s. The app runs it in a
 worker (`apps/web/src/lib/netcheck.worker.ts`): on the routed board for its checks (below), on every
-export (the flash says what it found), in the Gerber viewer beside the files (each finding picks its
+export (it asks before the download when the files have findings: below), in the Gerber viewer beside the files (each finding picks its
 layer, the holes and the outline, and rings the spot), and for the agent in `view_gerbers` and in
 `<view>` (with the finding the user picked).
 
@@ -86,6 +86,18 @@ itself: on a routed or drawn board it waits for the board and its check, and ref
 error is open (`fabRefusal`), listing each with its spot; no argument lets the agent past it, since the
 files' faults are fixed, not waived. `FAB.FLOATING` (a warning) does not block.
 
+## At the export
+
+Layout → Files' export (the board's zip, or the panel's) reads the files it is about to download back
+once, in the same worker: the netlist check and the holes' rings and walls against the board's fab
+profile (`checkFileSet`; the export's files are stamped, a panel's in the panel's frame). Any `FAB.*`
+finding (as `fabDiagnostics` gives them), or a check that failed to run, opens a dialog before the
+download (`apps/web/src/lib/fabExportWarning.ts`): one line per finding (code, spot in the board's
+coordinates except for a panel, the message; at most 20) and one line of advice per kind. "Export
+anyway" downloads as before; "Cancel" (or Esc) downloads nothing. It warns, never refuses. No findings:
+no dialog, and the flash says the files join every net. The agent has no export; it sees the hole
+findings in `get_diagnostics` (above), not in `view_gerbers`' text.
+
 ## The netlist file (`packages/fab/src/ipc356.ts`)
 
 `fabFiles` and `panelFabFiles` put `<project>-IPC356.ipc` in the zip: IPC-D-356A, 80 fixed columns, units
@@ -125,8 +137,8 @@ lines as comments. A build not released says `-dev` after the version.
 ## The ring round each plated hole (`packages/fab/src/filecheck.ts`)
 
 A CAM-style annular-ring check of the files (2026-11-30), beside the model's
-`DRC.FAB_VIA_RING`: in the board's checks as `FAB.HOLE_RING` / `FAB.HOLE_COPPER` (above); not in the viewer or
-the export yet (nor in view_gerbers' text, which checks the files it shows with `checkFabSet` only). `checkHoleRings(set,
+`DRC.FAB_VIA_RING`: in the board's checks as `FAB.HOLE_RING` / `FAB.HOLE_COPPER` (above); in the export's dialog (above); not in the
+viewer yet (nor in view_gerbers' text, which checks the files it shows with `checkFabSet` only). `checkHoleRings(set,
 { viaRing, pthRing }, design?)` takes every plated hole of the drill files to every copper layer:
 
 - **RING**: the narrowest copper from the hole's wall outwards, 0 where the wall is not all in copper;
