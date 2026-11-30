@@ -38,6 +38,11 @@ export function padPointDist(p: BoardPad, x: number, y: number): number {
   return Math.hypot(Math.max(Math.abs(x - p.x) - p.w / 2, 0), Math.max(Math.abs(y - p.y) - p.h / 2, 0));
 }
 
+/** Whether a via's hole lies (partly) in a pad's copper: a via in a pad, to be filled and capped (Via.fill). */
+export function viaHoleInPad(p: BoardPad, v: { x: number; y: number; drill: number }): boolean {
+  return padPointDist(p, v.x, v.y) < v.drill / 2 - 1e-6;
+}
+
 /** Distance from a segment to a pad's copper (0 where they meet). */
 export function padSegDist(p: BoardPad, ax: number, ay: number, bx: number, by: number): number {
   if (p.shape === 'round') {

@@ -39,6 +39,7 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 | `silkHeight` | `DRC.FAB_SILK_TEXT`: a text graphic whose letters are lower than this (warning) |
 | `maskBridge` | `DRC.FAB_MASK_WEB`: the solder-mask web between the openings of two pads |
 | the track limit | `DRC.FAB_SPOKE` also for a pour's thermal spokes (`set_plane_style spoke_mm`) |
+| `filledVia` | `DRC.FAB_VIA_FILL` on every filled and capped via (`Via.fill`): hole outside `minDrill`–`maxDrill`, ring below `ring`, or a wall below `holeToHole` to any other hole (JLCPCB POFV: 0.2–0.5 mm, 0.05, 0.45 mm) |
 | `minBoard`, `maxBoard` | `DRC.FAB_BOARD_SIZE`, either orientation |
 | the profile's `layers` | `DRC.FAB_LAYERS` (entity: the board's name; waivable with `add_waiver` for it) |
 | rules kept below a limit (`keep_rules`) | `DRC.FAB_RULES` |
@@ -52,6 +53,15 @@ with the Gerber writer); the web is the copper gap between two pads of different
 Below `maskBridge` a house drops the web and the two pads share one opening, which bridges in reflow. JLCPCB and
 PCBWay publish 0.1 mm; Eurocircuits' classification does not, so its presets carry no `maskBridge` and nothing is
 checked (an imported profile can give `mask_bridge_mm`). A limit not published is left out, not guessed.
+
+**Via-in-pad** (2026-11-30). A via whose hole lies in a pad's copper wicks the joint's solder down
+its hole unless it is filled with epoxy and capped (IPC-4761 type VII; JLCPCB's "Epoxy Filled &
+Capped", POFV). Such vias carry `Via.fill: 'filled-capped'`: the thermal vias of `add_vias` kind pad
+and every via the router puts in a pad (`via_in_pad`, a tie on a pad) get it by themselves, `draw_via`
+takes it as `fill`. A via in a pad for any other reason (drawn there, a part moved onto it) is not
+changed: `DRC.VIA_IN_PAD_FILL` (an error) names the via, its net and the pad. JLCPCB's page allows
+holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range. The fab notes and the
+production files do not say it yet (V8b).
 
 ## Applying a profile
 

@@ -43,6 +43,8 @@ export interface FabLimits {
   silkHeight?: number;
   /** Narrowest solder-mask web between the openings of two pads. Not published by every house: absent, not checked. */
   maskBridge?: number;
+  /** Vias filled and capped (Via.fill, via-in-pad): hole range, smallest ring, and the wall to any other hole. */
+  filledVia?: { minDrill: number; maxDrill: number; ring: number; holeToHole: number };
   /** Smallest and largest board, width × height in either orientation. */
   minBoard?: [number, number];
   maxBoard?: [number, number];
@@ -107,6 +109,8 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
       silkWidth: 0.15,
       silkHeight: 1,
       maskBridge: 0.1,
+      // "Epoxy Filled & Capped" (POFV): the page allows holes 0.15–0.55 mm; 0.2–0.5 kept as the safe range
+      filledVia: { minDrill: 0.2, maxDrill: 0.5, ring: 0.05, holeToHole: 0.45 },
       minBoard: [3, 3],
       maxBoard: layers === 2 ? [670, 600] : [663, 593],
     },
@@ -119,6 +123,7 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
         ? 'The annular ring is the absolute minimum for plated component holes (multilayer, 1 oz); 0.20 mm recommended.'
         : 'The annular ring is the absolute minimum for plated component holes; JLCPCB recommends 0.25 mm or more.',
       'Hole-to-hole: 0.2 mm between vias, 0.45 mm when a component hole is involved.',
+      `Via-in-pad, Epoxy Filled & Capped (${JLC_URL}): hole 0.15–0.55 mm (0.2–0.5 checked), ring ≥ 0.05 mm, 0.45 mm from other plated and non-plated holes.`,
       `Hole wall to copper of another net (${JLC_URL}, 2026-11-29): inner layers 0.2 mm from a via, 0.3 mm from a component hole; outer layers 0.2 mm from a via, 0.28 mm from a component hole.`,
     ],
   };
