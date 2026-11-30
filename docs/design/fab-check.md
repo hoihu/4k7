@@ -62,6 +62,17 @@ code per kind:
 | `FAB.OPEN` | error | a net in pieces the board has joined |
 | `FAB.PAD_MISSING` | error | a pad with no copper on a layer it is on |
 | `FAB.FLOATING` | warning | copper joined to no pad (not where the board marks its plane floating itself: `DRC.FLOATING_PLANE` says that) |
+| `FAB.HOLE_RING` | warning | a plated hole's ring thinner than the profile asks, no copper round it on a layer, or the hole off its pad's centre (`checkHoleRings`: RING, NO_PAD, OFFSET) |
+| `FAB.HOLE_COPPER` | warning | copper not joined to a plated hole nearer its wall than the profile asks (`checkHoleClearance`) |
+
+`checkBoardFiles` runs `checkHoleRings` and `checkHoleClearance` on the same read-back set as the netlist
+check (`rings`, `holeCopper` in its result; about 70–100 ms more on a small 4-layer board), with the limits of
+the board's fab profile: `viaRing` and `annularRing` (0.05 mm without one), and the hole-to-copper limits
+(0.25 mm without them). One code for the three ring findings: each is the ring the fab measures falling
+short. Each hole gives one diagnostic per finding with its layers listed and the worst of them measured;
+the entities are the pin's pad (none for a via) and `net:` its net. Warnings, never refused: the model's
+own DRC (`DRC.FAB_VIA_RING`, the clearance) already holds the vias and pads to the profile, and these show
+what the files make of it.
 
 The message is the finding's text after "Production files:", the entities its pads (up to six) and
 `net:` its nets, `at` the spot in the board's coordinates. The findings are held under the board's
@@ -113,8 +124,9 @@ lines as comments. A build not released says `-dev` after the version.
 
 ## The ring round each plated hole (`packages/fab/src/filecheck.ts`)
 
-Groundwork for a CAM-style annular-ring check of the files (2026-11-30), beside the model's
-`DRC.FAB_VIA_RING`: not shown in the checks, the viewer or the export yet. `checkHoleRings(set,
+A CAM-style annular-ring check of the files (2026-11-30), beside the model's
+`DRC.FAB_VIA_RING`: in the board's checks as `FAB.HOLE_RING` / `FAB.HOLE_COPPER` (above); not in the viewer or
+the export yet (nor in view_gerbers' text, which checks the files it shows with `checkFabSet` only). `checkHoleRings(set,
 { viaRing, pthRing }, design?)` takes every plated hole of the drill files to every copper layer:
 
 - **RING**: the narrowest copper from the hole's wall outwards, 0 where the wall is not all in copper;
@@ -161,7 +173,10 @@ turned every quarter, panels), each held against its netlist, and three read by 
 
 `fabFindings.test.ts` (app): the findings shown for the routed board's copper only, one check for
 edits in a row, none for a board not routed; `propose` refused on a `FAB.*` error, not on a warning. `netcheck.test.ts` also holds the 0.6.0 cut through
-`fabDiagnostics`: a `FAB.SHORT` at the shield pad, and none for the board as built now.
+`fabDiagnostics`: a `FAB.SHORT` at the shield pad, and none for the board as built now. `fabdiag.test.ts`:
+a 0.55 / 0.5 via on a 4-layer JLCPCB board is one `FAB.HOLE_RING` naming its four layers, a profile asking
+0.5 mm from the wall gives `FAB.HOLE_COPPER` at the vias, and 2-layer, two-board and panelled boards are quiet;
+`fabFindings.test.ts` shows both as warnings that `propose` is not refused for.
 
 Not done: the check on a panel's
 files in the checks (the export and the viewer check those). The check knows nothing of the mask,

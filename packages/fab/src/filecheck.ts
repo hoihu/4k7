@@ -1,7 +1,7 @@
 /**
  * The copper ring round every plated hole, measured in the production files themselves, on every
- * copper layer, the way a fab house's CAM check does: groundwork, not yet shown anywhere. See
- * docs/design/fab-check.md ("The ring round each plated hole").
+ * copper layer, the way a fab house's CAM check does: in the board's checks as FAB.HOLE_RING
+ * (fabdiag.ts). See docs/design/fab-check.md ("The ring round each plated hole").
  *
  * A hole in a round flash (a via's pad, a round through-hole pad) that nothing cleared after it is
  * measured exactly: the flash's radius less the hole's and their offset. Copper joined to the flash
