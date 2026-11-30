@@ -21,7 +21,7 @@ import { panelTabDrc, panelView } from './panel.ts';
 import { CORNER, cornerAt, type Item, padNet, placeParts, rotate, settingsPlanes, swapped } from './placer.ts';
 import { testPointLabel } from './testpoints.ts';
 import { route, type RouteInput, type RouteProgress } from './router.ts';
-import { capsuleCuts } from './routepours.ts';
+import { capsuleCuts, solidVias } from './routepours.ts';
 
 /**
  * A drop via's spot on the board, from its offset to the pad's centre in the footprint's own frame
@@ -350,8 +350,9 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     routing: 'done',
     tracks: copper.tracks,
     vias: copper.vias,
-    // (planes kept from before 0.6.1: an oval pad of another net cut as the capsule it is)
-    zones: kept ? capsuleCuts(copper.zones, pads) : copper.zones,
+    // (planes kept from before 0.6.1: an oval pad of another net cut as the capsule it is; from
+    // 0.7.0 or earlier: their own vias joined solid, without the relief they had)
+    zones: kept ? solidVias(capsuleCuts(copper.zones, pads), copper.vias) : copper.zones,
     planes,
     ratsnest: ratsnest(b.parts, connected),
     stats: {

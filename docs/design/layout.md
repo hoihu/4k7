@@ -135,6 +135,13 @@ pours last). What changed:
   0.4 / 0.3 vias at 0.1 mm clearance on JLCPCB now cut 0.35 mm round the centre, not 0.3; the default
   0.6 / 0.3 vias at 0.2 mm keep 0.5. The limits enter the copper's key only where they cut more than a
   pad plus the clearance, so other boards keep their copper. Thermal reliefs are unchanged.
+- **Vias join their plane solid** (2026-11-30). A plane or pour gives a thermal relief (a ring with
+  four spokes, `set_plane_style thermal` and `spoke_mm`) only to its own net's pads; its own vias join
+  it solid on every layer, in the raster and the exact shape alike, as KiCad's zone filler does. A via
+  is not soldered, so a relief only added resistance, and where its pad is missing on an inner layer
+  it left about 0.06 mm of copper round the hole held by four spokes (the file check's ring). Planes
+  kept from 0.7.0 or earlier lose those rings and spokes when the board is built (`solidVias`, as
+  `capsuleCuts` does), without routing again; other nets' cuts stay.
 - **Why it is open.** Each open connection says what blocks it (`RouteBlockage`): the nets whose
   copper lies across its way and where it first meets them, `enclosed` if no way exists even with all
   copper gone (pads or the edge close the pad off), or `plane` if a pad found no room for its via
@@ -1099,7 +1106,7 @@ net is in the way) is often the narrowest copper on the current's way. Its capac
 that connect (the zone's added copper starting at its centre, on every pour it joins) times one
 spoke's, on the same curve as a track: the spoke's width, the layer's copper from the stack-up, the
 allowed rise (four 0.25 mm spokes on 35 µm carry about 3.5 A at 10 °C). Never checked: a pad or via
-joined solid (a plane with `thermal: false`, a pad with vias in it, a grouped via, so
+joined solid (a plane with `thermal: false`, a pad with vias in it, every via, so
 `add_vias drop` on a pad clears it), one with no spoke at all (`DRC.THERMAL_SPOKES`), and one whose
 pour other copper of the net reaches too (a drop's stub to its grouped vias, a track into the
 pour), because the spokes are not its only way. The current is the numbers above, no second solve:

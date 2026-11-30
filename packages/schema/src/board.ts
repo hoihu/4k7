@@ -266,7 +266,7 @@ export interface PlaneStyle {
   clearance?: number;
   /** Pulled back from the board edge and cutouts (default: the board's edge clearance). */
   edge?: number;
-  /** Thermal reliefs round the net's own pads and vias (default true); false: joined solid. */
+  /** Thermal reliefs round the net's own pads (default true); false: joined solid. Its vias always join solid. */
   thermal?: boolean;
   /** Width of the relief spokes. */
   spoke?: number;
