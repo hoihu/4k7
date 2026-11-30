@@ -18,6 +18,21 @@ export function passPours(grid: PassGrid) {
   const zones: Zone[] = [];
   const planes = (input.planes ?? []).filter((pl) => layerIdx.has(pl.layer) && netNum.has(pl.netId));
   const margin = G * 0.75; // a cell stands for a G × G square: keep its corners clear
+  /*
+   * The fab's distance from a plated hole's wall to other copper (inner layers: holeToCopperInner of a
+   * via, pthToCopperInner of a component hole; outer: viaHoleToTrack / pthHoleToTrack; absent 0.25 mm,
+   * as the file check). A plane's cut round another net's via or plated pad reaches at least this far
+   * from the drill, even where its pad is smaller than the drill plus that and the clearance.
+   */
+  const hc = input.holeCopper ?? {};
+  const toCopper = (pth: boolean, layer: string) => (layer.startsWith('In') ? (pth ? hc.pthToCopperInner : hc.holeToCopperInner) : pth ? hc.pthHoleToTrack : hc.viaHoleToTrack) ?? 0.25;
+  const viaReach = (v: { drill: number }, layer: string) => v.drill / 2 + toCopper(false, layer);
+  /** A plated pad's hole as a capsule (a slot's, or a point for a round hole), grown by the fab's distance. */
+  const holeOf = (p: BoardPad, layer: string) => {
+    if (!p.drill || p.npth) return undefined;
+    const c = p.slot ? padCapsule({ x: p.x, y: p.y, w: p.slot.w, h: p.slot.h }) : { ax: p.x, ay: p.y, bx: p.x, by: p.y, r: p.drill / 2 };
+    return { ...c, r: c.r + toCopper(true, layer) };
+  };
   /** A plane's distances as set_plane_style shaped it (never below the board's own). */
   const planeLook = (pl: Plane) => {
     const st = pl.style ?? {};
@@ -105,6 +120,9 @@ export function passPours(grid: PassGrid) {
       if (padNet[idx] === pnet) return;
       if (!p.drill && !p.layers.includes(pl.layer)) return;
       clearAround(p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2, more(p.netId), padDist(p));
+      // (and the fab's distance from its hole's wall, where that reaches further)
+      const h = holeOf(p, pl.layer);
+      if (h && h.r > look.clear) clearAround(Math.min(h.ax, h.bx), Math.min(h.ay, h.by), Math.max(h.ax, h.bx), Math.max(h.ay, h.by), h.r - look.clear, segDist(h.ax, h.ay, h.bx, h.by));
     });
     for (const t of tracks) {
       if (t.netId === pl.netId || t.layer !== pl.layer) continue;
@@ -113,7 +131,7 @@ export function passPours(grid: PassGrid) {
         clearAround(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), t.width / 2 + more(t.netId), segDist(ax, ay, bx, by));
       }
     }
-    for (const v of vias) if (v.netId !== pl.netId) clearAround(v.x, v.y, v.x, v.y, v.pad / 2 + more(v.netId), (x, y) => Math.hypot(x - v.x, y - v.y));
+    for (const v of vias) if (v.netId !== pl.netId) clearAround(v.x, v.y, v.x, v.y, Math.max(v.pad / 2 + more(v.netId), viaReach(v, pl.layer) - look.clear), (x, y) => Math.hypot(x - v.x, y - v.y));
     /*
      * Thermal reliefs where the plane meets its own vias and pins: a clearance ring with four
      * spokes (easier to solder and to rework than a solid connection).
@@ -190,9 +208,12 @@ export function passPours(grid: PassGrid) {
         const c = padCapsule(p);
         cuts.push({ k: 'stroke', pts: [r3(c.ax), r3(c.ay), r3(c.bx), r3(c.by)], w: r3(2 * c.r + 2 * g) });
       } else cuts.push({ k: 'rect', x: r3(p.x - p.w / 2 - g), y: r3(p.y - p.h / 2 - g), w: r3(p.w + 2 * g), h: r3(p.h + 2 * g) });
+      // the fab's distance from the hole's wall, where it reaches past the pad's cut
+      const h = holeOf(p, pl.layer);
+      if (h && h.r > Math.min(p.w, p.h) / 2 + g + 1e-9) cuts.push(h.ax === h.bx && h.ay === h.by ? { k: 'circle', x: p.x, y: p.y, d: r3(2 * h.r) } : { k: 'stroke', pts: [r3(h.ax), r3(h.ay), r3(h.bx), r3(h.by)], w: r3(2 * h.r) });
     });
     for (const t of tracks) if (t.netId !== pl.netId && t.layer === pl.layer) cuts.push({ k: 'stroke', pts: t.pts, w: r3(t.width + 2 * gapOf(t.netId)) });
-    for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(v.pad + 2 * gapOf(v.netId)) });
+    for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(Math.max(v.pad + 2 * gapOf(v.netId), 2 * viaReach(v, pl.layer))) });
     // thermal reliefs: a ring cut, spokes back where no other net is in the way
     const gap = look.ring;
     const spokeW = look.spoke;

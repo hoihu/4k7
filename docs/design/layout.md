@@ -126,6 +126,15 @@ pours last). What changed:
 - **Neck-down.** A power net is drawn wide, narrowed only in a short neck into a pad too small for
   it (§5.7); a wide track that finds no way is tried again at the signal width. A width the user set
   for a net (`set_net track_mm`) is a requirement and never necked down to the signal width.
+- **Antipads from the drill** (2026-11-30). A plane or pour is cut round another net's via or plated
+  pad by its pad plus the clearance, and at least as far as the fab's distance from the hole's wall
+  (`holeToCopperInner` of a via, `pthToCopperInner` of a component hole on inner layers;
+  `viaHoleToTrack` / `pthHoleToTrack` on outer ones; 0.25 mm without them), in the raster and the exact
+  shape alike (`routepours.ts`, `RouteInput.holeCopper` from the board's fab profile). A pad that is
+  not round keeps its cut, with a circle (a slot's capsule) round the hole where that reaches further.
+  0.4 / 0.3 vias at 0.1 mm clearance on JLCPCB now cut 0.35 mm round the centre, not 0.3; the default
+  0.6 / 0.3 vias at 0.2 mm keep 0.5. The limits enter the copper's key only where they cut more than a
+  pad plus the clearance, so other boards keep their copper. Thermal reliefs are unchanged.
 - **Why it is open.** Each open connection says what blocks it (`RouteBlockage`): the nets whose
   copper lies across its way and where it first meets them, `enclosed` if no way exists even with all
   copper gone (pads or the edge close the pad off), or `plane` if a pad found no room for its via

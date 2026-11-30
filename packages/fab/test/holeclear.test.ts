@@ -85,18 +85,15 @@ describe('the hole clearance in the files 4k7 writes', () => {
     expect(run(filesOf(b), b)).toEqual([]);
   });
 
-  it('shows B3 on tight rules: the other net\'s plane 0.15 mm from the walls of 0.4 / 0.3 vias, against 0.2', () => {
-    // the antipad is cut round the pad, not the drill: 0.05 ring + 0.1 clearance. The antipads (V5) mend it.
+  it('keeps the planes the fab\'s distance from the walls of 0.4 / 0.3 vias on tight rules (B3)', () => {
+    // the antipad was cut round the pad (0.05 ring + 0.1 clearance = 0.15 from the wall); now round the drill too
     const b = jlc4({ op: 'set_board', clearance_mm: 0.1, via_drill_mm: 0.3, via_pad_mm: 0.4 });
-    const f = run(filesOf(b), b);
-    expect(f.length).toBeGreaterThan(0);
-    for (const x of f) {
-      expect(x).toMatchObject({ code: 'HOLE_COPPER', rule: 'via', drill: 0.3, required: 0.2 });
-      // GND vias through the supply plane on In2.Cu, the supply's through GND on In1.Cu
-      expect(x.layer).toBe(x.net === 'GND' ? 'In2.Cu' : 'In1.Cu');
-      expect(Math.abs(x.measured - 0.15)).toBeLessThanOrEqual(0.0051);
-    }
+    const set = filesOf(b);
+    expect(run(set, b)).toEqual([]);
+    // what the walls have on In1/In2: asked for more than there is, the check says how much
+    const f = checkHoleClearance(set, { holeToCopperInner: 1 }, boardNetDesign(b)).filter((x) => x.layer.startsWith('In') && x.rule === 'via');
     expect(new Set(f.map((x) => x.layer))).toEqual(new Set(['In1.Cu', 'In2.Cu']));
+    expect(Math.min(...f.map((x) => x.measured))).toBeGreaterThanOrEqual(0.2 - 0.0051);
   });
 
   it('passes a routed 2-layer board, both boards of a design of two and a panel', () => {
