@@ -5,7 +5,7 @@
  * the pick-and-place lists every placement on it.
  */
 import { r3, type BoardPart, type BoardView, type HousePlacement, type PanelView, type Zone, type ZoneCut } from '@4k7/schema';
-import { bom, gerbers, pickAndPlace, type FabFile, type FabStamp } from './gerber.ts';
+import { bom, filledViaFiles, gerbers, pickAndPlace, type FabFile, type FabStamp } from './gerber.ts';
 import { fabNotes } from './fabnotes.ts';
 import { ipc356 } from './ipc356.ts';
 
@@ -109,6 +109,7 @@ export function panelFabFiles(b: BoardView, project: string, house?: string, pla
   const copies = Object.fromEntries(b.panel.copies.flatMap((_, i) => Object.entries(placements).map(([ref, at]) => [`${ref}_${i + 1}`, at])));
   return [
     ...gerbers(p, name, b.panel, stamp),
+    ...filledViaFiles(p, name, stamp),
     { name: `${base}-IPC356.ipc`, content: ipc356(b, name, { panel: b.panel, stamp }) },
     { name: `${base}-BOM.csv`, content: bom(p, house) },
     { name: `${base}-PnP.csv`, content: pickAndPlace(p, copies) },

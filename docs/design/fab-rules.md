@@ -60,8 +60,16 @@ Capped", POFV). Such vias carry `Via.fill: 'filled-capped'`: the thermal vias of
 and every via the router puts in a pad (`via_in_pad`, a tie on a pad) get it by themselves, `draw_via`
 takes it as `fill`. A via in a pad for any other reason (drawn there, a part moved onto it) is not
 changed: `DRC.VIA_IN_PAD_FILL` (an error) names the via, its net and the pad. JLCPCB's page allows
-holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range. The fab notes and the
-production files do not say it yet (V8b).
+holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range.
+
+The fab files ask for it (`packages/fab`): the fab notes get a VIAS IN PADS section (how many vias,
+their holes, JLCPCB's order option "Via Covering = Epoxy Filled & Capped") and a line under FOR
+JLCPCB, and `<name>-filled-vias.drl` lists those vias alone, a plated Excellon file marked as a
+reference. The vias stay in `<name>-PTH.drl`, which is the same as for a board without filled vias:
+the fab drills from it. A board with no filled via gets neither, and a panel lists every copy's. The
+mask stays closed over them (vias are tented) and the paste has none. IPC-D-356A has no field for a
+filled or plugged via, so the netlist is unchanged. The export's read-back leaves the reference file
+out, so its holes are not counted twice; reading it in a set of files is V8c.
 
 ## Applying a profile
 
