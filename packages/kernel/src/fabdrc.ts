@@ -242,5 +242,30 @@ export function fabCopperDrc(b: BoardView): Diagnostic[] {
     if (w < l.track - EPS) out.push({ code: 'DRC.FAB_SPOKE', severity: 'error', message: `The thermal spokes of ${b.netNames[z.netId] ?? z.netId} on ${z.layer} are ${mm(w)} wide; ${fab.house} makes ${mm(l.track)} at the narrowest (set_plane_style spoke_mm).`, entities: [] });
   }
   out.push(...spacing(b, true));
+  out.push(...filledVias(b));
+  return out;
+}
+
+/** Filled and capped vias (via-in-pad) against the house's limits for them: hole range, ring, wall to other holes. */
+function filledVias(b: BoardView): Diagnostic[] {
+  const f = b.fab!.limits.filledVia;
+  if (!f) return [];
+  const out: Diagnostic[] = [];
+  const hs = holes(b, true);
+  const base = hs.length - b.vias.length;
+  b.vias.forEach((v, i) => {
+    if (!v.fill) return;
+    const id = idOf(v);
+    const name = copperName(b, 'via', v);
+    const why: string[] = [];
+    if (v.drill < f.minDrill - EPS || v.drill > f.maxDrill + EPS) why.push(`its ${mm(v.drill)} hole is outside ${mm(f.minDrill)}–${mm(f.maxDrill)}`);
+    if ((v.pad - v.drill) / 2 < f.ring - EPS) why.push(`its ring ${mm(Math.max(0, (v.pad - v.drill) / 2))} is below ${mm(f.ring)}`);
+    // (holes() lists the pads' holes, then the vias in order: a pair of filled vias is reported by the later one)
+    const self = base + i;
+    const wall = (h: Hole) => segSegDist(h.x - h.hx, h.y - h.hy, h.x + h.hx, h.y + h.hy, v.x, v.y, v.x, v.y) - (h.d + v.drill) / 2;
+    const near = hs.find((h, j) => j !== self && !(j > self && b.vias[j - base]!.fill) && wall(h) < f.holeToHole - EPS);
+    if (near) why.push(`${mm(Math.max(0, wall(near)))} from the hole of ${near.what} (needs ${mm(f.holeToHole)})`);
+    if (why.length) out.push({ code: 'DRC.FAB_VIA_FILL', severity: 'error', message: `${name} is filled and capped, but ${why.join('; ')} (${b.fab!.house}'s limits for filled vias).`, at: { x: v.x, y: v.y }, entities: id ? [id] : [] });
+  });
   return out;
 }

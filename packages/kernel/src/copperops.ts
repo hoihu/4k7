@@ -575,9 +575,9 @@ export function drawVia(d: Design, op: Extract<EditOp, { op: 'draw_via' }>): OpR
   const size = op.size_mm ?? Math.max(b.rules.viaPad, drill + 0.2);
   viaSize(drill, size, b.fab);
   if (b.keepouts?.length) rejectViaInKeepout(placedOf(d), op.at[0], op.at[1], size);
-  const via: DrawnVia = { id: nextId(dc, 'v'), netId: net!.id, x: r3(op.at[0]), y: r3(op.at[1]), drill, pad: size };
+  const via: DrawnVia = { id: nextId(dc, 'v'), netId: net!.id, x: r3(op.at[0]), y: r3(op.at[1]), drill, pad: size, ...(op.fill ? { fill: op.fill } : {}) };
   dc.vias.push(via);
-  return { op: op.op, effect: `via ${via.id}: ${net!.name} at ${via.x}, ${via.y} (${drill}/${size} mm)`, ids: ['board', via.id] };
+  return { op: op.op, effect: `via ${via.id}: ${net!.name} at ${via.x}, ${via.y} (${drill}/${size} mm${op.fill ? ', filled and capped' : ''})`, ids: ['board', via.id] };
 }
 
 function viaSize(drill: number, size: number, fab?: FabProfile) {

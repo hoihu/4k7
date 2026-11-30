@@ -5,7 +5,7 @@
 import { cutoutDistance, insideBoard, padCapsule, roundPadDist } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { idOf, neckReach, segDist, segmentsOf, segSegDist } from './geom.ts';
-import { padPointDist, padSegDist } from './keep.ts';
+import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
 type Shape =
   | { kind: 'seg'; ax: number; ay: number; bx: number; by: number; r: number }
@@ -118,6 +118,17 @@ export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
           break;
         }
       }
+    }
+  }
+  // a via whose hole is in a pad wicks the joint's solder away unless it is filled and capped
+  for (const v of b.vias) {
+    if (v.fill || (focus && !focus.has(idOf(v) ?? ''))) continue;
+    for (const part of b.parts) {
+      const pad = part.pads.find((p) => viaHoleInPad(p, v));
+      if (!pad) continue;
+      const id = idOf(v);
+      viaIssues.push({ code: 'DRC.VIA_IN_PAD_FILL', severity: 'error', message: `Via ${id ? `${id} ` : ''}(${b.netNames[v.netId] ?? v.netId}) is in pad ${part.refdes}.${pad.number} but not filled and capped: solder runs down its hole, away from the joint. Fill it (draw_via fill: "filled-capped") or move it out of the pad.`, at: { x: v.x, y: v.y }, entities: [part.refdes, ...(id ? [id] : [])] });
+      break;
     }
   }
   // what is close enough to look at: leftmost first, as the findings are listed

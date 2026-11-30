@@ -853,6 +853,7 @@ export const DrawViaOp = z.object({
   net: netName,
   drill_mm: z.number().positive().optional().describe('Default the board\'s via drill'),
   size_mm: z.number().positive().optional().describe('Via pad diameter; default the board\'s via pad'),
+  fill: z.literal('filled-capped').optional().describe('Filled and capped: needed for a via inside a pad (DRC.VIA_IN_PAD_FILL)'),
 }).describe('Drawn copper: a through via at a spot, of one net: it joins that net\'s copper on every layer it touches (tracks ending on it, a plane or pour of the net it lies in). The effect gives its id (v…) and checks it at once like draw_track.');
 
 export const EditCopperOp = z.object({

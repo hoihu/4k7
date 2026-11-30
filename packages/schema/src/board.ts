@@ -1031,6 +1031,8 @@ export interface Via {
   group?: string;
   /** A thermal via in a pad (add_vias pad): allowed there whatever via_in_pad says. */
   inPad?: boolean;
+  /** Filled with epoxy and capped (IPC-4761 type VII), as a via in a pad must be so it does not wick the joint's solder away. Absent: open or tented. */
+  fill?: 'filled-capped';
   /** Laid as the agent asked (BoardSettings.laid): that connection's id. */
   laid?: string;
   /** Locked copper (BoardSettings.locked), laid as it was. */
