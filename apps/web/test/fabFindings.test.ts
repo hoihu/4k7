@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CopperCheck } from '@4k7/fab';
+import type { BoardFilesCheck, CopperCheck } from '@4k7/fab';
 import type { BoardView, Diagnostic } from '@4k7/schema';
 import { FabWatch, fabRefusal } from '../src/lib/fabFindings.ts';
 
@@ -70,6 +70,25 @@ describe('the production files\' findings of the routed board', () => {
     w.update({ ...board(10), parts: [] }, true);
     expect(await w.settled()).toEqual([]);
     expect(checked).toEqual([]);
+  });
+
+  it('shows a hole\'s thin ring and copper near its wall in the files as FAB.HOLE_RING / FAB.HOLE_COPPER warnings', async () => {
+    const hole = { x: 5, y: 7, drill: 0.3, rule: 'via', net: 'GND' } as const;
+    const c: BoardFilesCheck = {
+      ...short,
+      findings: [],
+      rings: [{ ...hole, code: 'RING', layer: 'F.Cu', measured: 0.02, required: 0.05 }, { ...hole, code: 'RING', layer: 'B.Cu', measured: 0.03, required: 0.05 }],
+      holeCopper: [{ ...hole, code: 'HOLE_COPPER', layer: 'In1.Cu', measured: 0.1, required: 0.2 }],
+    };
+    const w = new FabWatch(async () => c, () => {}, 0);
+    w.update(board(10), true);
+    const ds = await w.settled();
+    expect(ds.map((d) => [d.code, d.severity, d.message, d.at])).toEqual([
+      ['FAB.HOLE_RING', 'warning', 'Production files: the via (GND): its 0.3 mm hole has a 0.02 mm copper ring on F.Cu, B.Cu; the fab needs 0.05 mm.', { x: 5, y: 3 }],
+      ['FAB.HOLE_COPPER', 'warning', 'Production files: the via (GND): its 0.3 mm hole has other copper 0.1 mm from its wall on In1.Cu; the fab needs 0.2 mm.', { x: 5, y: 3 }],
+    ]);
+    // warnings: propose is not refused for them
+    expect(fabRefusal(ds)).toBeNull();
   });
 
   it('shows nothing when the check fails', async () => {

@@ -98,6 +98,8 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'ERC.SINGLE_PIN_NET': {},
   // FAB
   'FAB.FLOATING': {},
+  'FAB.HOLE_COPPER': {},
+  'FAB.HOLE_RING': {},
   'FAB.OPEN': {},
   'FAB.PAD_MISSING': {},
   'FAB.SHORT': {},
