@@ -132,6 +132,19 @@ eccentric drill, pad = drill, a missing In1.Cu pad, a via in a plane and near it
 files 4k7 writes: 4 and 2 layers, a 0.55 / 0.5 via flagged on all four layers (0.025 against 0.05),
 both boards of a design of two and a panel, clean.
 
+`checkHoleClearance(set, limits, design?)` (same file, same raster and rays) measures each plated
+hole's wall to the nearest copper **not joined to it** on every layer, **HOLE_COPPER** where it is
+nearer than the limit: `holeToCopperInner` / `pthToCopperInner` on inner layers, `viaHoleToTrack` /
+`pthHoleToTrack` on outer ones, 0.25 mm without a profile. "Joined" is decided on the raster round
+the hole (the limit plus 0.5 mm): the islands (netcheck.ts's `islandsOf`) at the wall, and those
+holding a pad or via of the hole's net in the design, are its own; any other copper counts, so own-net
+copper joined only farther away is flagged too where the design does not place a pad of it there.
+A wall within half a cell of the limit passes. Not measured: a via's pad to other copper (the model's
+clearance DRC covers that) and non-plated holes. On the files 4k7 writes, B3 shows on tight rules
+only: 0.4 / 0.3 vias at 0.1 mm clearance leave the other net's plane 0.15 mm from the wall (antipads
+cut round the pad), against JLCPCB's 0.2; the default 0.6 / 0.3 vias at 0.2 mm leave 0.35 mm.
+`holeclear.test.ts` has both, hand-written cases and the 2-layer, two-board and panel files (clean).
+
 ## Tests
 
 `netcheck.test.ts`: the check on hand-written Gerbers (a short and its spot, overlapping pads, an open and

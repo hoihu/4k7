@@ -32,6 +32,8 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 | `annularRing` | `DRC.FAB_RING` on plated component and mounting holes, (pad − drill) / 2 |
 | `pthDrill`, `npthDrill` | `DRC.FAB_HOLE` |
 | `holeToHole`, `padHoleToHole` | `DRC.FAB_HOLE_SPACING`: wall between holes; the second applies when a component or mounting hole is involved |
+| `holeToCopperInner`, `pthToCopperInner` | not in the DRC yet: `checkHoleClearance` in the files (fab-check.md), a via's / component hole's wall to copper not joined to it on inner layers |
+| `viaHoleToTrack`, `pthHoleToTrack` | the same on the outer layers |
 | `copperToEdge`, `copperToEdgeInner` | the edge-clearance rule floor (the inner value applies to 4-layer boards) |
 | `silkWidth` | `DRC.FAB_SILK` (outline graphics) |
 | `silkHeight` | `DRC.FAB_SILK_TEXT`: a text graphic whose letters are lower than this (warning) |

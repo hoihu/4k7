@@ -230,8 +230,8 @@ export function draw(g: Grid, objects: FabObject[]): Uint8Array {
   return px;
 }
 
-/** A layer's copper as runs of cells per row, joined into islands (4-connected). */
-interface Islands {
+/** A layer's copper as runs of cells per row, joined into islands (4-connected; also filecheck.ts, round each hole). */
+export interface Islands {
   /** The island at x, y (files' mm), -1 where there is no copper. */
   at(x: number, y: number): number;
   count: number;
@@ -243,7 +243,7 @@ interface Islands {
   runs(k: number, run: (j: number, i0: number, i1: number) => void): void;
 }
 
-function islandsOf(g: Grid, px: Uint8Array): Islands {
+export function islandsOf(g: Grid, px: Uint8Array): Islands {
   const { W, H, res } = g;
   const rowStart = new Int32Array(H + 1);
   let i0s = new Int32Array(1024);

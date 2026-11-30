@@ -29,6 +29,12 @@ export interface FabLimits {
   holeToHole?: number;
   /** … when a component or mounting hole is involved. */
   padHoleToHole?: number;
+  /** A drilled hole's wall to copper not joined to it, on inner layers: of a via; of a plated component hole. */
+  holeToCopperInner?: number;
+  pthToCopperInner?: number;
+  /** … on the outer layers (a track or pad of another net): of a via; of a plated component hole. */
+  viaHoleToTrack?: number;
+  pthHoleToTrack?: number;
   /** Copper to the routed board edge (outer layers) and, when larger, on inner layers. */
   copperToEdge?: number;
   copperToEdgeInner?: number;
@@ -93,6 +99,10 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
       npthDrill: 0.5,
       holeToHole: 0.2,
       padHoleToHole: 0.45,
+      holeToCopperInner: 0.2,
+      pthToCopperInner: 0.3,
+      viaHoleToTrack: 0.2,
+      pthHoleToTrack: 0.28,
       copperToEdge: 0.2,
       silkWidth: 0.15,
       silkHeight: 1,
@@ -109,6 +119,7 @@ function jlc(layers: 2 | 4, oz: 1 | 2): FabProfile {
         ? 'The annular ring is the absolute minimum for plated component holes (multilayer, 1 oz); 0.20 mm recommended.'
         : 'The annular ring is the absolute minimum for plated component holes; JLCPCB recommends 0.25 mm or more.',
       'Hole-to-hole: 0.2 mm between vias, 0.45 mm when a component hole is involved.',
+      `Hole wall to copper of another net (${JLC_URL}, 2026-11-29): inner layers 0.2 mm from a via, 0.3 mm from a component hole; outer layers 0.2 mm from a via, 0.28 mm from a component hole.`,
     ],
   };
 }

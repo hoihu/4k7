@@ -10,8 +10,9 @@
  * a grid of RES (5 µm) round the hole, and sampled along rays out of the hole's wall, one per cell of
  * the wall's length: the ring is the shortest run of copper along a ray, to within one cell.
  */
+import type { FabLimits } from '@4k7/schema';
 import type { Box, DrillHit, FabSet } from './fabread.ts';
-import { draw, type Grid, type NetDesign } from './netcheck.ts';
+import { draw, islandsOf, type Grid, type NetDesign } from './netcheck.ts';
 
 export interface RingFinding {
   /** RING: less copper round the hole than required; NO_PAD: no copper at the hole on that layer; OFFSET: the hole off its round pad's centre. */
@@ -127,6 +128,68 @@ export function checkHoleRings(set: FabSet, limits: { viaRing: number; pthRing: 
       }
       if (!touched) finding('NO_PAD', id, 0);
       else if (ring < required - 1e-9) finding('RING', id, ring);
+    }
+  }
+  return out;
+}
+
+/** As a RingFinding; measured: the wall to the nearest copper not joined to the hole, to within one cell; required: the limit (mm). */
+export interface ClearanceFinding extends Omit<RingFinding, 'code'> {
+  /** HOLE_COPPER: copper not joined to the hole closer to its wall than the rule asks. */
+  code: 'HOLE_COPPER';
+}
+
+/** The hole-to-copper limit where the profile gives none (mm): KiCad's default. */
+const HOLE_COPPER = 0.25;
+/** How far past the measured reach the raster goes (mm), so a hole's own copper (thermal spokes, its plane) is joined to it there. */
+const JOIN = 0.5;
+
+/**
+ * Every plated hole's wall against copper not joined to it, on every copper layer: an inner plane
+ * whose antipad is cut round the pad rather than the drill comes this close to the hole. Inner
+ * layers are held to `holeToCopperInner` (a via) or `pthToCopperInner` (a hole at a design pad),
+ * outer ones to `viaHoleToTrack` / `pthHoleToTrack`; absent, HOLE_COPPER. Copper is the hole's own
+ * where it is joined, within the raster round the hole (JOIN past the limit), to the copper at the
+ * wall or to a pad or via of the hole's net in the design; anything else counts as another net's.
+ * Findings by hole, then layer from the top, one per layer: its nearest copper.
+ */
+export function checkHoleClearance(set: FabSet, limits: Pick<FabLimits, 'holeToCopperInner' | 'pthToCopperInner' | 'viaHoleToTrack' | 'pthHoleToTrack'>, design?: NetDesign): ClearanceFinding[] {
+  const layers = set.files.filter((f) => f.layer.kind === 'copper').sort((a, b) => (a.layer.order ?? 99) - (b.layer.order ?? 99));
+  const holes = set.files.filter((f) => f.layer.kind === 'drill' && f.layer.plated !== false).flatMap((f) => f.holes.filter((h) => h.plated !== false));
+  const out: ClearanceFinding[] = [];
+  for (const h of holes) {
+    const [ax, ay, bx, by] = line(h);
+    const [mx, my] = [(ax + bx) / 2, (ay + by) / 2];
+    const r = h.d / 2;
+    const via = design?.vias.find((v) => Math.hypot(v.x - mx, v.y - my) < MATCH);
+    const pad = via ? undefined : design?.pads.find((p) => p.drill && Math.hypot(p.x - mx, p.y - my) < MATCH);
+    const net = via?.net ?? pad?.net ?? undefined;
+    const rule = pad ? 'pth' : 'via';
+    const who = { rule, ...(net ? { net } : {}), ...(pad ? { pad: pad.name } : {}) } as const;
+    for (const f of layers) {
+      const inner = f.layer.side === 'inner';
+      const required = (pad ? (inner ? limits.pthToCopperInner : limits.pthHoleToTrack) : inner ? limits.holeToCopperInner : limits.viaHoleToTrack) ?? HOLE_COPPER;
+      const reach = r + required + 3 * RES;
+      const near: Box = [Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach];
+      const box: Box = [near[0] - JOIN, near[1] - JOIN, near[2] + JOIN, near[3] + JOIN];
+      const objects = f.objects.filter((o) => overlaps(o.box, box));
+      if (!objects.some((o) => o.dark && overlaps(o.box, near))) continue;
+      const g: Grid = { x0: box[0], y0: box[1], W: Math.ceil((box[2] - box[0]) / RES), H: Math.ceil((box[3] - box[1]) / RES), res: RES };
+      const isl = islandsOf(g, draw(g, objects));
+      const rays = wall(ax, ay, bx, by, r, required);
+      // the hole's own copper: at its wall, and where the design has a pad or via of its net
+      const own = new Set(rays.map(([wx, wy, nx, ny]) => isl.at(wx + nx * 0.5 * RES, wy + ny * 0.5 * RES)));
+      if (net) for (const p of [...(design?.vias ?? []), ...(design?.pads ?? []).filter((p) => p.layers.includes(f.layer.id))]) if (p.net === net) own.add(isl.at(p.x, p.y));
+      own.add(-1);
+      const steps = Math.ceil(required / RES);
+      let gap = Infinity;
+      for (const [wx, wy, nx, ny] of rays)
+        for (let k = 0; k < Math.min(steps, gap / RES); k++)
+          if (!own.has(isl.at(wx + nx * (k + 0.5) * RES, wy + ny * (k + 0.5) * RES))) {
+            gap = (k + 0.5) * RES;
+            break;
+          }
+      if (gap < required - RES / 2 - 1e-9) out.push({ code: 'HOLE_COPPER', layer: f.layer.id, x: h.x, y: h.y, drill: h.d, measured: gap, required, ...who });
     }
   }
   return out;
