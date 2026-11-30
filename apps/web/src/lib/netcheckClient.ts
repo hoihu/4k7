@@ -6,10 +6,10 @@
  * files made again after another edit), so edits in a row do not queue up checks of old files.
  * The layout's checks give the board instead: the worker makes its files (checkBoard).
  */
-import type { CopperCheck, NetDesign } from '@4k7/fab';
-import type { BoardView } from '@4k7/schema';
+import type { BoardFilesCheck, CopperCheck, NetDesign } from '@4k7/fab';
+import type { BoardView, FabLimits } from '@4k7/schema';
 
-type Ask = { files: { name: string; content: string }[]; design: NetDesign; fresh: boolean } | { board: BoardView };
+type Ask = { files: { name: string; content: string }[]; design: NetDesign; fresh: boolean; limits?: Partial<FabLimits> } | { board: BoardView };
 
 interface Job {
   ask: Ask;
@@ -51,6 +51,11 @@ function start() {
 /** The files' copper against the design (`fresh`: the files were just made from it); null without copper layers. */
 export function checkFiles(files: { name: string; content: string }[], design: NetDesign, fresh: boolean, latest?: string): Promise<CopperCheck | null> {
   return enqueue({ files, design, fresh }, latest);
+}
+
+/** The files to be exported, checked as checkFiles does and their plated holes measured against the fab's `limits` (one read). */
+export function checkExport(files: { name: string; content: string }[], design: NetDesign, limits: Partial<FabLimits>): Promise<BoardFilesCheck | null> {
+  return enqueue({ files, design, fresh: true, limits });
 }
 
 /** The board's own files, made in the worker as the export makes them, against the board; a later ask replaces one still waiting. */

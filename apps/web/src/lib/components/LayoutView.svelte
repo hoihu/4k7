@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, panelFabFiles, zip, type CopperCheck, type FabStamp } from '@4k7/fab';
-  import { checkFiles } from '../netcheckClient.ts';
+  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
+  import { checkExport } from '../netcheckClient.ts';
+  import { fabExportWarning } from '../fabExportWarning.ts';
   import { FIRST_BOARD, planeNames, userPlaced, whose, type Diagnostic, type CopperLayer, type HousePlacement } from '@4k7/schema';
   import { app } from '../app.svelte.ts';
   import Board3DView from './Board3DView.svelte';
@@ -171,6 +172,19 @@
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
+  // The export's question when the files read back have findings: export anyway, or not. See docs/design/fab-check.md.
+  let fabAsk = $state<{ lines: string[]; advice: string[]; unchecked: boolean; answer: (go: boolean) => void } | null>(null);
+  let fabDialog = $state<HTMLDialogElement>();
+  $effect(() => {
+    if (fabAsk && fabDialog && !fabDialog.open) fabDialog.showModal();
+  });
+  function answerFab(go: boolean) {
+    const ask = fabAsk;
+    fabAsk = null;
+    if (fabDialog?.open) fabDialog.close();
+    ask?.answer(go);
+  }
+
   /**
    * Gerbers, drill, BOM and pick-and-place as one zip: of the board, or of its panel. The parts are
    * ordered with these files, so where they carry the house's numbers the stock check runs first
@@ -204,12 +218,18 @@
     // the files read back and held against the design before they go out: their copper, not the
     // board's, which is what the house builds
     app.flash('Checking the production files against the design…');
-    let copper: CopperCheck | null = null;
+    let copper: BoardFilesCheck | null = null;
     let unchecked = '';
     try {
-      copper = await checkFiles(files.filter((f) => /\.(gbr|drl)$/.test(f.name)), boardNetDesign(board, panel ? board.panel : undefined), true);
+      copper = await checkExport(files.filter((f) => /\.(gbr|drl)$/.test(f.name)), boardNetDesign(board, panel ? board.panel : undefined), board.fab?.limits ?? {});
     } catch (e) {
       unchecked = (e as Error).message;
+    }
+    // what the files would build has findings (or could not be checked): asked before they go out
+    const warning = fabExportWarning(copper, unchecked || null, board, panel);
+    if (warning && !(await new Promise<boolean>((answer) => (fabAsk = { ...warning, unchecked: !!unchecked, answer })))) {
+      app.flash('Export cancelled: nothing was downloaded');
+      return;
     }
     download(new Blob([zip(files) as BlobPart], { type: 'application/zip' }), `${name.replace(/[^\w.-]+/g, '_')}-${panel ? 'panel' : 'fab'}.zip`);
     const stop = checked?.lines.filter(lineBlocks).flatMap((l) => l.refs) ?? [];
@@ -470,6 +490,16 @@
   </aside>
 </section>
 
+<dialog class="fabask" bind:this={fabDialog} onclose={() => answerFab(false)} aria-labelledby="fabask-title">
+  {#if fabAsk}
+    <h3 id="fabask-title">{fabAsk.unchecked ? 'The production files could not be checked' : 'The production files have problems'}</h3>
+    <p class="small muted">{fabAsk.unchecked ? 'Read back before the download, the files gave no answer.' : 'Read back before the download, the files would build this:'}</p>
+    <ul class="lines">{#each fabAsk.lines as l, i (i)}<li>{l}</li>{/each}</ul>
+    <ul class="advice">{#each fabAsk.advice as a, i (i)}<li>{a}</li>{/each}</ul>
+    <div class="row2 end"><button class="btn" onclick={() => answerFab(false)}>Cancel</button><button class="btn pri" onclick={() => answerFab(true)}>Export anyway</button></div>
+  {/if}
+</dialog>
+
 <style>
   .ok { color: var(--ok); }
   .stale { color: var(--warn); }
@@ -541,6 +571,13 @@
   .heatkey i { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
   .heatkey i.dash { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px); }
   .heatkey .note { color: var(--txt-3); }
+  .fabask { width: min(560px, calc(100vw - 32px)); background: var(--panel); color: var(--txt); border: 1px solid var(--line-2); border-radius: 9px; box-shadow: 0 8px 28px rgb(0 0 0 / .35); padding: 14px 16px; font-size: 12px; }
+  .fabask::backdrop { background: rgb(0 0 0 / .3); }
+  .fabask h3 { margin: 0 0 4px; font-size: 14px; color: var(--warn); }
+  .fabask ul { margin: 8px 0; padding-left: 18px; }
+  .fabask .lines { max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: 11px; }
+  .fabask .advice { color: var(--txt-2); }
+  .row2.end { justify-content: flex-end; }
   .sw.placement { background: linear-gradient(90deg, #6fb5ff 50%, #f0a03c 50%); }
   @media (max-width: 900px) {
     .lay, .lay.nochat { grid-template-columns: minmax(0, 1fr); grid-template-rows: 60% 40%; }
