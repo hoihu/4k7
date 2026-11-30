@@ -84,6 +84,24 @@ describe('the ring in the files 4k7 writes', () => {
     expect(checkHoleRings(filesOf(two.board()), JLC, boardNetDesign(two.board()))).toEqual([]);
   });
 
+  it('finds the plane solid round its own vias: the full pad ring and copper past it, no relief', () => {
+    const k = jlc4();
+    expect(ops(k, { op: 'set_plane', layer: 'In1.Cu', net: 'GND' }, { op: 'route' }).status).toBe('ok');
+    const b = k.board();
+    const d = boardNetDesign(b);
+    const gnd = d.vias.filter((v) => v.net === 'GND');
+    expect(gnd.length).toBeGreaterThan(0);
+    const ring = Math.min(...b.vias.map((v) => (v.pad - v.drill) / 2));
+    const onGnd = (f: RingFinding) => f.layer === 'In1.Cu' && gnd.some((v) => Math.hypot(v.x - f.x, v.y - f.y) < 1e-3);
+    // at least the pad's ring round every via's hole
+    expect(checkHoleRings(filesOf(b), { viaRing: ring, pthRing: 0 }, d)).toEqual([]);
+    // the plane alone (the vias' flashes taken out, so the ring is measured on the raster): copper
+    // 0.1 mm past the pad all round each GND via, no relief gap
+    const set = filesOf(b);
+    const plane = { ...set, files: set.files.map((f) => (f.layer.id !== 'In1.Cu' ? f : { ...f, objects: f.objects.filter((o) => !(o.dark && o.kind === 'flash' && d.vias.some((v) => { const s = o.parts[0]!.shape; return s.k === 'circle' && Math.hypot(s.x - v.x, s.y - v.y) < 1e-3; }))) })) };
+    expect(checkHoleRings(plane, { viaRing: ring + 0.1, pthRing: 0 }, d).filter(onGnd)).toEqual([]);
+  });
+
   it('flags a 0.55 / 0.5 via on every copper layer: 0.025 against 0.05', () => {
     const k = jlc4();
     expect(ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', at: [21.8, 3], net: '+3V3' }).status).toBe('ok');

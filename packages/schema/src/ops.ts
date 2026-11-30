@@ -928,7 +928,7 @@ export const SetPlaneStyleOp = z.object({
   gap_mm: planeMm('An area plane: the gap between it and the plane round it, e.g. 0.5 to separate +3V3 from +5V clearly (default: the board\'s clearance)'),
   clearance_mm: planeMm('How far the plane keeps from other nets\' pads, tracks and vias (default: the board\'s clearance); only the plane, tracks keep theirs'),
   edge_mm: planeMm('How far the plane is pulled back from the board edge and cutouts (default: the board\'s edge clearance)'),
-  thermal: z.boolean().nullable().optional().describe('Thermal reliefs (a ring with four spokes) where the plane meets its own pads and vias: true (default, easier to solder), false: joined solid (lower resistance, better for heat)'),
+  thermal: z.boolean().nullable().optional().describe('Thermal reliefs (a ring with four spokes) where the plane meets its own pads: true (default, easier to solder), false: joined solid (lower resistance, better for heat). Its own vias always join it solid, as in KiCad'),
   spoke_mm: z.number().min(0.15).max(2).nullable().optional().describe('Width of the relief spokes (mm); null: the default'),
 }).describe('Shape a plane or pour: its gap to the plane round it (area planes), its clearance to other copper, its pull-back from the edge, thermal reliefs or solid joints. Only the given fields change. Never below the board\'s own clearances (raise those with set_board).');
 

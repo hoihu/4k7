@@ -164,15 +164,26 @@ function spokes(b: BoardView, layer: CopperLayer, net: string): [number, number]
   return [whole.length, adds.length];
 }
 
+/** The net's vias (every copy's on a panel) its plane joins solid on the layer in the file: copper all round each, 0.1 mm past its pad, of all of them in the plane. */
+function solidVias(b: BoardView, layer: CopperLayer, net: string): [number, number] {
+  const zones = b.zones.filter((q) => q.layer === layer && b.netNames[q.netId] === net);
+  const file = copperOf(layerFile(b, layer), b.outline.h);
+  const vias = b.vias.filter((v) => b.netNames[v.netId] === net && zones.some((z) => { const [x0, y0, x1, y1] = z.shape!.outline; return v.x > x0 && v.x < x1 && v.y > y0 && v.y < y1; }));
+  const round = (v: (typeof vias)[number]) => Array.from({ length: 16 }, (_, i) => (i * Math.PI) / 8).every((a) => file(v.x + (v.pad / 2 + 0.1) * Math.cos(a), v.y + (v.pad / 2 + 0.1) * Math.sin(a)));
+  return [vias.filter(round).length, vias.length];
+}
+
 describe('planes sharing a layer, in the Gerber', () => {
   const full: EditOp = { op: 'set_plane', layer: 'In2.Cu', net: '+12V' };
   const area: EditOp = { op: 'set_plane', layer: 'In2.Cu', net: '+3V3', under: ['U2'] };
 
-  it('keeps the full plane joined to its vias where an area plane lies in it (the area\'s clearances cut the spokes)', () => {
+  it('keeps the full plane joined to its vias and pads where an area plane lies in it (the area\'s clearances cut the spokes)', () => {
     const b = board([full, area]);
     const [whole, all] = spokes(b, 'In2.Cu', '+12V');
-    expect(all).toBeGreaterThan(4);
     expect(whole).toBe(all);
+    const [solid, vias] = solidVias(b, 'In2.Cu', '+12V');
+    expect(vias).toBeGreaterThan(1);
+    expect(solid).toBe(vias);
     const [areaWhole, areaAll] = spokes(b, 'In2.Cu', '+3V3');
     expect(areaWhole).toBe(areaAll);
     expect(mismatches(b, 'In2.Cu')).toEqual([]);

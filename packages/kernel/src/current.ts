@@ -647,7 +647,7 @@ interface Joint {
 
 /**
  * The relief joints of a net (DRC.SPOKE_CURRENT): each pad or via whose contacts with the net's
- * pours are thermal reliefs (not a plane joined solid, a pad with vias in it, or a grouped via:
+ * pours are thermal reliefs (not a plane joined solid, a pad with vias in it, or any via:
  * those join solid, docs/design/layout.md §14), with the spokes that connect (the zone's added copper
  * starting at its centre) and their capacity. Only a joint whose spokes are the only way from the
  * element to those pours is kept: where other copper joins them too (a drop's stub to its grouped

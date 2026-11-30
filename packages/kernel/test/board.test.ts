@@ -1065,7 +1065,7 @@ describe('vias', () => {
     expect(b.stats.unrouted).toBe(0);
   });
 
-  it('keeps vias apart and connects plane vias through thermal reliefs', () => {
+  it('keeps vias apart, joins a plane\'s own vias solid and its pads through thermal reliefs', () => {
     const k = buck();
     k.transact({ summary: 'planes', ops: [{ op: 'set_board', layers: 4 }] });
     const b = routed(k);
@@ -1079,17 +1079,71 @@ describe('vias', () => {
       for (let i = 0; i < z.rects.length; i += 4) if (x >= z.rects[i]! && x <= z.rects[i]! + z.rects[i + 2]! && y >= z.rects[i + 1]! && y <= z.rects[i + 1]! + z.rects[i + 3]!) return true;
       return false;
     };
-    let reliefs = 0;
+    // the exact shape: inside the outline, out of every cut, or on an added spoke
+    const near = (ax: number, ay: number, bx: number, by: number, x: number, y: number) => {
+      const [dx, dy] = [bx - ax, by - ay];
+      const t = dx || dy ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
+      return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+    };
+    const inShape = (z: (typeof b.zones)[number], x: number, y: number) => {
+      const s = z.shape!;
+      if (s.adds.some((a) => near(a.pts[0]!, a.pts[1]!, a.pts[2]!, a.pts[3]!, x, y) <= a.w / 2)) return true;
+      const [x0, y0, x1, y1] = s.outline;
+      if (x < x0 || y < y0 || x > x1 || y > y1) return false;
+      return !s.cuts.some((c) =>
+        c.k === 'circle' ? Math.hypot(x - c.x, y - c.y) < c.d / 2
+        : c.k === 'rect' ? x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h
+        : c.k === 'stroke' ? c.pts.some((_, i) => i % 2 === 0 && i + 3 < c.pts.length && near(c.pts[i]!, c.pts[i + 1]!, c.pts[i + 2]!, c.pts[i + 3]!, x, y) < c.w / 2)
+        : false);
+    };
+    const diagonals = (x: number, y: number, r: number) => [45, 135, 225, 315].map((a) => [x + r * Math.cos((a * Math.PI) / 180), y + r * Math.sin((a * Math.PI) / 180)] as const);
+    let solid = 0;
     for (const z of b.zones) {
-      for (const v of b.vias.filter((x) => x.netId === z.netId)) {
-        const r = v.pad / 2 + 0.15;
-        // the ring between the spokes is clear, the spokes carry copper
-        for (const a of [45, 135, 225, 315]) expect(inZone(z, v.x + r * Math.cos((a * Math.PI) / 180), v.y + r * Math.sin((a * Math.PI) / 180))).toBe(false);
-        if ([0, 90, 180, 270].some((a) => inZone(z, v.x + r * Math.cos((a * Math.PI) / 180), v.y + r * Math.sin((a * Math.PI) / 180)))) reliefs++;
+      for (const v of b.vias.filter((x) => x.netId === z.netId && inZone(z, x.x, x.y))) {
+        // no relief ring, no spokes: copper all round, in the raster and the exact shape
+        for (const [x, y] of diagonals(v.x, v.y, v.pad / 2 + 0.1)) {
+          expect(inZone(z, x, y), `${z.layer} via ${v.x},${v.y}`).toBe(true);
+          expect(inShape(z, x, y), `${z.layer} via ${v.x},${v.y}`).toBe(true);
+        }
+        expect(z.shape!.adds.some((a) => Math.abs(a.pts[0]! - v.x) < 0.002 && Math.abs(a.pts[1]! - v.y) < 0.002)).toBe(false);
+        solid++;
       }
     }
-    expect(reliefs).toBeGreaterThan(3);
+    expect(solid).toBeGreaterThan(3);
+    // the GND pin of the THT connector still has its relief on the inner GND plane
+    const gnd = b.zones.find((z) => z.layer === 'In1.Cu' && b.netNames[z.netId] === 'GND')!;
+    const pin = b.parts.flatMap((p) => p.pads).find((p) => p.drill && p.netId === gnd.netId)!;
+    for (const [x, y] of diagonals(pin.x, pin.y, Math.max(pin.w, pin.h) / 2 + 0.1)) expect(inShape(gnd, x, y)).toBe(false);
+    expect(gnd.shape!.adds.filter((a) => Math.abs(a.pts[0]! - pin.x) < 0.002 && Math.abs(a.pts[1]! - pin.y) < 0.002).length).toBeGreaterThanOrEqual(2);
     expect(brokenNets(b)).toEqual([]);
+    // thermal true leaves vias solid, false joins the pads solid too
+    for (const thermal of [true, false]) {
+      k.transact({ summary: 'style', ops: [{ op: 'set_plane_style', layer: 'In1.Cu', net: 'GND', thermal }] });
+      const z = routed(k).zones.find((z) => z.layer === 'In1.Cu')!.shape!;
+      expect(z.cuts.some((c) => c.k === 'circle' && b.vias.some((v) => v.netId === gnd.netId && c.x === v.x && c.y === v.y))).toBe(false);
+      expect(z.adds.some((a) => Math.abs(a.pts[0]! - pin.x) < 0.002 && Math.abs(a.pts[1]! - pin.y) < 0.002)).toBe(thermal);
+    }
+  });
+
+  it('joins own vias solid in planes kept from 0.7.0, which gave them reliefs, without routing again', () => {
+    const k = buck();
+    k.transact({ summary: 'planes', ops: [{ op: 'set_board', layers: 4 }] });
+    k.keepCopper(routed(k).newCopper!);
+    const d = k.draftDesign();
+    const copper = d.board!.copper!;
+    const zi = copper.zones.findIndex((z) => z.layer === 'In1.Cu' && z.shape);
+    const z = copper.zones[zi]!;
+    const v = copper.vias.find((x) => x.netId === z.netId && !x.group)!;
+    const other = z.shape!.cuts.length;
+    // the relief 0.7.0 cut round the via, as it was stored
+    const old = { ...z, shape: { ...z.shape!, cuts: [...z.shape!.cuts, { k: 'circle' as const, x: v.x, y: v.y, d: v.pad + 1 }], adds: [...z.shape!.adds, { pts: [v.x, v.y, v.x + 0.9, v.y], w: 0.3 }] } };
+    const m = new Kernel();
+    m.load({ ...d, board: { ...d.board!, copper: { ...copper, zones: copper.zones.map((q, i) => (i === zi ? old : q)) } } });
+    const b = m.board();
+    expect(b.routing).toBe('done');
+    const shape = b.zones.find((q) => q.layer === 'In1.Cu' && q.netId === z.netId)!.shape!;
+    expect(shape.cuts.length).toBe(other);
+    expect(shape.adds.some((a) => a.pts[0] === v.x && a.pts[1] === v.y)).toBe(false);
   });
 
   it('allows vias in pads only when asked, and the DRC reports them otherwise', async () => {

@@ -2,7 +2,7 @@
  * One pass of the router, its planes and pours (router.ts): the areas they may fill on the grid, in
  * islands, and their exact geometry.
  */
-import { boardPolygon, cutoutBounds, cutoutDistance, keepoutDistance, padCapsule, planeGoesRound, type BoardPad, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, cutoutBounds, cutoutDistance, keepoutDistance, padCapsule, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
 import { r3, segDist } from './geom.ts';
 import { G, islandsOf, type PassGrid, type Plane } from './routegrid.ts';
 
@@ -133,8 +133,9 @@ export function passPours(grid: PassGrid) {
     }
     for (const v of vias) if (v.netId !== pl.netId) clearAround(v.x, v.y, v.x, v.y, Math.max(v.pad / 2 + more(v.netId), viaReach(v, pl.layer) - look.clear), (x, y) => Math.hypot(x - v.x, y - v.y));
     /*
-     * Thermal reliefs where the plane meets its own vias and pins: a clearance ring with four
-     * spokes (easier to solder and to rework than a solid connection).
+     * Thermal reliefs where the plane meets its own pins: a clearance ring with four spokes (easier
+     * to solder and to rework than a solid connection). Its own vias join it solid, as in KiCad: they
+     * are not soldered, and a relief only thins the copper round the hole (docs/design/layout.md §5.1).
      */
     const okOthers = ok.slice(); // before the reliefs: where other nets allow copper
     const gap = look.ring;
@@ -154,7 +155,6 @@ export function passPours(grid: PassGrid) {
     };
     // (joined solid: no reliefs)
     if (look.thermal) {
-      for (const v of vias) if (v.netId === pl.netId && !v.group) relief(v.x, v.y, v.pad / 2, v.pad / 2, (x, y) => Math.hypot(x - v.x, y - v.y) - v.pad / 2);
       pads.forEach((p, idx) => {
         if (padNet[idx] !== pnet || solidPads.has(idx) || !(p.drill || p.layers.includes(pl.layer))) return;
         relief(p.x, p.y, p.w / 2, p.h / 2, padDist(p));
@@ -214,7 +214,7 @@ export function passPours(grid: PassGrid) {
     });
     for (const t of tracks) if (t.netId !== pl.netId && t.layer === pl.layer) cuts.push({ k: 'stroke', pts: t.pts, w: r3(t.width + 2 * gapOf(t.netId)) });
     for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(Math.max(v.pad + 2 * gapOf(v.netId), 2 * viaReach(v, pl.layer))) });
-    // thermal reliefs: a ring cut, spokes back where no other net is in the way
+    // thermal reliefs round its own pads (not its vias): a ring cut, spokes back where no other net is in the way
     const gap = look.ring;
     const spokeW = look.spoke;
     const spokesOf = (x: number, y: number, hx: number, hy: number) => {
@@ -231,11 +231,6 @@ export function passPours(grid: PassGrid) {
         if (clear) adds.push({ pts: [r3(x), r3(y), r3(x1), r3(y1)], w: spokeW });
       }
     };
-    for (const v of vias) {
-      if (v.netId !== pl.netId || !look.thermal || v.group) continue;
-      cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(v.pad + 2 * gap) });
-      spokesOf(v.x, v.y, v.pad / 2, v.pad / 2);
-    }
     pads.forEach((p, idx) => {
       if (padNet[idx] !== rg.pnet || !(p.drill || p.layers.includes(pl.layer)) || !look.thermal || solidPads.has(idx)) return;
       if (p.shape === 'round' && p.w === p.h) cuts.push({ k: 'circle', x: p.x, y: p.y, d: r3(p.w + 2 * gap) });
@@ -322,6 +317,26 @@ export function capsuleCuts(zones: Zone[], pads: BoardPad[]): Zone[] {
     if (!cuts) return z;
     changed = true;
     return { ...z, shape: { ...z.shape, cuts } };
+  });
+  return changed ? out : zones;
+}
+
+/**
+ * Planes routed with 0.7.0 or earlier gave their own vias a thermal relief (a ring cut round the via, four
+ * spokes back), which left a thin ring round the hole; planeShape joins them solid now, as KiCad
+ * does. A design keeps its planes' shapes with its copper, so this takes that ring and its spokes out
+ * of kept planes when the board is built: no routing again. Other nets' cuts stay as they were.
+ */
+export function solidVias(zones: Zone[], vias: Via[]): Zone[] {
+  const at = (z: Zone, x: number, y: number) => vias.some((v) => v.netId === z.netId && Math.abs(v.x - x) < 1e-6 && Math.abs(v.y - y) < 1e-6);
+  let changed = false;
+  const out = zones.map((z) => {
+    if (!z.shape) return z;
+    const cuts = z.shape.cuts.filter((c) => c.k !== 'circle' || !at(z, c.x, c.y));
+    const adds = z.shape.adds.filter((a) => !at(z, a.pts[0]!, a.pts[1]!));
+    if (cuts.length === z.shape.cuts.length && adds.length === z.shape.adds.length) return z;
+    changed = true;
+    return { ...z, shape: { ...z.shape, cuts, adds } };
   });
   return changed ? out : zones;
 }
