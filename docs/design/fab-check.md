@@ -191,6 +191,26 @@ the antipads are cut from the drill too (layout.md §5.1), the tight board measu
 one cell) and passes.
 `holeclear.test.ts` has both, hand-written cases and the 2-layer, two-board and panel files (clean).
 
+## Inner pads are kept on every layer
+
+KiCad can leave out a via's or plated pad's ring on an inner layer where nothing connects to it (its
+default keeps them all, "KEEP_ALL"). 4k7 always keeps them all, on every board of a design and on
+the panel, and has no option to remove them:
+
+- Every via goes through all copper layers (no blind or buried vias), and `gerbers()` flashes its pad on
+  each copper layer, connected there or not (`packages/fab/src/gerber.ts`, the copper loop). A pad with
+  a drill is on every copper layer too (`onLayer`). Another net's plane is cut round the pad
+  (layout.md §5.1), so an unused inner pad stands alone in its antipad.
+- The KiCad export says the same: vias span the first to the last layer, through-hole pads carry
+  `remove_unused_layers no` (`packages/fab/src/kicad/`).
+
+Why: one rule, simpler to write and to check; a pad on every layer anchors the plating of the hole's
+wall, which fab houses prefer; and the ring rules hold on every layer. So `checkHoleRings` expects a
+pad at every plated hole on every copper layer (NO_PAD where one is missing, as in files from another
+program that removed them), and a via whose ring is short is short on all its layers: one
+`FAB.HOLE_RING` naming them all. `filecheck.test.ts` shows it on a 4-layer board: a +3V3 via with no
+track, in the antipads of the GND and +12V planes, has its full pad on In1.Cu and In2.Cu.
+
 ## Tests
 
 `netcheck.test.ts`: the check on hand-written Gerbers (a short and its spot, overlapping pads, an open and
