@@ -1,0 +1,55 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "rs485-isolated",
+  "nets": {},
+  "parts": {
+    "project:ADM2587EBRWZ": {
+      "id": "project:ADM2587EBRWZ",
+      "mpn": "ADM2587EBRWZ",
+      "manufacturer": "Analog Devices",
+      "title": "ADM2587E",
+      "description": "Isolated RS-485/RS-422 transceiver, 500 kbps, 2.5 kV, with integrated isolated DC-DC (isoPower, 3.3 V), 3.0-5.5 V logic supply, SOIC-20 wide",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "SOIC-20W",
+      "datasheet": "https://www.analog.com/media/en/technical-documentation/data-sheets/ADM2582E_2587E.pdf",
+      "pins": [
+        { "number": "1", "name": "GND1", "type": "pwr_in", "side": "bottom" },
+        { "number": "2", "name": "VCC", "type": "pwr_in", "side": "top", "maxVoltage": 7 },
+        { "number": "3", "name": "GND1", "type": "pwr_in", "side": "bottom" },
+        { "number": "4", "name": "RxD", "type": "tri", "side": "left", "description": "Receiver output, tristated while RE is high" },
+        { "number": "5", "name": "RE", "type": "in", "side": "left", "description": "Receiver enable, active low" },
+        { "number": "6", "name": "DE", "type": "in", "side": "left", "description": "Driver enable, active high" },
+        { "number": "7", "name": "TxD", "type": "in", "side": "left", "description": "Driver input" },
+        { "number": "8", "name": "VCC", "type": "pwr_in", "side": "top", "maxVoltage": 7 },
+        { "number": "9", "name": "GND1", "type": "pwr_in", "side": "bottom" },
+        { "number": "10", "name": "GND1", "type": "pwr_in", "side": "bottom" },
+        { "number": "11", "name": "GND2", "type": "pwr_in", "side": "bottom" },
+        { "number": "12", "name": "VISOOUT", "type": "pwr_out", "side": "top", "description": "Isolated supply output, 3.3 V; connect to VISOIN" },
+        { "number": "13", "name": "Y", "type": "out", "side": "right", "description": "Driver noninverting output" },
+        { "number": "14", "name": "GND2", "type": "pwr_in", "side": "bottom" },
+        { "number": "15", "name": "Z", "type": "out", "side": "right", "description": "Driver inverting output" },
+        { "number": "16", "name": "GND2", "type": "pwr_in", "side": "bottom" },
+        { "number": "17", "name": "B", "type": "bidir", "side": "right", "description": "Receiver inverting input" },
+        { "number": "18", "name": "A", "type": "bidir", "side": "right", "description": "Receiver noninverting input" },
+        { "number": "19", "name": "VISOIN", "type": "pwr_in", "side": "top", "description": "Isolated supply input; connect to VISOOUT" },
+        { "number": "20", "name": "GND2", "type": "pwr_in", "side": "bottom" }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "VCC", "min": "10uF", "note": "0.1 uF + 0.01 uF at pin 2, 0.1 uF + 10 uF at pin 8" },
+        { "kind": "decouple", "pin": "VISOOUT", "min": "10uF", "note": "10 uF + 0.1 uF at pin 12, 0.1 uF + 0.01 uF at pin 19" }
+      ],
+      "notes": [
+        "Pins: ADM2582E/ADM2587E data sheet Rev. G, Table 10 Pin Function Descriptions (p. 9). Decoupling: Applications Information, PCB Layout (p. 18).",
+        "GND1 (logic side) and GND2 (bus side) are isolated from each other: never join them. Half duplex: Y to A, Z to B."
+      ],
+      "provenance": { "source": "datasheet" }
+    }
+  },
+  "seq": 1,
+  "sheets": { "s_1": { "id": "s_1", "name": "Main", "order": 0 } },
+  "waivers": {}
+}

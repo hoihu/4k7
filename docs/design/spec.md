@@ -358,8 +358,12 @@ TPS54331), `esp32c3-sensor` (an ESP32-C3-MINI-1 and an SHT40 as project parts, a
 `stm32-usb-swd` (an STM32F103C8T6, a micro-B receptacle, a Cortex debug header and a crystal as project parts),
 `opamp-frontend` (the library's LM358), `hbridge-5a` (two IR2104S as project parts, four generic N-channel MOSFETs, the
 motor and supply nets' `max_current` as the 5 A item) and `liion-charger-boost` (a USB-C receptacle, an MCP73831 and an
-MT3608 as project parts). The STM32 brief is also scripted without its SWD header, and the power bank without its
-charger; each must fail on that item.
+MT3608 as project parts), `rs485-isolated` (an ADM2587E isolated transceiver with its own isolated 3.3 V as a project
+part, a jumper for the 120 Ω termination) and `rp2040-qspi` (an RP2040, a W25Q128JV and a 12 MHz crystal as project
+parts, wired as the RP2040 hardware design guide's minimal design). No verifier can tell that two nets stay apart, so the
+RS-485 brief's separate grounds are held only by its expected nets (`GND` and `GND_ISO`), not by a spec item. The STM32
+brief is also scripted without its SWD header, the power bank without its charger and the RP2040 board without its
+flash; each must fail on that item.
 
 ## 10. Not in this step
 
