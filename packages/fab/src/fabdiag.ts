@@ -115,3 +115,63 @@ function holeDiagnostics(fs: (RingFinding | ClearanceFinding)[], b: BoardView): 
     };
   });
 }
+
+/** The DRC checks that report the same ring as a FAB.HOLE_RING at their spot: the via's and the pad's. */
+const RING_TWINS = new Set(['DRC.FAB_VIA_RING', 'DRC.FAB_RING']);
+/** How near (mm) two findings are to stand for one hole. */
+const SAME_SPOT = 0.05;
+
+/**
+ * The board's checks (`list`) with the production files' findings (`files`), one message per
+ * problem. A FAB.HOLE_RING where the list's DRC already reports the ring of that via or pad is left
+ * out (the DRC names it and its fix); two file findings of one code at one hole are one. With
+ * `panel` (the board whose panel the files were made from), a finding on every copy comes once, at
+ * its place on the board, saying on how many copies. See docs/design/fab-check.md.
+ */
+export function mergeFindings(list: Diagnostic[], files: Diagnostic[], panel?: BoardView): Diagnostic[] {
+  const near = (a: Diagnostic, b: Diagnostic) => !!a.at && !!b.at && Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) < SAME_SPOT;
+  const kept: Diagnostic[] = [];
+  for (const d of panel?.panel ? perBoard(files, panel) : files) {
+    if (d.code === 'FAB.HOLE_RING' && list.some((x) => RING_TWINS.has(x.code) && near(x, d))) continue;
+    if ((d.code === 'FAB.HOLE_RING' || d.code === 'FAB.HOLE_COPPER') && kept.some((x) => x.code === d.code && near(x, d))) continue;
+    kept.push(d);
+  }
+  return [...list, ...kept];
+}
+
+/** The panel's findings at their place on the board, those of the copies of one problem as one. */
+function perBoard(files: Diagnostic[], b: BoardView): Diagnostic[] {
+  const p = b.panel!;
+  const o = b.outline;
+  const by = new Map<string, number[]>();
+  const copiesOf = new Map<Diagnostic, number[]>();
+  const out: Diagnostic[] = [];
+  for (const d of files) {
+    // (fabDiagnostics turned the panel's y with the board's height)
+    const at = d.at && { x: d.at.x, y: d.at.y - o.h + p.h };
+    const n = at ? p.copies.findIndex((c) => Math.abs(at.x - c.dx - o.w / 2) <= o.w / 2 + SAME_SPOT && Math.abs(at.y - c.dy - o.h / 2) <= o.h / 2 + SAME_SPOT) : -1;
+    if (n < 0) {
+      out.push(d); // (on the rails, or nowhere)
+      continue;
+    }
+    // the copy's nets and parts by the board's names: "+3V3 (copy 2)", "C1_2.1"
+    const own = (s: string) => s.replaceAll(` (copy ${n + 1})`, '').replace(new RegExp(`_${n + 1}(?=\\.)`, 'g'), '');
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    const base = { ...d, message: own(d.message), entities: d.entities.map(own), at: { x: r(at!.x - p.copies[n]!.dx), y: r(at!.y - p.copies[n]!.dy) } };
+    const key = `${base.code}|${base.message}|${Math.round(base.at.x * 20)},${Math.round(base.at.y * 20)}`;
+    const g = by.get(key);
+    if (g) g.push(n + 1);
+    else {
+      by.set(key, [n + 1]);
+      copiesOf.set(base, by.get(key)!);
+      out.push(base);
+    }
+  }
+  const all = p.copies.length;
+  return out.map((d) => {
+    const g = copiesOf.get(d);
+    if (!g || all < 2) return d;
+    const on = g.length === all ? `on all ${all} copies` : `on ${g.length > 1 ? 'copies' : 'copy'} ${g.join(', ')} of ${all}`;
+    return { ...d, message: /\.$/.test(d.message) ? `${d.message.slice(0, -1)} (${on}).` : `${d.message} (${on})` };
+  });
+}

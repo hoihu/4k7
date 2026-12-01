@@ -375,7 +375,7 @@ export class Kernel {
       this.keepView(work, id, b);
       if (b.routing !== 'done') return [];
       const refs = new Set(mine.map((c) => c.refdes));
-      const at = (x: Diagnostic) => (x.code === 'DRC.SHORT' || x.code === 'DRC.CLEARANCE' || x.code === 'DRC.VIA_IN_PAD') && !x.waivedBy && x.entities.some((e) => refs.has(e));
+      const at = (x: Diagnostic) => (x.code === 'DRC.SHORT' || x.code === 'DRC.CLEARANCE' || x.code === 'DRC.VIA_IN_PAD' || x.code === 'DRC.VIA_IN_PAD_FILL') && !x.waivedBy && x.entities.some((e) => refs.has(e));
       const had = new Set((this.routedNow(before, id)?.diagnostics ?? []).filter(at).map(diagKey));
       return b.diagnostics.filter((x) => at(x) && !had.has(diagKey(x)));
     });

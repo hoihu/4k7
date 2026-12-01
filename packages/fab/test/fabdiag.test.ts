@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
-import type { BoardView, Design } from '@4k7/schema';
-import { checkBoardFiles, fabDiagnostics } from '../src/index.ts';
+import type { BoardView, Design, Diagnostic } from '@4k7/schema';
+import { checkBoardFiles, fabDiagnostics, mergeFindings } from '../src/index.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // The plated holes' ring and wall clearance of the board's own files as FAB.* warnings. See docs/design/fab-check.md.
@@ -11,6 +11,18 @@ const jlc4 = () => {
   expect(ops(k, { op: 'set_board', layers: 4 }, { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' }, { op: 'set_plane', layer: 'In1.Cu', net: 'GND' }, { op: 'route' }).status).toBe('ok');
   return k;
 };
+/** A board whose drawn via at (21.8, 3) is 0.5 / 0.55: a 0.025 mm ring (`panel`: in a 2 x 2 panel). */
+const thinVia = (panel = false) => {
+  const k = jlc4();
+  expect(ops(k, ...(panel ? [{ op: 'set_panel' }] : []), { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', at: [21.8, 3], net: '+3V3' }).status).toBe('ok');
+  const d = k.draftDesign();
+  const bd = d.board!;
+  const m = new Kernel();
+  m.load({ ...d, board: { ...bd, drawn: { ...bd.drawn!, vias: bd.drawn!.vias.map((v) => (Math.hypot(v.x - 21.8, v.y - 3) < 0.01 ? { ...v, drill: 0.5, pad: 0.55 } : v)) } } } as Design);
+  return m.board();
+};
+/** The layout's checks as the app lists them: the board's with its files' findings. */
+const checks = (b: BoardView) => mergeFindings(b.diagnostics, fabDiagnostics(checkBoardFiles(b), b));
 const holeDiags = (b: BoardView) => fabDiagnostics(checkBoardFiles(b), b).filter((d) => d.code.startsWith('FAB.HOLE'));
 
 describe('the ring and wall of the plated holes in the board\'s checks', () => {
@@ -62,5 +74,40 @@ describe('the ring and wall of the plated holes in the board\'s checks', () => {
     const p = buck();
     expect(ops(p, { op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel' }, { op: 'route' }).status).toBe('ok');
     expect(holeDiags(p.board())).toEqual([]);
+  }, 240_000);
+});
+
+describe('one message per problem in the layout\'s checks', () => {
+  it('lists a via\'s thin ring once, as the DRC finding that names it; a finding of the files alone stays', () => {
+    for (const b of [thinVia(), thinVia(true)]) {
+      const rings = checks(b).filter((d) => /RING/.test(d.code));
+      expect(rings.map((d) => [d.code, d.at, d.entities])).toEqual([['DRC.FAB_VIA_RING', { x: 21.8, y: 3 }, ['v1']]]);
+    }
+    // copper near a via's wall: the files show it, no DRC check does
+    const b = jlc4().board();
+    const strict = { ...b, fab: { ...b.fab!, limits: { ...b.fab!.limits, holeToCopperInner: 0.5 } } };
+    expect(checks(strict).filter((d) => d.code === 'FAB.HOLE_COPPER')).toEqual(holeDiags(strict));
+  }, 240_000);
+
+  it('makes two findings of one code at one hole one', () => {
+    const at = { x: 5, y: 5 };
+    const f: Diagnostic = { code: 'FAB.HOLE_COPPER', severity: 'warning', message: 'Production files: …', entities: [] };
+    expect(mergeFindings([], [{ ...f, at }, { ...f, at: { x: 5.01, y: 5 } }, { ...f, at: { x: 6, y: 5 } }]).map((d) => d.at)).toEqual([at, { x: 6, y: 5 }]);
+  });
+
+  it('leaves the checks of clean boards as they are: 4 and 2 layers, a design of two boards, a panel', () => {
+    const same = (b: BoardView) => expect(checks(b)).toEqual(b.diagnostics);
+    same(jlc4().board());
+    const two = buck();
+    expect(ops(two, { op: 'route' }).status).toBe('ok');
+    same(two.board());
+    const k = twoBoards();
+    for (const { id, name } of k.boardList()) {
+      expect(ops(k, { op: 'route', board: name }).status).toBe('ok');
+      same(k.board({}, id));
+    }
+    const p = buck();
+    expect(ops(p, { op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel' }, { op: 'route' }).status).toBe('ok');
+    same(p.board());
   }, 240_000);
 });

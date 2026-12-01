@@ -3,7 +3,7 @@
  * line per finding and one line of advice per kind. The export warns, it never refuses: the user may
  * export anyway. See docs/design/fab-check.md.
  */
-import { fabDiagnostics, type BoardFilesCheck } from '@4k7/fab';
+import { fabDiagnostics, mergeFindings, type BoardFilesCheck } from '@4k7/fab';
 import type { BoardView } from '@4k7/schema';
 
 /** Lines shown at most; the rest are counted. */
@@ -21,12 +21,13 @@ const ADVICE: Record<string, string> = {
 
 /**
  * The warning for files read back as `check` (null: no copper, or not checked), or null when there is
- * nothing to ask. `unchecked`: why the check could not run. `panel`: the files are the panel's (its
- * positions are not the board's, so none are given).
+ * nothing to ask. `unchecked`: why the check could not run. `panel`: the files are the panel's (a
+ * problem on every copy is one line saying so; no positions are given).
  */
 export function fabExportWarning(check: BoardFilesCheck | null, unchecked: string | null, b: BoardView, panel = false): { lines: string[]; advice: string[] } | null {
   if (unchecked) return { lines: [`The files could not be checked (${unchecked}).`], advice: ['Nothing is known about their copper: look at them in Tools → Gerber viewer before you order.'] };
-  const ds = fabDiagnostics(check, b);
+  // (one line per problem: a panel's copies of one as one)
+  const ds = mergeFindings([], fabDiagnostics(check, b), panel ? b : undefined);
   if (!ds.length) return null;
   const lines = ds.slice(0, SHOWN).map((d) => `${d.code}${d.at && !panel ? ` at ${d.at.x}, ${d.at.y} mm` : ''}: ${d.message.replace(/^Production files: /, '')}`);
   if (ds.length > SHOWN) lines.push(`… and ${ds.length - SHOWN} more (the layout's checks list them all)`);

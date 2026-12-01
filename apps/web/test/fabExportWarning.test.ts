@@ -32,6 +32,17 @@ describe('the warning before the production files are exported', () => {
     });
   }, 120_000);
 
+  it('lists a thin ring on every copy of a panel once, saying so', () => {
+    const k = jlc4();
+    expect(ops(k, { op: 'set_panel' }, { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', at: [21.8, 3], net: '+3V3' }).status).toBe('ok');
+    const d = k.draftDesign();
+    const bd = d.board!;
+    const m = new Kernel();
+    m.load({ ...d, board: { ...bd, drawn: { ...bd.drawn!, vias: bd.drawn!.vias.map((v) => (Math.hypot(v.x - 21.8, v.y - 3) < 0.01 ? { ...v, drill: 0.5, pad: 0.55 } : v)) } } } as Design);
+    expect(m.board().panel?.copies.length).toBe(4);
+    expect(exportWarning(m.board(), true)?.lines).toEqual(['FAB.HOLE_RING: the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm (on all 4 copies).']);
+  }, 120_000);
+
   it('lists a via in a pad the files leave open, with what to do about it', () => {
     const k = jlc4();
     expect(ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true }).status).toBe('ok');

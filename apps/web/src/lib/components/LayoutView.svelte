@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
+  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, mergeFindings, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
   import { checkExport } from '../netcheckClient.ts';
   import { fabExportWarning } from '../fabExportWarning.ts';
   import { FIRST_BOARD, planeNames, userPlaced, whose, type Diagnostic, type CopperLayer, type HousePlacement } from '@4k7/schema';
@@ -84,7 +84,8 @@
   const netName = (id: string | null) => (id ? (b?.netNames[id] ?? id) : '');
   const desc = $derived(app.k?.description ?? null);
   // (with the production files' findings, FAB.*, once the routed board's files are checked)
-  const openChecks = $derived(b ? [...b.diagnostics.filter((d) => !d.waivedBy), ...app.fabDiagnostics] : []);
+  // (one per problem: a file finding the DRC reports too is left out; mergeFindings)
+  const openChecks = $derived(b ? mergeFindings(b.diagnostics, app.fabDiagnostics).filter((d) => !d.waivedBy) : []);
   const waivedChecks = $derived(b?.diagnostics.filter((d) => d.waivedBy) ?? []);
   const errors = $derived(openChecks.filter((d) => d.severity === 'error').length);
   const warnings = $derived(openChecks.filter((d) => d.severity === 'warning').length);
