@@ -118,6 +118,19 @@ describe('the ring in the files 4k7 writes', () => {
     }
   });
 
+  it('keeps a via pad on every inner layer, even where nothing connects to it there', () => {
+    const k = jlc4();
+    expect(ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', at: [21.8, 3], net: '+3V3' }).status).toBe('ok');
+    const b = k.board();
+    expect(b.layers).toEqual(['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']);
+    // no track, and the inner layers' planes are GND and +12V: the +3V3 via stands in their antipads
+    expect(b.tracks).toEqual([]);
+    expect(b.zones.some((z) => b.netNames[z.netId] === '+3V3')).toBe(false);
+    // a pad missing from a layer would be NO_PAD there; the full pad's ring passes on all four
+    expect(checkHoleRings(filesOf(b), { viaRing: (b.vias[0]!.pad - b.vias[0]!.drill) / 2 - 1e-6, pthRing: 0 }, boardNetDesign(b))).toEqual([]);
+    expect(checkHoleRings(filesOf(b), { viaRing: (b.vias[0]!.pad - b.vias[0]!.drill) / 2 + 0.01, pthRing: 0 }, boardNetDesign(b)).map((f) => f.layer)).toEqual(b.layers);
+  });
+
   it('finds nothing on either board of a design of two, nor on a panel', () => {
     const k = twoBoards();
     for (const { id, name } of k.boardList()) {
