@@ -221,7 +221,7 @@
     let copper: BoardFilesCheck | null = null;
     let unchecked = '';
     try {
-      copper = await checkExport(files.filter((f) => /\.(gbr|drl)$/.test(f.name) && !f.name.endsWith('-filled-vias.drl')), boardNetDesign(board, panel ? board.panel : undefined), board.fab?.limits ?? {});
+      copper = await checkExport(files.filter((f) => /\.(gbr|drl)$|-filled-vias\.txt$/.test(f.name)), boardNetDesign(board, panel ? board.panel : undefined), board.fab?.limits ?? {});
     } catch (e) {
       unchecked = (e as Error).message;
     }

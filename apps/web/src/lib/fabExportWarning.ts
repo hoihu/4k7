@@ -15,6 +15,7 @@ const ADVICE: Record<string, string> = {
   'FAB.PAD_MISSING': 'Pad without copper: a pad of the design is not in the files, so nothing could be soldered there. Look at the spot in Tools → Gerber viewer.',
   'FAB.FLOATING': 'Copper joined to nothing: it is made but carries no net. Remove it, or mark the plane floating if that is meant.',
   'FAB.HOLE_RING': "Thin ring: the hole has too little copper round it to be drilled safely. Raise the via pad or lower the via drill under Design rules (a pin: its footprint's pad), and export again.",
+  'FAB.VIA_IN_PAD_OPEN': "Via in a pad left open: solder runs down its hole, away from the joint. Fill and cap it (the layout's checks list it as DRC.VIA_IN_PAD_FILL) or move it out of the pad, and export again.",
   'FAB.HOLE_COPPER': 'Copper near a hole: the drill may cut into it and join it to the hole. Give the hole more clearance there, or route again so the planes are cut round it.',
 };
 

@@ -90,7 +90,9 @@ files' faults are fixed, not waived. `FAB.FLOATING` (a warning) does not block.
 
 Layout → Files' export (the board's zip, or the panel's) reads the files it is about to download back
 once, in the same worker: the netlist check and the holes' rings and walls against the board's fab
-profile (`checkFileSet`; the export's files are stamped, a panel's in the panel's frame). Any `FAB.*`
+profile, and the vias in pads against `<name>-filled-vias.txt` (`checkExportFiles`, `checkFileSet`; the
+export's files are stamped, a panel's in the panel's frame). A via in a pad's copper or mask opening
+that the list lacks is `FAB.VIA_IN_PAD_OPEN`, a warning (fab-rules.md, Via-in-pad). Any `FAB.*`
 finding (as `fabDiagnostics` gives them), or a check that failed to run, opens a dialog before the
 download (`apps/web/src/lib/fabExportWarning.ts`): one line per finding (code, spot in the board's
 coordinates except for a panel, the message; at most 20) and one line of advice per kind. "Export

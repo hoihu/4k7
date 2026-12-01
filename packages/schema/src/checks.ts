@@ -105,6 +105,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'FAB.OPEN': {},
   'FAB.PAD_MISSING': {},
   'FAB.SHORT': {},
+  'FAB.VIA_IN_PAD_OPEN': {},
   // IMP
   'IMP.COPLANAR': {},
   'IMP.CORNER': {},

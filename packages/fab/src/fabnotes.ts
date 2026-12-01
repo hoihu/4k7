@@ -143,7 +143,7 @@ export function fabNotes(b: BoardView, project: string, file: string, stamp?: Fa
     ...indent([FINISH_TEXT]),
   ];
   const filled = filledViaLines(b);
-  if (filled.length) out.push('', 'VIAS IN PADS', ...indent([...filled, `They are listed in ${file.replace(/-fab-notes\.txt$/, '-filled-vias.drl')} for reference; they are drilled from the main plated drill file.`]));
+  if (filled.length) out.push('', 'VIAS IN PADS', ...indent([...filled, `They are listed in ${file.replace(/-fab-notes\.txt$/, '-filled-vias.txt')} for reference (x, y and hole in mm); they are drilled from the main plated drill file.`]));
   for (const house of HOUSES) out.push('', `FOR ${house.toUpperCase()}`, ...indent(houseLines(house, b, s, file)));
   return out.join('\n') + '\n';
 }
