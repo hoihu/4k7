@@ -86,6 +86,13 @@ itself: on a routed or drawn board it waits for the board and its check, and ref
 error is open (`fabRefusal`), listing each with its spot; no argument lets the agent past it, since the
 files' faults are fixed, not waived. `FAB.FLOATING` (a warning) does not block.
 
+One message per problem (`mergeFindings`, where the layout's checks, the header's count and
+`get_diagnostics` put the two lists together): a `FAB.HOLE_RING` within 0.05 mm of a `DRC.FAB_VIA_RING`
+or `DRC.FAB_RING` in the list is left out (the DRC names the via or pin and its fix), and two `FAB.HOLE_*`
+of one code at one hole are one. `get_diagnostics` has no board DRC, so it keeps the file finding. In the
+DRC itself a via whose hole is in a pad and not filled is `DRC.VIA_IN_PAD_FILL` only, not also
+`DRC.VIA_IN_PAD` (its fix, fill or move, is the one that matters).
+
 ## At the export
 
 Layout → Files' export (the board's zip, or the panel's) reads the files it is about to download back
@@ -95,7 +102,9 @@ export's files are stamped, a panel's in the panel's frame). A via in a pad's co
 that the list lacks is `FAB.VIA_IN_PAD_OPEN`, a warning (fab-rules.md, Via-in-pad). Any `FAB.*`
 finding (as `fabDiagnostics` gives them), or a check that failed to run, opens a dialog before the
 download (`apps/web/src/lib/fabExportWarning.ts`): one line per finding (code, spot in the board's
-coordinates except for a panel, the message; at most 20) and one line of advice per kind. "Export
+coordinates except for a panel, the message; at most 20) and one line of advice per kind. A panel's
+findings go through `mergeFindings` with the board: each is taken to its place on the board, and a
+problem on several copies is one line, "(on all 4 copies)" or "(on copies 1, 3 of 4)". "Export
 anyway" downloads as before; "Cancel" (or Esc) downloads nothing. It warns, never refuses. No findings:
 no dialog, and the flash says the files join every net. The agent has no export; it sees the hole
 findings in `get_diagnostics` (above), not in `view_gerbers`' text.

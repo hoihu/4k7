@@ -28,6 +28,15 @@ registerUserParts([epPart!]);
 afterAll(() => unregisterUserPart(epPart!.id));
 
 describe('vias in pads are filled and capped', () => {
+  it('reports a via left open in a pad once, as DRC.VIA_IN_PAD_FILL, while vias in pads are off', () => {
+    const k = buck();
+    ops(k, { op: 'route' }, { op: 'set_copper_mode', mode: 'drawn', keep: true });
+    const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', drill_mm: 0.3, size_mm: 0.6 });
+    const at = k.board().diagnostics.filter((x) => x.at && Math.hypot(x.at.x - pad.x, x.at.y - pad.y) < 0.01 && x.code.startsWith('DRC.VIA_IN_PAD'));
+    expect(at.map((x) => [x.code, x.entities])).toEqual([['DRC.VIA_IN_PAD_FILL', ['C1', 'v1']]]);
+  });
+
   it('4 layers: add_vias kind pad fills the thermal pad with filled-capped vias, and the DRC is clean', () => {
     const k = new Kernel();
     ops(

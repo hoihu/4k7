@@ -131,6 +131,10 @@ export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       break;
     }
   }
+  // one finding per via: one whose hole is in a pad and not filled is that (its fix: fill it or move
+  // it), not also a via in the land pattern while vias in pads are off
+  const fill = new Set(viaIssues.filter((x) => x.code === 'DRC.VIA_IN_PAD_FILL').map((x) => `${x.at!.x},${x.at!.y}`));
+  const vias = viaIssues.filter((x) => x.code !== 'DRC.VIA_IN_PAD' || !fill.has(`${x.at!.x},${x.at!.y}`));
   // what is close enough to look at: leftmost first, as the findings are listed
   const out: Diagnostic[] = [];
   const seen = new Set<string>();
@@ -148,7 +152,7 @@ export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       entities: [A.part, B.part, A.id, B.id].filter((x): x is string => !!x),
     });
   }
-  return [...viaIssues, ...out];
+  return [...vias, ...out];
 }
 
 /** What to do about two copper items too close: move the drawn copper, else the part or the routing. */

@@ -21,7 +21,7 @@ import {
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
 import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
-import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
+import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
 import costGuide from '../../../../docs/design/cost.md?raw';
@@ -227,7 +227,7 @@ class AppState {
   fabDiagnostics = $state.raw<Diagnostic[]>([]);
   private fab = new FabWatch(checkBoard, () => {
     this.fabDiagnostics = this.fab.current();
-    if (this.boardCounts && this.boardCurrent) this.boardCounts = countDiagnostics([...this.board!.diagnostics, ...this.fabDiagnostics]);
+    if (this.boardCounts && this.boardCurrent) this.boardCounts = countDiagnostics(mergeFindings(this.board!.diagnostics, this.fabDiagnostics));
   });
   /** The route helper searching in its worker (drawn copper): what for, and the copper laid so far. */
   helperRun = $state.raw<{ what: string; progress: RouteProgress | null } | null>(null);
@@ -566,7 +566,7 @@ class AppState {
         if (stage === 'routed') {
           this.boardBusy = false;
           this.boardRev = rev;
-          if (rev === this.rev) this.boardCounts = countDiagnostics([...board.diagnostics, ...this.fabDiagnostics]);
+          if (rev === this.rev) this.boardCounts = countDiagnostics(mergeFindings(board.diagnostics, this.fabDiagnostics));
           // routed here, not taken from the design: keep it, so it is not routed again
           if (newCopper) void this.keepCopper(newCopper);
         }
@@ -1328,7 +1328,7 @@ class AppState {
       const fab = await this.fab.settled();
       if (!fab.length) return out;
       const parsed = QueryOp.parse(q);
-      return diagnosticsAnswer([...(await this.kernel.diagnostics()), ...fab], parsed.op === 'get_diagnostics' ? parsed : {});
+      return diagnosticsAnswer(mergeFindings(await this.kernel.diagnostics(), fab), parsed.op === 'get_diagnostics' ? parsed : {});
     },
   };
 
