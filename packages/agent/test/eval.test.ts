@@ -69,7 +69,7 @@ describe('agent eval runner', () => {
 });
 
 describe('golden tasks', () => {
-  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json', 'opamp-frontend.json', 'hbridge-5a.json', 'liion-charger-boost.json']) {
+  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json', 'opamp-frontend.json', 'hbridge-5a.json', 'liion-charger-boost.json', 'rs485-isolated.json', 'rp2040-qspi.json']) {
     it(`${file} parses, its design loads clean, and its scripted solution scores ok`, async () => {
       const task = load<EvalTask>(file);
       expect(task.prompt.length).toBeGreaterThan(20);
@@ -112,6 +112,23 @@ describe('golden tasks', () => {
     expect(score.erc_errors).toBe(0);
     expect(score.spec_failures).toEqual(['spec: "A single-cell Li-ion charger" violated: no fitted ic matches "li-ion"']);
     expect(score.failures).toEqual(['no part U1', ...score.spec_failures!]);
+  });
+
+  it('fails the RP2040 brief built without its QSPI flash, on the expected item, with clean checks', async () => {
+    const task = load<EvalTask>('rp2040-qspi.json');
+    const edit = task.script![0]![0]! as Extract<Block, { type: 'tool_use' }>;
+    const input = edit.input as { summary: string; ops: Record<string, unknown>[] };
+    // no U3, nor its decoupling cap; the QSPI pins it leaves are left open
+    const gone = ['U3', 'C13'];
+    const ops = input.ops
+      .filter((op) => !gone.includes(String(op.refdes)) && op.op !== 'describe' && !(op.op === 'specify' && String(op.text).includes('flash')))
+      .map((op) => (Array.isArray(op.pins) ? { ...op, pins: op.pins.filter((p: string) => !gone.includes(p.split('.')[0]!)) } : op))
+      .filter((op) => !Array.isArray(op.pins) || op.pins.length > (op.op === 'connect' ? 1 : 0));
+    const script = [[{ ...edit, input: { ...input, ops } }], ...task.script!.slice(1)];
+    const score = await runTask(load<Design>(task.design!), { ...task, script }, scriptedFor({ ...task, script }));
+    expect(score.erc_errors).toBe(0);
+    expect(score.spec_failures).toEqual(['spec: "A QSPI flash for the program" violated: no fitted ic matches "flash"']);
+    expect(score.failures).toEqual(['no part U3', ...['SCLK', 'SD0', 'SD1', 'SD2', 'SD3'].map((n) => `no net QSPI_${n}`), ...score.spec_failures!]);
   });
 
   it('fails a part whose value is not one the task accepts', async () => {

@@ -1,0 +1,68 @@
+{
+  "name": "rs485-isolated",
+  "prompt": "An isolated RS-485 interface: the UART comes in on a 5-pin header (3.3 V, RX, DE, TX, GND) from my 3.3 V logic, goes through an isolated RS-485 transceiver with its own isolated supply for the bus side, and out on a 3-pin bus connector (A, B and the isolated GND). Put a 120 ohm termination across A and B that I can switch off with a jumper, and decouple both sides. Logic GND and bus GND must stay separate. The project has an ADM2587E.",
+  "design": "rs485-isolated.twd.json",
+  "expect": {
+    "parts": ["U1", "J1", "J2", "J3", "R2"],
+    "nets": ["+3V3", "GND", "+3V3_ISO", "GND_ISO", "TXD", "RXD", "DE", "RS485_A", "RS485_B"],
+    "values": { "R2": ["120"] },
+    "spec": [
+      { "text": "Isolation between the logic and the bus", "verify": [{ "kind": "part", "category": "ic", "text": ["isolated", "isolator"] }] },
+      { "text": "An RS-485 transceiver on the bus", "verify": [{ "kind": "part", "category": "ic", "pins": ["A", "B"], "text": ["RS-485", "RS485"] }] },
+      { "text": "An isolated supply for the bus side", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+3V3_ISO", "min": 3.0, "max": 3.6 }] },
+      { "text": "Both sides decoupled", "verify": [{ "kind": "check", "code": "SEM.DECOUPLING" }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "ADM2587E isolated RS-485 with switchable 120 ohm termination",
+          "ops": [
+            { "op": "specify", "text": "An isolated RS-485 transceiver between the 3.3 V UART and the bus", "quote": "goes through an isolated RS-485 transceiver", "verify": [{ "kind": "part", "category": "ic", "text": ["isolated", "isolator"] }, { "kind": "part", "category": "ic", "pins": ["A", "B"], "text": ["RS-485", "RS485"] }] },
+            { "op": "add_part", "part": "generic:CONN_1x5", "refdes": "J1" },
+            { "op": "add_part", "part": "project:ADM2587EBRWZ", "refdes": "U1" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "10nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C8", "params": { "capacitance": "10nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "120", "package": "0805" } },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J3" },
+            { "op": "add_part", "part": "generic:CONN_1x3", "refdes": "J2" },
+            { "op": "connect", "pins": ["J1.1", "U1.2", "U1.8", "R1.1", "C1.1", "C2.1", "C3.1", "C4.1"], "net": "+3V3" },
+            { "op": "connect", "pins": ["J1.4", "U1.TxD"], "net": "TXD" },
+            { "op": "connect", "pins": ["J1.2", "U1.RxD", "R1.2"], "net": "RXD" },
+            { "op": "connect", "pins": ["J1.3", "U1.DE", "U1.RE"], "net": "DE" },
+            { "op": "connect", "pins": ["J1.5", "U1.1", "U1.3", "U1.9", "U1.10", "C1.2", "C2.2", "C3.2", "C4.2"], "net": "GND" },
+            { "op": "connect", "pins": ["U1.VISOOUT", "U1.VISOIN", "C5.1", "C6.1", "C7.1", "C8.1"], "net": "+3V3_ISO" },
+            { "op": "connect", "pins": ["U1.A", "U1.Y", "R2.1", "J2.1"], "net": "RS485_A" },
+            { "op": "connect", "pins": ["U1.B", "U1.Z", "J3.2", "J2.2"], "net": "RS485_B" },
+            { "op": "connect", "pins": ["R2.2", "J3.1"], "net": "TERM" },
+            { "op": "connect", "pins": ["U1.11", "U1.14", "U1.16", "U1.20", "C5.2", "C6.2", "C7.2", "C8.2", "J2.3"], "net": "GND_ISO" },
+            { "op": "set_net", "net": "+3V3", "external": true, "voltage": 3.3, "max_current": 0.15 },
+            { "op": "set_net", "net": "+3V3_ISO", "voltage": 3.3 },
+            { "op": "set_symbol", "ref": "U1", "layout": { "left": ["RE", "RxD", "DE", "TxD"], "right": ["Y", "A", "Z", "B"], "top": ["VCC", "VISOOUT", "VISOIN"], "bottom": ["GND1", "GND2"] } },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "UART in and isolated transceiver", "refs": ["J1", "R1", "C1", "C2", "C3", "C4", "U1", "C5", "C6", "C7", "C8"] },
+                { "title": "Bus side", "refs": ["R2", "J3", "J2"] }
+              ]
+            },
+            { "op": "specify", "text": "An isolated supply for the bus side", "quote": "with its own isolated supply for the bus side", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+3V3_ISO", "min": 3.0, "max": 3.6 }] },
+            { "op": "specify", "text": "Both sides decoupled", "quote": "decouple both sides", "verify": [{ "kind": "check", "code": "SEM.DECOUPLING" }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "U1 ADM2587E: TX, RX and DE from J1 (3.3 V logic); RE tied to DE so the receiver listens whenever the driver is off, and R1 10 kΩ holds RX high while it is tristated. Its isoPower converter makes 3.3 V on +3V3_ISO (data sheet p. 19), VISOOUT joined to VISOIN. Decoupling as the pin table asks (p. 9): 100 nF + 10 nF at VCC pin 2, 100 nF + 10 µF at pin 8, 10 µF + 100 nF at VISOOUT, 100 nF + 10 nF at VISOIN. Half duplex: Y to A and Z to B. R2 120 Ω across A and B through jumper J3; J2 carries A, B and GND_ISO. GND and GND_ISO meet only inside U1. I left out the ferrite beads the data sheet recommends on VISOOUT and GND2 for radiated emissions (p. 18); add them if the board has to pass EN 55022." }]
+  ]
+}

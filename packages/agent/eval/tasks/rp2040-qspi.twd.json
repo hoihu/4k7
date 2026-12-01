@@ -1,0 +1,204 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "rp2040-qspi",
+  "nets": {},
+  "parts": {
+    "project:RP2040": {
+      "id": "project:RP2040",
+      "mpn": "RP2040",
+      "manufacturer": "Raspberry Pi",
+      "title": "RP2040",
+      "description": "RP2040 dual Cortex-M0+ MCU, 133 MHz, 264 KB SRAM, external QSPI program memory, USB 1.1, internal 1.1 V core regulator, QFN-56 7x7 mm",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "QFN-56",
+      "datasheet": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
+      "pins": [
+        { "number": "1", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "2", "name": "GPIO0", "type": "bidir", "side": "right" },
+        { "number": "3", "name": "GPIO1", "type": "bidir", "side": "right" },
+        { "number": "4", "name": "GPIO2", "type": "bidir", "side": "right" },
+        { "number": "5", "name": "GPIO3", "type": "bidir", "side": "right" },
+        { "number": "6", "name": "GPIO4", "type": "bidir", "side": "right" },
+        { "number": "7", "name": "GPIO5", "type": "bidir", "side": "right" },
+        { "number": "8", "name": "GPIO6", "type": "bidir", "side": "right" },
+        { "number": "9", "name": "GPIO7", "type": "bidir", "side": "right" },
+        { "number": "10", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "11", "name": "GPIO8", "type": "bidir", "side": "right" },
+        { "number": "12", "name": "GPIO9", "type": "bidir", "side": "right" },
+        { "number": "13", "name": "GPIO10", "type": "bidir", "side": "right" },
+        { "number": "14", "name": "GPIO11", "type": "bidir", "side": "right" },
+        { "number": "15", "name": "GPIO12", "type": "bidir", "side": "right" },
+        { "number": "16", "name": "GPIO13", "type": "bidir", "side": "right" },
+        { "number": "17", "name": "GPIO14", "type": "bidir", "side": "right" },
+        { "number": "18", "name": "GPIO15", "type": "bidir", "side": "right" },
+        { "number": "19", "name": "TESTEN", "type": "in", "side": "left", "description": "Factory test mode, tie to GND" },
+        { "number": "20", "name": "XIN", "type": "in", "side": "left", "description": "12 MHz crystal (USB bootloader needs 12 MHz)" },
+        { "number": "21", "name": "XOUT", "type": "out", "side": "left", "description": "Crystal, through 1 k to it" },
+        { "number": "22", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "23", "name": "DVDD", "type": "pwr_in", "side": "top", "maxVoltage": 1.16, "description": "Core supply 1.1 V, from VREG_VOUT" },
+        { "number": "24", "name": "SWCLK", "type": "in", "side": "left" },
+        { "number": "25", "name": "SWDIO", "type": "bidir", "side": "left" },
+        { "number": "26", "name": "RUN", "type": "in", "side": "left", "description": "Reset when low; tie high or pull up" },
+        { "number": "27", "name": "GPIO16", "type": "bidir", "side": "right" },
+        { "number": "28", "name": "GPIO17", "type": "bidir", "side": "right" },
+        { "number": "29", "name": "GPIO18", "type": "bidir", "side": "right" },
+        { "number": "30", "name": "GPIO19", "type": "bidir", "side": "right" },
+        { "number": "31", "name": "GPIO20", "type": "bidir", "side": "right" },
+        { "number": "32", "name": "GPIO21", "type": "bidir", "side": "right" },
+        { "number": "33", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "34", "name": "GPIO22", "type": "bidir", "side": "right" },
+        { "number": "35", "name": "GPIO23", "type": "bidir", "side": "right" },
+        { "number": "36", "name": "GPIO24", "type": "bidir", "side": "right" },
+        { "number": "37", "name": "GPIO25", "type": "bidir", "side": "right" },
+        { "number": "38", "name": "GPIO26_ADC0", "type": "bidir", "side": "right" },
+        { "number": "39", "name": "GPIO27_ADC1", "type": "bidir", "side": "right" },
+        { "number": "40", "name": "GPIO28_ADC2", "type": "bidir", "side": "right" },
+        { "number": "41", "name": "GPIO29_ADC3", "type": "bidir", "side": "right" },
+        { "number": "42", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "43", "name": "ADC_AVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "44", "name": "VREG_VIN", "type": "pwr_in", "side": "top", "maxVoltage": 3.63, "description": "Core regulator input, 1.8-3.3 V, 1 uF" },
+        { "number": "45", "name": "VREG_VOUT", "type": "pwr_out", "side": "top", "description": "Core regulator output, 1.1 V, 100 mA; to DVDD, 1 uF" },
+        { "number": "46", "name": "USB_DM", "type": "bidir", "side": "left", "description": "USB D-, 27 ohm series resistor" },
+        { "number": "47", "name": "USB_DP", "type": "bidir", "side": "left", "description": "USB D+, 27 ohm series resistor" },
+        { "number": "48", "name": "USB_VDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "49", "name": "IOVDD", "type": "pwr_in", "side": "top", "maxVoltage": 3.63 },
+        { "number": "50", "name": "DVDD", "type": "pwr_in", "side": "top", "maxVoltage": 1.16, "description": "Core supply 1.1 V, from VREG_VOUT" },
+        { "number": "51", "name": "QSPI_SD3", "type": "bidir", "side": "right" },
+        { "number": "52", "name": "QSPI_SCLK", "type": "bidir", "side": "right" },
+        { "number": "53", "name": "QSPI_SD0", "type": "bidir", "side": "right" },
+        { "number": "54", "name": "QSPI_SD2", "type": "bidir", "side": "right" },
+        { "number": "55", "name": "QSPI_SD1", "type": "bidir", "side": "right" },
+        { "number": "56", "name": "QSPI_SS", "type": "bidir", "side": "right", "description": "Flash chip select; pulled low at reset it boots to BOOTSEL (USB) mode" },
+        { "number": "57", "name": "GND", "type": "pwr_in", "side": "bottom", "description": "Exposed pad, the only ground" }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "IOVDD", "min": "100nF", "note": "100 nF at each IOVDD pin" },
+        { "kind": "decouple", "pin": "VREG_VIN", "min": "1uF" },
+        { "kind": "decouple", "pin": "VREG_VOUT", "min": "1uF" },
+        { "kind": "decouple", "pin": "USB_VDD", "min": "100nF" },
+        { "kind": "decouple", "pin": "ADC_AVDD", "min": "100nF" }
+      ],
+      "notes": [
+        "Pins: Hardware design with RP2040, Figure 3 (minimal design, U3); pin descriptions: RP2040 datasheet §1.4.2, supply ranges §5.6 (IOVDD absolute maximum §5.5.3.1).",
+        "Hardware design with RP2040 §2.1-2.4: 1 uF at VREG_VIN and VREG_VOUT, VREG_VOUT to both DVDD; QSPI_SS 10k pull-up (optional) and 1k to the BOOTSEL switch; 12 MHz ABM8-272-T3 with 15 pF and 1k on XOUT; 27 ohm on USB_DP and USB_DM."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:W25Q128JVSIQ": {
+      "id": "project:W25Q128JVSIQ",
+      "mpn": "W25Q128JVSIQ",
+      "manufacturer": "Winbond",
+      "title": "W25Q128JV",
+      "description": "128 Mbit serial NOR flash, SPI/dual/quad SPI, 133 MHz, 2.7-3.6 V, SOIC-8 208 mil",
+      "category": "ic",
+      "refPrefix": "U",
+      "package": "SOIC-8-208mil",
+      "pins": [
+        { "number": "1", "name": "/CS", "type": "in", "side": "left", "description": "Chip select, active low" },
+        { "number": "2", "name": "DO(IO1)", "type": "bidir", "side": "left" },
+        { "number": "3", "name": "/WP(IO2)", "type": "bidir", "side": "left" },
+        { "number": "4", "name": "GND", "type": "pwr_in", "side": "bottom" },
+        { "number": "5", "name": "DI(IO0)", "type": "bidir", "side": "left" },
+        { "number": "6", "name": "CLK", "type": "in", "side": "left" },
+        { "number": "7", "name": "/HOLD(IO3)", "type": "bidir", "side": "left" },
+        { "number": "8", "name": "VCC", "type": "pwr_in", "side": "top", "maxVoltage": 4 }
+      ],
+      "params": {},
+      "requirements": [
+        { "kind": "decouple", "pin": "VCC", "min": "100nF" }
+      ],
+      "notes": [
+        "Pins: W25Q128JV datasheet, Pin Configuration SOIC 208-mil, as U2 in Hardware design with RP2040, Figure 7. Absolute maximum VCC 4.0 V."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:ABM8-272-T3": {
+      "id": "project:ABM8-272-T3",
+      "mpn": "ABM8-272-T3",
+      "manufacturer": "Abracon",
+      "title": "Crystal 12 MHz",
+      "description": "Crystal 12 MHz, 10 pF load, 50 ohm ESR max, 3.2 x 2.5 mm, 4 pads (2 and 4 GND)",
+      "category": "crystal",
+      "refPrefix": "Y",
+      "pins": [
+        { "number": "1", "name": "XTAL1", "type": "passive" },
+        { "number": "2", "name": "GND", "type": "passive" },
+        { "number": "3", "name": "XTAL2", "type": "passive" },
+        { "number": "4", "name": "GND", "type": "passive" }
+      ],
+      "params": {},
+      "notes": [
+        "The crystal of the RP2040 minimal design and of Pico (Hardware design with RP2040 §2.3): 15 pF on each side gives about 10 pF with the board's strays."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:USB_MICRO_B": {
+      "id": "project:USB_MICRO_B",
+      "mpn": "105017-0001",
+      "manufacturer": "Molex",
+      "title": "USB micro-B receptacle",
+      "description": "USB 2.0 Micro-B receptacle, 5 pins and shell, SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        { "number": "1", "name": "VBUS", "type": "passive" },
+        { "number": "2", "name": "D-", "type": "passive" },
+        { "number": "3", "name": "D+", "type": "passive" },
+        { "number": "4", "name": "ID", "type": "passive" },
+        { "number": "5", "name": "GND", "type": "passive" },
+        { "number": "6", "name": "SHIELD", "type": "passive" }
+      ],
+      "params": {},
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:CORTEX_DEBUG_10": {
+      "id": "project:CORTEX_DEBUG_10",
+      "mpn": "FTSH-105-01-L-DV-K",
+      "manufacturer": "Samtec",
+      "title": "Cortex Debug 10-pin",
+      "description": "Arm Cortex Debug connector (SWD), 2 x 5, 1.27 mm pitch, keyed, SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        { "number": "1", "name": "VTref", "type": "passive", "side": "left" },
+        { "number": "2", "name": "SWDIO/TMS", "type": "passive", "side": "right" },
+        { "number": "3", "name": "GND", "type": "passive", "side": "left" },
+        { "number": "4", "name": "SWCLK/TCK", "type": "passive", "side": "right" },
+        { "number": "5", "name": "GND", "type": "passive", "side": "left" },
+        { "number": "6", "name": "SWO/TDO", "type": "passive", "side": "right" },
+        { "number": "7", "name": "KEY", "type": "nc", "side": "left" },
+        { "number": "8", "name": "NC/TDI", "type": "passive", "side": "right" },
+        { "number": "9", "name": "GNDDetect", "type": "passive", "side": "left" },
+        { "number": "10", "name": "nRESET", "type": "passive", "side": "right" }
+      ],
+      "params": {},
+      "notes": [
+        "Pin-out of Arm's 10-pin Cortex Debug connector; pin 7 is the key."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}

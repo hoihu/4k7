@@ -1,0 +1,98 @@
+{
+  "name": "rp2040-qspi",
+  "prompt": "An RP2040 board: the RP2040 with its 12 MHz crystal, a QSPI flash for the program wired the way the RP2040 hardware design guide does it (CS pull-up, and a 2-pin BOOTSEL header for a jumper or a button), the 1.1 V core from its internal regulator, 3.3 V from USB 5 V through an LDO, a USB micro-B port with the 27 ohm series resistors, an SWD header, and decoupling on every supply pin. The project has the RP2040, a W25Q128JV, a 12 MHz crystal, a micro-B receptacle and a 10-pin Cortex debug header.",
+  "design": "rp2040-qspi.twd.json",
+  "expect": {
+    "parts": ["U1", "U2", "U3", "Y1", "J1", "J2", "J3"],
+    "nets": ["VBUS", "+3V3", "+1V1", "GND", "USB_DP", "USB_DM", "QSPI_SS", "QSPI_SCLK", "QSPI_SD0", "QSPI_SD1", "QSPI_SD2", "QSPI_SD3", "SWDIO", "SWCLK"],
+    "values": { "R2": ["27"], "R3": ["27"] },
+    "spec": [
+      { "text": "An RP2040 with its 12 MHz crystal", "verify": [{ "kind": "part", "category": "ic", "text": ["RP2040"] }, { "kind": "part", "category": "crystal", "text": ["12 MHz", "12MHz"] }] },
+      { "text": "A QSPI flash for the program", "verify": [{ "kind": "part", "category": "ic", "text": ["flash"] }] },
+      { "text": "3.3 V from USB 5 V through an LDO", "verify": [{ "kind": "part", "category": "ic", "text": ["LDO"] }, { "kind": "measure", "of": "net.voltage", "net": "VBUS", "min": 4.75, "max": 5.25 }, { "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] },
+      { "text": "SWD header", "verify": [{ "kind": "part", "category": "connector", "pins": ["SWDIO", "SWCLK"] }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "RP2040 with W25Q128JV QSPI flash, 12 MHz crystal, USB micro-B, 3.3 V LDO and SWD header",
+          "ops": [
+            { "op": "specify", "text": "A QSPI flash for the program", "quote": "a QSPI flash for the program", "verify": [{ "kind": "part", "category": "ic", "text": ["flash"] }] },
+            { "op": "add_part", "part": "project:USB_MICRO_B", "refdes": "J1" },
+            { "op": "add_part", "part": "ams:AMS1117-3.3", "refdes": "U2" },
+            { "op": "add_part", "part": "project:RP2040", "refdes": "U1" },
+            { "op": "add_part", "part": "project:W25Q128JVSIQ", "refdes": "U3" },
+            { "op": "add_part", "part": "project:ABM8-272-T3", "refdes": "Y1" },
+            { "op": "add_part", "part": "project:CORTEX_DEBUG_10", "refdes": "J2" },
+            { "op": "add_part", "part": "generic:CONN_1x2", "refdes": "J3" },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "10uF", "voltage": "10V", "package": "0805" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C4", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C5", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C6", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C8", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C9", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C10", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C11", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C12", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C13", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C14", "params": { "capacitance": "15pF", "voltage": "50V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C15", "params": { "capacitance": "15pF", "voltage": "50V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "27" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "27" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R4", "params": { "resistance": "10k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R5", "params": { "resistance": "1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R6", "params": { "resistance": "10k" } },
+            { "op": "connect", "pins": ["J1.VBUS", "U2.VIN", "C1.1"], "net": "VBUS" },
+            { "op": "connect", "pins": ["U2.VOUT", "C2.1", "U1.1", "U1.10", "U1.22", "U1.33", "U1.42", "U1.49", "U1.USB_VDD", "U1.ADC_AVDD", "U1.VREG_VIN", "C3.1", "C4.1", "C5.1", "C6.1", "C7.1", "C8.1", "C9.1", "U3.8", "C13.1", "R4.1", "R6.1", "J2.VTref"], "net": "+3V3" },
+            { "op": "connect", "pins": ["U1.VREG_VOUT", "U1.23", "U1.50", "C10.1", "C11.1", "C12.1"], "net": "+1V1" },
+            { "op": "connect", "pins": ["J1.D-", "R2.1"], "net": "USB_CONN_DM" },
+            { "op": "connect", "pins": ["J1.D+", "R3.1"], "net": "USB_CONN_DP" },
+            { "op": "connect", "pins": ["R2.2", "U1.USB_DM"], "net": "USB_DM" },
+            { "op": "connect", "pins": ["R3.2", "U1.USB_DP"], "net": "USB_DP" },
+            { "op": "connect", "pins": ["U1.XIN", "Y1.1", "C14.1"], "net": "XIN" },
+            { "op": "connect", "pins": ["U1.XOUT", "R1.1"], "net": "XOUT" },
+            { "op": "connect", "pins": ["R1.2", "Y1.3", "C15.1"], "net": "XTAL_OUT" },
+            { "op": "connect", "pins": ["U1.QSPI_SS", "U3.1", "R4.2", "R5.1"], "net": "QSPI_SS" },
+            { "op": "connect", "pins": ["R5.2", "J3.1"], "net": "BOOTSEL" },
+            { "op": "connect", "pins": ["U1.QSPI_SCLK", "U3.6"], "net": "QSPI_SCLK" },
+            { "op": "connect", "pins": ["U1.QSPI_SD0", "U3.5"], "net": "QSPI_SD0" },
+            { "op": "connect", "pins": ["U1.QSPI_SD1", "U3.2"], "net": "QSPI_SD1" },
+            { "op": "connect", "pins": ["U1.QSPI_SD2", "U3.3"], "net": "QSPI_SD2" },
+            { "op": "connect", "pins": ["U1.QSPI_SD3", "U3.7"], "net": "QSPI_SD3" },
+            { "op": "connect", "pins": ["J2.SWDIO/TMS", "U1.SWDIO"], "net": "SWDIO" },
+            { "op": "connect", "pins": ["J2.SWCLK/TCK", "U1.SWCLK"], "net": "SWCLK" },
+            { "op": "connect", "pins": ["J2.nRESET", "U1.RUN", "R6.2"], "net": "RUN" },
+            { "op": "connect", "pins": ["J1.GND", "J1.SHIELD", "U2.GND", "C1.2", "C2.2", "U1.GND", "U1.TESTEN", "C3.2", "C4.2", "C5.2", "C6.2", "C7.2", "C8.2", "C9.2", "C10.2", "C11.2", "C12.2", "U3.4", "C13.2", "Y1.2", "Y1.4", "C14.2", "C15.2", "J3.2", "J2.3", "J2.5", "J2.GNDDetect"], "net": "GND" },
+            { "op": "no_connect", "pins": ["J1.ID", "J2.SWO/TDO", "J2.NC/TDI"] },
+            { "op": "set_net", "net": "VBUS", "external": true, "voltage": 5 },
+            { "op": "set_net", "net": "+3V3", "voltage": 3.3, "max_current": 0.1 },
+            { "op": "set_net", "net": "+1V1", "voltage": 1.1 },
+            { "op": "set_symbol", "ref": "U1", "layout": {"left": ["XIN", "XOUT", null, "RUN", "SWCLK", "SWDIO", null, "USB_DP", "USB_DM", null, "TESTEN"], "right": ["QSPI_SS", "QSPI_SD1", "QSPI_SD2", "QSPI_SD0", "QSPI_SCLK", "QSPI_SD3", null, "GPIO0", "GPIO1", "GPIO2", "GPIO3", "GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO11", "GPIO12", "GPIO13", "GPIO14", "GPIO15", "GPIO16", "GPIO17", "GPIO18", "GPIO19", "GPIO20", "GPIO21", "GPIO22", "GPIO23", "GPIO24", "GPIO25", "GPIO26_ADC0", "GPIO27_ADC1", "GPIO28_ADC2", "GPIO29_ADC3"], "top": ["IOVDD", "USB_VDD", "ADC_AVDD", "VREG_VIN", "VREG_VOUT", "DVDD"], "bottom": ["GND"]} },
+            { "op": "constrain", "kind": "arrangement", "a": "R6", "value": "up" },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "3.3 V supply", "refs": ["J1", "C1", "U2", "C2"] },
+                { "title": "RP2040 with flash and crystal", "refs": ["R2", "R3", "U1", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "Y1", "C14", "C15", "R1", "R6", "U3", "C13", "R4", "R5", "J3"] },
+                { "title": "SWD", "refs": ["J2"] }
+              ]
+            },
+            { "op": "specify", "text": "An RP2040 with its 12 MHz crystal", "quote": "the RP2040 with its 12 MHz crystal", "verify": [{ "kind": "part", "category": "ic", "text": ["RP2040"] }, { "kind": "part", "category": "crystal", "text": ["12 MHz", "12MHz"] }] },
+            { "op": "specify", "text": "3.3 V from USB 5 V through an LDO", "quote": "3.3 V from USB 5 V through an LDO", "verify": [{ "kind": "part", "category": "ic", "text": ["LDO"] }, { "kind": "measure", "of": "net.voltage", "net": "VBUS", "min": 4.75, "max": 5.25 }, { "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] },
+            { "op": "specify", "text": "An SWD header", "quote": "an SWD header", "verify": [{ "kind": "part", "category": "connector", "pins": ["SWDIO", "SWCLK"] }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "As the minimal design of Hardware design with RP2040: U2 AMS1117-3.3 (the guide's NCP1117 in the same SOT-223 pinout) from VBUS with 10 µF in and out (§2.1.1). U1 RP2040: 100 nF at the IOVDD pins, ADC_AVDD and DVDD, 1 µF at VREG_VIN and VREG_VOUT, VREG_VOUT to both DVDD pins for the 1.1 V core (§2.1.2, §2.1.3). U3 W25Q128JV on the six QSPI pins, 100 nF at VCC; QSPI_SS with R4 10 kΩ to 3.3 V and R5 1 kΩ to the BOOTSEL header J3: short it (jumper or button) and reset to boot as a USB drive (§2.2). Y1 ABM8-272-T3 12 MHz, CL 10 pF: 15 pF on each side (7.5 pF in series plus about 3 pF of strays), R1 1 kΩ on XOUT (§2.3). R2/R3 27 Ω on USB_DM/USB_DP to J1 (§2.4; the pull-ups are inside). J2 Cortex debug: SWDIO, SWCLK, nRESET on RUN with R6 10 kΩ pull-up, VTref on +3V3. TESTEN to GND." }]
+  ]
+}
