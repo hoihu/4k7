@@ -3,7 +3,7 @@ import type { BoardView } from '@4k7/schema';
 import { draftToCard, registerUserParts, unregisterUserPart } from '@4k7/parts';
 import { Kernel } from '@4k7/kernel';
 import { resolveBoard } from '../../kernel/src/boards.ts';
-import { boardNetDesign, checkExportFiles, drill, fabDiagnostics, fabFiles, gerbers, panelFabFiles, readExcellon, readFabFiles, readFilledVias, readGerber } from '../src/index.ts';
+import { boardNetDesign, checkExportFiles, drill, fabDiagnostics, fabFiles, filledViaFiles, fileMarks, gerbers, panelFabFiles, readExcellon, readFabFiles, readFilledVias, readGerber } from '../src/index.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // Vias in pads are filled and capped (Via.fill): the notes ask for it, a reference drill file lists them.
@@ -150,6 +150,17 @@ describe('the files say which vias in pads are filled', () => {
     expect(rest).toEqual([]);
     expect(d).toMatchObject({ severity: 'warning', at: { x: c1.x, y: c1.y }, entities: ['C1.1', 'net:VIN'] });
     expect(d!.message).toBe('Production files: the via (VIN): its 0.3 mm hole is in pad C1.1 (F.Cu, F.Mask) but not in the filled-vias list, so the fab leaves it open.');
+  }, 60_000);
+
+  it('the Gerber viewer marks the open via in the pad on the pad\'s layers, and none of the filled ones', () => {
+    const k = kernel(true);
+    ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true });
+    const c1 = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    ops(k, { op: 'draw_via', at: [c1.x, c1.y], net: 'VIN', drill_mm: 0.3, size_mm: 0.6 });
+    const b = k.board();
+    // (the files the viewer opens, with the filled list the export writes beside them)
+    const marks = fileMarks(check(b, [...gerbers(b, 'ep'), ...filledViaFiles(b, 'ep')]), b);
+    expect(marks.map((m) => [m.code, m.at, m.layers])).toEqual([['FAB.VIA_IN_PAD_OPEN', { x: c1.x, y: Math.round((b.outline.h - c1.y) * 1000) / 1000 }, ['F.Cu', 'F.Mask']]]);
   }, 60_000);
 
   it('files edited after export: a via dropped from the filled list is a finding', () => {

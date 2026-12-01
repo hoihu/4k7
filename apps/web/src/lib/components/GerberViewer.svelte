@@ -5,6 +5,7 @@
   import { pastDrag, plainKey } from '../canvas.svelte.ts';
   import { drawFabFiles, drawScaleBar, fitView, layerStyle, viewRect } from '../gerberDraw.ts';
   import { gerberViewer as gv } from '../gerberViewer.svelte.ts';
+  import type { FileMark } from '@4k7/fab';
   import Splitter from './Splitter.svelte';
 
   /**
@@ -95,9 +96,19 @@
   }
   const toScreen = (p: At): [number, number] => [size.w / 2 + (p.x - view!.cx) * view!.scale * sign(), size.h / 2 - (p.y - view!.cy) * view!.scale];
 
-  // the measure and the finding picked on a canvas of their own, so a moving cursor does not draw the files again
+  /** The findings on the layers shown (one naming no layer is on all). */
+  const marks = $derived(gv.marks.filter((k) => !k.layers.length || k.layers.some((l) => !gv.hidden[l])));
+  const colour = (k: FileMark) => (k.severity === 'error' ? '#ff5d5d' : '#ffb84d');
+  /** The finding under the cursor, its text in the status bar. */
+  const hovered = $derived.by(() => {
+    if (!cursor || !view) return null;
+    const near = marks.filter((k) => Math.hypot(k.at.x - cursor!.x, k.at.y - cursor!.y) * view!.scale < Math.max(9, 0.35 * view!.scale));
+    return near[0] ?? null;
+  });
+
+  // the measure and the findings on a canvas of their own, so a moving cursor does not draw the files again
   $effect(() => {
-    const [m, c, s, f] = [measure, cursor, size, gv.focused];
+    const [m, c, s, f, ks] = [measure, cursor, size, gv.focused, marks];
     void [view, gv.below];
     if (!overlay || !view || !s.w) return;
     const [w, h] = [Math.round(s.w * s.dpr), Math.round(s.h * s.dpr)];
@@ -106,11 +117,21 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
+    // every finding a small ring at its spot, the one picked a larger one with ticks
+    ctx.lineWidth = 1.5;
+    for (const k of ks) {
+      if (k === f) continue;
+      const [x, y] = toScreen(k.at);
+      ctx.strokeStyle = colour(k);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(7, 0.3 * view.scale), 0, 2 * Math.PI);
+      ctx.stroke();
+    }
     if (f) {
       // a ring round the spot, at least a pad's size on screen
       const [x, y] = toScreen(f.at);
       const r = Math.max(14, 0.6 * view.scale);
-      ctx.strokeStyle = f.kind === 'short' || f.kind === 'open' ? '#ff5d5d' : '#ffb84d';
+      ctx.strokeStyle = colour(f);
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, 2 * Math.PI);
@@ -199,6 +220,7 @@
   const routed = $derived(board?.parts.length && app.boardStage === 'routed' ? board : null);
   const mm = (v: number) => `${Math.round(v * 1000) / 1000}`;
   const how = { attribute: 'told by its X2 attribute', content: 'a drill file', name: 'told by its name', guess: 'not told: shown as another layer' } as const;
+  const TAGS: Record<string, string> = { 'FAB.SHORT': 'short', 'FAB.OPEN': 'open', 'FAB.PAD_MISSING': 'no copper', 'FAB.FLOATING': 'floating', 'FAB.HOLE_RING': 'ring', 'FAB.HOLE_COPPER': 'hole wall', 'FAB.VIA_IN_PAD_OPEN': 'via in pad' };
   const plated = (p?: boolean) => (p === true ? 'plated' : p === false ? 'non-plated' : '');
   /** Every layer shown, or none. */
   function toggleAll(on: boolean) {
@@ -254,7 +276,7 @@
     </div>
   {/if}
   <div class="status">
-    <span>wheel = zoom · drag = pan · click = measure · Esc clears · B = flip · F = fit · drop files to open them</span>
+    {#if hovered}<span class="hov" title={hovered.text}>{hovered.text}</span>{:else}<span>wheel = zoom · drag = pan · click = measure · Esc clears · B = flip · F = fit · drop files to open them</span>{/if}
     <span class="sp mono">
       {#if measure}Δx {r3(Math.abs((measure.b ?? cursor ?? measure.a).x - measure.a.x))} Δy {r3(Math.abs((measure.b ?? cursor ?? measure.a).y - measure.a.y))} · {dist(measure.a, measure.b ?? cursor ?? measure.a)} mm<span class="dot">·</span>{/if}
       {cursor ? `x ${r3(cursor.x)}  y ${r3(cursor.y)} mm` : '—'}
@@ -286,25 +308,27 @@
     {#if set && s}
       <h4 class="trunc" title={gv.title}>{gv.title}</h4>
       {#if s.board}<p class="small mono">{mm(s.board.w)} × {mm(s.board.h)} mm{s.board.fromOutline ? '' : ' (no outline)'} · {s.copperLayers} copper layer{s.copperLayers === 1 ? '' : 's'}</p>{/if}
-      <h4 title="The copper read back from the files, joined through the plated holes, and held against {gv.source === 'files' ? 'the netlist that came with the files (IPC-D-356), else this board' : 'the design'}: which nets it joins, which it leaves in pieces">
-        Netlist check
+      <h4 title="The copper read back from the files, joined through the plated holes, and held against {gv.source === 'files' ? 'the netlist that came with the files (IPC-D-356), else this board' : 'the design'}: which nets it joins, which it leaves in pieces; in this board's files and its panel's, the plated holes' rings and walls against the fab's limits and the vias in pads against the filled list too, as the export checks them">
+        File check
         {#if gv.checking}<span class="busy">checking…</span>{/if}
       </h4>
       {#if check}
         {#if !check.findings.length}
           <p class="small okay">Every net joined, no two nets touching: {check.found} pads, {check.nets} nets{gv.against === 'netlist' ? ', against the netlist in the files' : ''}.</p>
-        {:else}
+        {/if}
+        {#if gv.marks.length}
+          <!-- (the netlist check's findings, then the plated holes' and the vias in pads': each ringed on the canvas) -->
           <ul class="diags">
-            {#each check.findings as f, i (i)}
+            {#each gv.marks as f, i (i)}
               <li>
-                <button class="r" aria-pressed={gv.focused === f} title="Show it{f.layer ? ` on ${f.layer}, with the holes` : ''}" onclick={() => gv.focus(gv.focused === f ? null : f)}>
-                  <span class="tag {f.kind === 'short' || f.kind === 'open' ? 'err' : 'warn'}">{f.kind === 'pad' ? 'no copper' : f.kind}</span>
+                <button class="r" aria-pressed={gv.focused === f} title="Show it{f.layers.length ? ` on ${f.layers.join(', ')}, with the holes` : ''}" onclick={() => gv.focus(gv.focused === f ? null : f)}>
+                  <span class="tag {f.severity === 'error' ? 'err' : 'warn'}">{TAGS[f.code] ?? f.code}</span>
                   <span class="grow">{f.text} <span class="mono muted at">x {f.at.x.toFixed(2)} y {f.at.y.toFixed(2)}</span></span>
                 </button>
               </li>
             {/each}
           </ul>
-          {#if gv.against === 'netlist'}<p class="small muted">Held against the netlist that came with the files.</p>{/if}
+          {#if gv.against === 'netlist' && check.findings.length}<p class="small muted">Held against the netlist that came with the files.</p>{/if}
         {/if}
         {#if check.notFound.length}<p class="small muted">Not in the files where the board has them (moved since?), so not checked: {check.notFound.length > 12 ? `${check.notFound.slice(0, 12).join(', ')} and ${check.notFound.length - 12} more` : check.notFound.join(', ')}.</p>{/if}
         {#if check.openInDesign}<p class="small muted">{check.openInDesign} connection{check.openInDesign === 1 ? '' : 's'} the board leaves unrouted {check.openInDesign === 1 ? 'is' : 'are'} open in the files too.</p>{/if}
@@ -378,6 +402,7 @@
   .status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
   .status .sp { margin-left: auto; flex: none; }
   .status .dot { margin: 0 4px; }
+  .status .hov { color: var(--txt-2); }
   .side .scroll { padding: 8px 10px; }
   h4 { margin: 12px 0 4px; font-size: 12px; display: flex; gap: 4px; align-items: center; }
   h4:first-child { margin-top: 2px; }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardView, GerberViewInfo, SheetView } from '@4k7/schema';
-import { boardViewInfo, formatDesignContext, formatView, schematicViewInfo } from '../src/index.ts';
+import { Kernel } from '@4k7/kernel';
+import type { BoardView, Design, GerberViewInfo, SheetView } from '@4k7/schema';
+import { boardNetDesign, checkExportFiles, fabDiagnostics, filledViaFiles, gerbers, mergeFindings, panelBoard } from '../../fab/src/index.ts';
+import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
+import { boardViewInfo, fileFindingLines, formatDesignContext, formatView, schematicViewInfo } from '../src/index.ts';
 
 const sym = (refdes: string, x: number, y: number, unit?: string) => ({ refdes, componentId: refdes, ...(unit ? { unit } : {}), bbox: { x, y, w: 400, h: 300 } });
 // two pages side by side, 11000 × 8000 mils each
@@ -102,5 +105,68 @@ describe('the user\'s view', () => {
     const t = formatDesignContext({ ...base, selection: ['R10'], view });
     expect(t.indexOf('<selection>')).toBeLessThan(t.indexOf('<view'));
     expect(formatDesignContext({ ...base, view: null })).not.toContain('<view');
+  });
+});
+
+// view_gerbers lists the files' findings of the holes as Layout → Checks lists them. See docs/design/fab-check.md.
+describe('the findings of the holes in view_gerbers', () => {
+  const ops = (k: Kernel, ...o: unknown[]) => expect(k.transact({ summary: 'test', ops: o as never }).status).toBe('ok');
+  const jlc4 = () => {
+    const k = buck();
+    ops(k, { op: 'set_board', layers: 4 }, { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' }, { op: 'set_plane', layer: 'In1.Cu', net: 'GND' }, { op: 'route' });
+    return k;
+  };
+  /** A drawn via at (21.8, 3) made 0.5 / 0.55: a 0.025 mm ring (`panel`: in a panel). */
+  const thinVia = (panel = false) => {
+    const k = jlc4();
+    ops(k, ...(panel ? [{ op: 'set_panel' }] : []), { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', at: [21.8, 3], net: '+3V3' });
+    const d = k.draftDesign();
+    const m = new Kernel();
+    m.load({ ...d, board: { ...d.board!, drawn: { ...d.board!.drawn!, vias: d.board!.drawn!.vias.map((v) => (Math.hypot(v.x - 21.8, v.y - 3) < 0.01 ? { ...v, drill: 0.5, pad: 0.55 } : v)) } } } as Design);
+    return m.board();
+  };
+  /** The lines as the app gives them for the files the viewer opens (gerberViewer.fromBoard). */
+  const lines = (b: BoardView, panel = false) => {
+    const pb = panel ? panelBoard(b, b.panel!) : b;
+    const c = checkExportFiles([...gerbers(pb, 'x', panel ? b.panel : undefined), ...filledViaFiles(pb, 'x')], boardNetDesign(b, panel ? b.panel : undefined), b.fab?.limits ?? {});
+    return fileFindingLines(mergeFindings([], fabDiagnostics({ ...c!, findings: [] }, b), panel ? b : undefined));
+  };
+
+  it('gives a via\'s thin ring in one line: code, spot, layers, what is wrong', () => {
+    expect(lines(thinVia())).toEqual([
+      'File check of the holes (1; positions in board coordinates, y down from the top edge, as Layout → Checks gives them):',
+      '- FAB.HOLE_RING at 21.80, 3.00: the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm.',
+    ]);
+  }, 120_000);
+
+  it('gives a panel\'s once, on all its copies', () => {
+    const b = thinVia(true);
+    expect(lines(b, true)).toEqual([
+      expect.stringMatching(/^File check of the holes \(1;/),
+      `- FAB.HOLE_RING at 21.80, 3.00: the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm (on all ${b.panel!.copies.length} copies).`,
+    ]);
+  }, 120_000);
+
+  it('adds nothing for clean files: 4 and 2 layers, a design of two boards, a panel', () => {
+    expect(lines(jlc4().board())).toEqual([]);
+    const two = buck();
+    ops(two, { op: 'route' });
+    expect(lines(two.board())).toEqual([]);
+    const k = twoBoards();
+    for (const { id, name } of k.boardList()) {
+      ops(k, { op: 'route', board: name });
+      expect(lines(k.board({}, id)), id).toEqual([]);
+    }
+    const p = buck();
+    ops(p, { op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel' }, { op: 'route' });
+    expect(lines(p.board(), true)).toEqual([]);
+  }, 240_000);
+
+  it('lists the first 20 and counts the rest', () => {
+    const ds = Array.from({ length: 23 }, (_, i) => ({ code: 'FAB.HOLE_COPPER', severity: 'warning' as const, message: `Production files: hole ${i}.`, entities: [], at: { x: i, y: 1 } }));
+    const t = fileFindingLines(ds);
+    expect(t.length).toBe(22);
+    expect(t[1]).toBe('- FAB.HOLE_COPPER at 0.00, 1.00: hole 0.');
+    expect(t.at(-1)).toBe('- and 3 more.');
   });
 });
