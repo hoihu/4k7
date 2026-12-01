@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
-import { boardNetDesign, checkFileSet, fabFiles, panelFabFiles, readFabFiles } from '@4k7/fab';
+import { boardNetDesign, checkExportFiles, fabFiles, panelFabFiles } from '@4k7/fab';
 import type { BoardView, Design } from '@4k7/schema';
 import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 import { fabExportWarning } from '../src/lib/fabExportWarning.ts';
@@ -14,8 +14,8 @@ const jlc4 = () => {
 };
 /** The files made and read back as the export does (one read for the netlist check and the holes), and its warning. */
 const exportWarning = (b: BoardView, panel = false) => {
-  const files = (panel ? panelFabFiles(b, 'test') : fabFiles(b, 'test')).filter((f) => /\.(gbr|drl)$/.test(f.name));
-  return fabExportWarning(checkFileSet(readFabFiles(files), boardNetDesign(b, panel ? b.panel : undefined), b.fab?.limits ?? {}, { fresh: true }), null, b, panel);
+  const files = panel ? panelFabFiles(b, 'test') : fabFiles(b, 'test');
+  return fabExportWarning(checkExportFiles(files, boardNetDesign(b, panel ? b.panel : undefined), b.fab?.limits ?? {}), null, b, panel);
 };
 
 describe('the warning before the production files are exported', () => {
@@ -30,6 +30,16 @@ describe('the warning before the production files are exported', () => {
       lines: ['FAB.HOLE_RING at 21.8, 3 mm: the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm.'],
       advice: ['Thin ring: the hole has too little copper round it to be drilled safely. Raise the via pad or lower the via drill under Design rules (a pin: its footprint\'s pad), and export again.'],
     });
+  }, 120_000);
+
+  it('lists a via in a pad the files leave open, with what to do about it', () => {
+    const k = jlc4();
+    expect(ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true }).status).toBe('ok');
+    const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    expect(ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', drill_mm: 0.3, size_mm: 0.6 }).status).toBe('ok');
+    const w = exportWarning(k.board())!;
+    expect(w.lines).toContain(`FAB.VIA_IN_PAD_OPEN at ${pad.x}, ${pad.y} mm: the via (+12V): its 0.3 mm hole is in pad C1.1 (F.Cu, F.Mask) but not in the filled-vias list, so the fab leaves it open.`);
+    expect(w.advice).toContain('Via in a pad left open: solder runs down its hole, away from the joint. Fill and cap it (the layout\'s checks list it as DRC.VIA_IN_PAD_FILL) or move it out of the pad, and export again.');
   }, 120_000);
 
   it('lists copper too near a via\'s wall on tight rules', () => {

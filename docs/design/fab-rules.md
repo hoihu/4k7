@@ -64,12 +64,20 @@ holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range.
 
 The fab files ask for it (`packages/fab`): the fab notes get a VIAS IN PADS section (how many vias,
 their holes, JLCPCB's order option "Via Covering = Epoxy Filled & Capped") and a line under FOR
-JLCPCB, and `<name>-filled-vias.drl` lists those vias alone, a plated Excellon file marked as a
-reference. The vias stay in `<name>-PTH.drl`, which is the same as for a board without filled vias:
-the fab drills from it. A board with no filled via gets neither, and a panel lists every copy's. The
-mask stays closed over them (vias are tented) and the paste has none. IPC-D-356A has no field for a
-filled or plugged via, so the netlist is unchanged. The export's read-back leaves the reference file
-out, so its holes are not counted twice; reading it in a set of files is V8c.
+JLCPCB, and `<name>-filled-vias.txt` lists those vias alone, marked as a reference: `#` comments,
+then one via a line, `x y hole` in mm in the Gerbers' frame (y up from the bottom-left corner). It
+is a plain list, not Excellon, so neither a fab's upload nor a Gerber viewer (ours lists it as not
+shown) takes it for a second plated drill layer and counts its holes twice. The vias stay in
+`<name>-PTH.drl`, which is the same as for a board without filled vias: the fab drills from it. A
+board with no filled via gets neither, and a panel lists every copy's. The mask stays closed over
+them (vias are tented) and the paste has none. IPC-D-356A has no field for a filled or plugged via,
+so the netlist is unchanged.
+
+The export's read-back (`checkExportFiles`, docs/design/fab-check.md) holds the files against the
+list: a via hole (a plated hole at no design pad) inside a pad's copper on an outer layer or in a
+mask opening (its own round pad aside), and not in the list, is `FAB.VIA_IN_PAD_OPEN` (a warning).
+It catches files edited after the export or a list left out of the upload; on the board itself
+`DRC.VIA_IN_PAD_FILL` says it first, so the board's own file checks leave it out.
 
 ## Applying a profile
 

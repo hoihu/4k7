@@ -6,8 +6,8 @@
  */
 import type { BoardView, Diagnostic, FabLimits, Severity } from '@4k7/schema';
 import { readFabFiles, type FabSet } from './fabread.ts';
-import { gerbers } from './gerber.ts';
-import { checkHoleClearance, checkHoleRings, type ClearanceFinding, type RingFinding } from './filecheck.ts';
+import { gerbers, readFilledVias } from './gerber.ts';
+import { checkHoleClearance, checkHoleRings, checkViasInPads, type ClearanceFinding, type RingFinding, type ViaPadFinding } from './filecheck.ts';
 import { checkFabSet, type CopperCheck, type CopperFindingKind, type NetDesign } from './netcheck.ts';
 import { boardNetDesign } from './netdesign.ts';
 
@@ -21,20 +21,30 @@ const NAMED_PADS = 6;
 /** The ring the holes are held to where the board's fab profile gives none (mm): the thinnest any preset allows. */
 const RING = 0.05;
 
-/** The netlist check, with the plated holes' rings and walls measured in the same files (absent: not measured). */
-export type BoardFilesCheck = CopperCheck & { rings?: RingFinding[]; holeCopper?: ClearanceFinding[] };
+/** The netlist check, with the plated holes' rings and walls measured in the same files, and the vias in pads held against the filled list (absent: not measured). */
+export type BoardFilesCheck = CopperCheck & { rings?: RingFinding[]; holeCopper?: ClearanceFinding[]; viasInPads?: ViaPadFinding[] };
 
 /** The board's files made as the export makes them (not stamped), read back and held against it; null without copper. */
 export function checkBoardFiles(b: BoardView): BoardFilesCheck | null {
   return checkFileSet(readFabFiles(gerbers(b, 'board')), boardNetDesign(b), b.fab?.limits ?? {}, { fresh: true });
 }
 
-/** Files read back (the board's, or its panel's as the export writes them): the netlist check and the holes against the fab's limits, from one read. */
-export function checkFileSet(set: FabSet, design: NetDesign, l: Partial<FabLimits>, opts: { fresh?: boolean } = {}): BoardFilesCheck | null {
+/**
+ * Files read back (the board's, or its panel's as the export writes them): the netlist check and the
+ * holes against the fab's limits, from one read. With `filled` (the filled-vias list), the vias in
+ * pads not in it too; the board's own checks leave that to DRC.VIA_IN_PAD_FILL.
+ */
+export function checkFileSet(set: FabSet, design: NetDesign, l: Partial<FabLimits>, opts: { fresh?: boolean; filled?: { x: number; y: number }[] } = {}): BoardFilesCheck | null {
   const c = checkFabSet(set, design, opts);
   if (!c) return null;
   const rings = checkHoleRings(set, { viaRing: l.viaRing ?? RING, pthRing: l.annularRing ?? RING }, design);
-  return { ...c, rings, holeCopper: checkHoleClearance(set, l, design) };
+  return { ...c, rings, holeCopper: checkHoleClearance(set, l, design), ...(opts.filled ? { viasInPads: checkViasInPads(set, opts.filled, design) } : {}) };
+}
+
+/** The files the export writes (the Gerbers, drill files and `<name>-filled-vias.txt`; others are skipped) checked as checkFileSet does, the vias in pads against the list (none without it). */
+export function checkExportFiles(files: { name: string; content: string }[], design: NetDesign, l: Partial<FabLimits>): BoardFilesCheck | null {
+  const list = files.find((f) => f.name.endsWith('-filled-vias.txt'));
+  return checkFileSet(readFabFiles(files), design, l, { fresh: true, filled: list ? readFilledVias(list.content) : [] });
 }
 
 /**
@@ -56,7 +66,15 @@ export function fabDiagnostics(c: BoardFilesCheck | null, b: BoardView): Diagnos
       at: { x: r(f.at.x), y: r(b.outline.h - f.at.y) },
       source: 'the Gerber and drill files read back (docs/design/fab-check.md)',
     }))
-    .concat(holeDiagnostics([...(c.rings ?? []), ...(c.holeCopper ?? [])], b));
+    .concat(holeDiagnostics([...(c.rings ?? []), ...(c.holeCopper ?? [])], b))
+    .concat((c.viasInPads ?? []).map((f) => ({
+      code: 'FAB.VIA_IN_PAD_OPEN',
+      severity: 'warning',
+      message: `Production files: the via${f.net ? ` (${f.net})` : ''}: its ${Math.round(f.drill * 1000) / 1000} mm hole is in ${f.pad ? `pad ${f.pad}` : 'a pad'} (${f.layers.join(', ')}) but not in the filled-vias list, so the fab leaves it open.`,
+      entities: [...(f.pad ? [f.pad] : []), ...(f.net ? [`net:${f.net}`] : [])],
+      at: { x: r(f.x), y: r(b.outline.h - f.y) },
+      source: 'the Gerber and drill files and the filled-vias list read back (docs/design/fab-check.md)',
+    })));
 }
 
 /**

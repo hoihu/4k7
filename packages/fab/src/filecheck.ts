@@ -194,3 +194,56 @@ export function checkHoleClearance(set: FabSet, limits: Pick<FabLimits, 'holeToC
   }
   return out;
 }
+
+/** A via in a pad the files do not list as filled: its hole, the layers where a pad's copper or mask opening takes it in, and that pad. */
+export interface ViaPadFinding {
+  x: number;
+  y: number;
+  drill: number;
+  /** Outer copper and mask layers (F.Cu, F.Mask, …) where the hole is in a pad. */
+  layers: string[];
+  net?: string;
+  /** The design's pad there, by name ("C1.1"). */
+  pad?: string;
+}
+
+/**
+ * Every via hole of the set (a plated hole at no design pad) that lies in a pad's copper on an outer
+ * layer or in a mask opening, and is not in `filled` (the filled-vias list, readFilledVias): the fab
+ * leaves it open and the joint's solder runs down it. A via's own round pad does not count. See
+ * docs/design/fab-rules.md (Via-in-pad).
+ */
+export function checkViasInPads(set: FabSet, filled: { x: number; y: number }[], design?: NetDesign): ViaPadFinding[] {
+  const layers = [...set.files.filter((f) => f.layer.kind === 'copper' && f.layer.side !== 'inner'), ...set.files.filter((f) => f.layer.kind === 'mask' && f.layer.id.endsWith('.Mask'))];
+  const holes = set.files.filter((f) => f.layer.kind === 'drill' && f.layer.plated !== false).flatMap((f) => f.holes.filter((h) => h.plated !== false && !h.slot));
+  const out: ViaPadFinding[] = [];
+  for (const h of holes) {
+    if (filled.some((v) => Math.hypot(v.x - h.x, v.y - h.y) < MATCH)) continue;
+    if (design?.pads.some((p) => p.drill && Math.hypot(p.x - h.x, p.y - h.y) < MATCH)) continue;
+    const via = design?.vias.find((v) => Math.hypot(v.x - h.x, v.y - h.y) < MATCH);
+    const r = h.d / 2;
+    const box: Box = [h.x - r, h.y - r, h.x + r, h.y + r];
+    const res = h.d / 16;
+    const g: Grid = { x0: box[0], y0: box[1], W: 16, H: 16, res };
+    const where: string[] = [];
+    for (const f of layers) {
+      // the pads (flashes) over the hole, less the via's own round pad
+      const pads = f.objects.filter((o) => {
+        if (!o.dark || o.kind !== 'flash' || !overlaps(o.box, box)) return false;
+        const s = o.parts[0]!.shape;
+        return !(f.layer.kind === 'copper' && o.parts.length === 1 && s.k === 'circle' && Math.hypot(s.x - h.x, s.y - h.y) < MATCH && (!via || Math.abs(2 * s.r - via.pad) < MATCH));
+      });
+      if (!pads.length) continue;
+      const px = draw(g, pads);
+      let hit = false;
+      for (let j = 0; j < 16 && !hit; j++) for (let i = 0; i < 16 && !hit; i++) hit = px[j * 16 + i] === 1 && Math.hypot((i + 0.5) * res - r, (j + 0.5) * res - r) < r - res / 2;
+      if (hit) where.push(f.layer.id);
+    }
+    if (!where.length) continue;
+    const pad = design?.pads
+      .filter((p) => where.some((l) => p.layers.includes(l) || p.layers.includes(l.replace('Mask', 'Cu'))) && Math.abs(p.x - h.x) <= p.w / 2 + r && Math.abs(p.y - h.y) <= p.h / 2 + r)
+      .sort((a, b) => Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y))[0];
+    out.push({ x: h.x, y: h.y, drill: h.d, layers: where, ...(via?.net ? { net: via.net } : {}), ...(pad ? { pad: pad.name } : {}) });
+  }
+  return out;
+}

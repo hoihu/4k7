@@ -3,7 +3,7 @@ import type { BoardView } from '@4k7/schema';
 import { draftToCard, registerUserParts, unregisterUserPart } from '@4k7/parts';
 import { Kernel } from '@4k7/kernel';
 import { resolveBoard } from '../../kernel/src/boards.ts';
-import { drill, fabFiles, gerbers, panelFabFiles, readExcellon, readGerber } from '../src/index.ts';
+import { boardNetDesign, checkExportFiles, drill, fabDiagnostics, fabFiles, gerbers, panelFabFiles, readExcellon, readFabFiles, readFilledVias, readGerber } from '../src/index.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // Vias in pads are filled and capped (Via.fill): the notes ask for it, a reference drill file lists them.
@@ -23,6 +23,9 @@ const ops = (k: Kernel, ...o: unknown[]) => {
   k.accept();
 };
 function board(viaInPad: boolean, layers = 4): BoardView {
+  return kernel(viaInPad, layers).board();
+}
+function kernel(viaInPad: boolean, layers = 4): Kernel {
   const k = new Kernel();
   ops(
     k,
@@ -35,10 +38,11 @@ function board(viaInPad: boolean, layers = 4): BoardView {
     ...(viaInPad ? [{ op: 'add_vias', kind: 'pad', ref: 'U1', pad: '9' }] : []),
     { op: 'route' },
   );
-  return k.board();
+  return k;
 }
 const file = (fs: { name: string; content: string }[], end: string) => fs.find((f) => f.name.endsWith(end))?.content;
 const hits = (excellon: string) => readExcellon(excellon).holes.map((o) => `${o.x.toFixed(3)},${o.y.toFixed(3)}`).sort();
+const listed = (txt: string) => readFilledVias(txt).map((o) => `${o.x.toFixed(3)},${o.y.toFixed(3)}`).sort();
 const unfilled = (b: BoardView): BoardView => ({ ...b, vias: b.vias.map(({ fill: _, ...v }) => v) });
 
 describe('fab files ask for the vias in pads to be filled and capped', () => {
@@ -50,10 +54,15 @@ describe('fab files ask for the vias in pads to be filled and capped', () => {
     const notes = file(fs, '-fab-notes.txt')!;
     expect(notes).toContain(`VIAS IN PADS\n  Via-in-pad: 6 vias epoxy filled and capped (POFV, IPC-4761 type VII), hole Ø${filled[0]!.drill} mm. Order option at JLCPCB: Via Covering = Epoxy Filled & Capped.`);
     expect(notes).toContain('Via Covering: Epoxy Filled & Capped');
-    const ref = file(fs, 'ep-filled-vias.drl')!;
-    expect(ref).toMatch(/; Reference only/);
+    const ref = file(fs, 'ep-filled-vias.txt')!;
+    expect(ref).toMatch(/^# .*Reference only/m);
     const at = (v: { x: number; y: number }) => `${v.x.toFixed(3)},${(b.outline.h - v.y).toFixed(3)}`;
-    expect(hits(ref)).toEqual(filled.map(at).sort());
+    expect(listed(ref)).toEqual(filled.map(at).sort());
+    // a plain list: no fab or viewer reads it as a second plated drill layer
+    expect(fs.filter((f) => f.name.endsWith('.drl')).map((f) => f.name)).toEqual(['ep-PTH.drl']);
+    const set = readFabFiles(fs);
+    expect(set.files.filter((f) => f.layer.kind === 'drill').map((f) => f.name)).toEqual(['ep-PTH.drl']);
+    expect(set.skipped).toContain('ep-filled-vias.txt');
     const pth = hits(file(fs, '-PTH.drl')!);
     for (const v of b.vias) expect(pth).toContain(at(v));
     // the main drill file is the one the board without fill gets
@@ -69,7 +78,7 @@ describe('fab files ask for the vias in pads to be filled and capped', () => {
     // the same board with its fill taken away writes the files it wrote before, less the reference and the notes' lines
     const b = board(true);
     const plain = fabFiles(unfilled(b), 'ep');
-    const filled = fabFiles(b, 'ep').filter((f) => !f.name.endsWith('-filled-vias.drl'));
+    const filled = fabFiles(b, 'ep').filter((f) => !f.name.endsWith('-filled-vias.txt'));
     expect(filled.map((f) => f.name)).toEqual(plain.map((f) => f.name));
     for (const [i, f] of filled.entries()) if (!f.name.endsWith('-fab-notes.txt')) expect(f.content, f.name).toBe(plain[i]!.content);
   });
@@ -105,7 +114,7 @@ describe('fab files ask for the vias in pads to be filled and capped', () => {
     const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
     const main = k.board();
     expect(file(fabFiles(led, 'led'), '-fab-notes.txt')).toContain('Via-in-pad: 1 via epoxy filled and capped (POFV, IPC-4761 type VII), hole Ø0.3 mm.');
-    expect(hits(file(fabFiles(led, 'led'), 'led-filled-vias.drl')!)).toEqual([`3.000,${(led.outline.h - 3).toFixed(3)}`]);
+    expect(listed(file(fabFiles(led, 'led'), 'led-filled-vias.txt')!)).toEqual([`3.000,${(led.outline.h - 3).toFixed(3)}`]);
     expect(fabFiles(main, 'main').some((f) => f.name.includes('filled-vias'))).toBe(false);
     expect(file(fabFiles(main, 'main'), '-fab-notes.txt')).not.toContain('POFV');
 
@@ -116,6 +125,50 @@ describe('fab files ask for the vias in pads to be filled and capped', () => {
     expect(copies).toBeGreaterThan(1);
     const pf = panelFabFiles(p, 'ep');
     expect(file(pf, '-fab-notes.txt')).toContain(`Via-in-pad: ${6 * copies} vias epoxy filled`);
-    expect(hits(file(pf, 'ep-panel-filled-vias.drl')!).length).toBe(6 * copies);
+    expect(listed(file(pf, 'ep-panel-filled-vias.txt')!).length).toBe(6 * copies);
   });
+});
+
+// The export's read-back holds the vias in pads of the files against the filled list (FAB.VIA_IN_PAD_OPEN).
+describe('the files say which vias in pads are filled', () => {
+  const check = (b: BoardView, fs = fabFiles(b, 'ep')) => checkExportFiles(fs, boardNetDesign(b), b.fab?.limits ?? {});
+  const open = (b: BoardView, fs?: { name: string; content: string }[]) => fabDiagnostics(check(b, fs), b).filter((d) => d.code === 'FAB.VIA_IN_PAD_OPEN');
+
+  it('4 layers: the thermal vias, filled and listed, give no finding', () => {
+    const b = board(true);
+    expect(check(b)!.viasInPads).toEqual([]);
+  }, 60_000);
+
+  it('a via drawn into an SMD pad without fill is named with its spot and the pad\'s layers', () => {
+    const k = kernel(true);
+    ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true });
+    const c1 = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    ops(k, { op: 'draw_via', at: [c1.x, c1.y], net: 'VIN', drill_mm: 0.3, size_mm: 0.6 });
+    const b = k.board();
+    expect(b.diagnostics.some((d) => d.code === 'DRC.VIA_IN_PAD_FILL')).toBe(true);
+    const [d, ...rest] = open(b);
+    expect(rest).toEqual([]);
+    expect(d).toMatchObject({ severity: 'warning', at: { x: c1.x, y: c1.y }, entities: ['C1.1', 'net:VIN'] });
+    expect(d!.message).toBe('Production files: the via (VIN): its 0.3 mm hole is in pad C1.1 (F.Cu, F.Mask) but not in the filled-vias list, so the fab leaves it open.');
+  }, 60_000);
+
+  it('files edited after export: a via dropped from the filled list is a finding', () => {
+    const b = board(true);
+    const fs = fabFiles(b, 'ep').map((f) => (f.name.endsWith('-filled-vias.txt') ? { ...f, content: f.content.replace(/\n[\d.]+ [\d.]+ [\d.]+\n/, '\n') } : f));
+    expect(open(b, fs).length).toBe(1);
+    // and without the list at all, every one of them
+    expect(open(b, fs.filter((f) => !f.name.endsWith('.txt'))).length).toBe(6);
+  }, 60_000);
+
+  it('2 layers, two boards and a panel: no finding', () => {
+    expect(check(board(true, 2))!.viasInPads).toEqual([]);
+    expect(check(buck().board())!.viasInPads).toEqual([]);
+    const k = twoBoards();
+    ops(k, { op: 'route', board: 'LED board' }, { op: 'route', board: 'Main' });
+    for (const { id } of k.boardList()) expect(check(k.board({}, id))?.viasInPads ?? [], id).toEqual([]);
+    const k3 = new Kernel();
+    ops(k3, { op: 'add_part', part: epPart!.id, refdes: 'U1' }, { op: 'connect', pins: ['U1.GND', 'U1.PAD'], net: 'GND' }, { op: 'set_board', layers: 4, width_mm: 15, height_mm: 12 }, { op: 'add_vias', kind: 'pad', ref: 'U1', pad: '9' }, { op: 'set_panel' });
+    const p = k3.board();
+    expect(checkExportFiles(panelFabFiles(p, 'ep'), boardNetDesign(p, p.panel), {})!.viasInPads).toEqual([]);
+  }, 120_000);
 });
