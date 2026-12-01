@@ -853,7 +853,15 @@ export interface ViaGroup {
   /** Drill and pad diameter, mm; default: the board's via. */
   drill?: number;
   size?: number;
+  /** pad: the vias filled with epoxy and capped, as the user or agent asked (absent: open). */
+  fill?: 'filled-capped';
 }
+/**
+ * The hint for an open via whose hole is in a pad (DRC.VIA_IN_PAD_FILL, FAB.VIA_IN_PAD_OPEN), the same
+ * advice in both: `what` names the via and its net, `pad` the pad. See docs/design/fab-rules.md, Via-in-pad.
+ */
+export const viaInPadOpen = (what: string, pad: string) =>
+  `${what} is open in ${pad}: its hole draws some of the joint's solder. Fill and cap it (fill: "filled-capped"; JLCPCB charges extra for POFV on 4 layers), leave it open (vias are tented on the mask and get no paste of their own), or move it out of the pad.`;
 export type ViaKind = 'pad' | 'points' | 'grid' | 'fence' | 'tie' | 'drop';
 /** Default pitch per kind, mm (tie, drop: 0, as close as vias may stand). */
 export const VIA_PITCH: Record<ViaKind, number> = { pad: 1, points: 0, grid: 3, fence: 2, tie: 0, drop: 0 };
@@ -1031,7 +1039,7 @@ export interface Via {
   group?: string;
   /** A thermal via in a pad (add_vias pad): allowed there whatever via_in_pad says. */
   inPad?: boolean;
-  /** Filled with epoxy and capped (IPC-4761 type VII), as a via in a pad must be so it does not wick the joint's solder away. Absent: open or tented. */
+  /** Filled with epoxy and capped (IPC-4761 type VII), only where the user or agent asked: a via in a pad then does not wick the joint's solder away. Absent: open (tented). See docs/design/fab-rules.md. */
   fill?: 'filled-capped';
   /** Laid as the agent asked (BoardSettings.laid): that connection's id. */
   laid?: string;

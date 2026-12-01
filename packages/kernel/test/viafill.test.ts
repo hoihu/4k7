@@ -5,7 +5,7 @@ import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
-// Via-in-pad: a via whose hole lies in a pad is filled and capped (Via.fill), else DRC.VIA_IN_PAD_FILL.
+// Via-in-pad: vias stay open unless filled on purpose (Via.fill); an open one in a pad is the hint DRC.VIA_IN_PAD_FILL.
 const ops = (k: Kernel, ...o: unknown[]) => {
   const r = k.transact({ summary: 'via fill', ops: o as never });
   expect(r.status, JSON.stringify(r).slice(0, 400)).toBe('ok');
@@ -27,17 +27,17 @@ const { card: epPart } = draftToCard({
 registerUserParts([epPart!]);
 afterAll(() => unregisterUserPart(epPart!.id));
 
-describe('vias in pads are filled and capped', () => {
-  it('reports a via left open in a pad once, as DRC.VIA_IN_PAD_FILL, while vias in pads are off', () => {
+describe('vias in pads stay open unless filled on purpose', () => {
+  it('reports a via left open in a pad once, as DRC.VIA_IN_PAD (not the hint), while vias in pads are off', () => {
     const k = buck();
     ops(k, { op: 'route' }, { op: 'set_copper_mode', mode: 'drawn', keep: true });
     const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
     ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', drill_mm: 0.3, size_mm: 0.6 });
     const at = k.board().diagnostics.filter((x) => x.at && Math.hypot(x.at.x - pad.x, x.at.y - pad.y) < 0.01 && x.code.startsWith('DRC.VIA_IN_PAD'));
-    expect(at.map((x) => [x.code, x.entities])).toEqual([['DRC.VIA_IN_PAD_FILL', ['C1', 'v1']]]);
+    expect(at.map((x) => [x.code, x.entities])).toEqual([['DRC.VIA_IN_PAD', ['C1', 'v1']]]);
   });
 
-  it('4 layers: add_vias kind pad fills the thermal pad with filled-capped vias, and the DRC is clean', () => {
+  const thermal = (fill?: string) => {
     const k = new Kernel();
     ops(
       k,
@@ -47,34 +47,69 @@ describe('vias in pads are filled and capped', () => {
       { op: 'connect', pins: ['J1.1', 'U1.VIN', 'U1.EN', 'C1.1'], net: 'VIN' },
       { op: 'connect', pins: ['J1.2', 'U1.GND', 'U1.PAD', 'C1.2'], net: 'GND' },
       { op: 'set_board', layers: 4 },
-      { op: 'add_vias', kind: 'pad', ref: 'U1', pad: '9' },
+      { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' },
+      { op: 'add_vias', kind: 'pad', ref: 'U1', pad: '9', ...(fill ? { fill } : {}) },
       { op: 'route' },
     );
-    const b = k.board();
+    return k;
+  };
+
+  it('4 layers: add_vias kind pad leaves its thermal vias open, with a hint per via and no error', () => {
+    const b = thermal().board();
+    const mine = b.vias.filter((v) => v.inPad);
+    expect(mine.length).toBe(6);
+    for (const v of mine) expect(v.fill).toBeUndefined();
+    const hints = fillDiags(b);
+    expect(hints.length).toBe(6);
+    for (const x of hints) expect(x).toMatchObject({ severity: 'info', entities: ['U1'] });
+    expect(hints[0]!.message).toMatch(/\(GND\) is open in pad U1\.9.*fill: "filled-capped".*4 layers.*leave it open.*move it out of the pad/);
+    expect(fabFill(b)).toEqual([]);
+    expect(b.diagnostics.filter((x) => x.severity === 'error' && x.code.startsWith('DRC.VIA'))).toEqual([]);
+  });
+
+  it('4 layers: add_vias kind pad fill: "filled-capped" fills them, clean; the JLC limits still apply to them', () => {
+    const b = thermal('filled-capped').board();
     const mine = b.vias.filter((v) => v.inPad);
     expect(mine.length).toBe(6);
     for (const v of mine) expect(v.fill).toBe('filled-capped');
     expect(fillDiags(b)).toEqual([]);
+    expect(fabFill(b)).toEqual([]);
+    // 0.6 mm holes are too big to fill at JLCPCB
+    const k = thermal('filled-capped');
+    ops(k, { op: 'remove_vias', id: 'V1' }, { op: 'add_vias', kind: 'pad', ref: 'U1', pad: '9', drill_mm: 0.6, size_mm: 0.8, pitch_mm: 1.2, fill: 'filled-capped' }, { op: 'route' });
+    expect(fabFill(k.board()).length).toBeGreaterThan(0);
+    // fill is for thermal vias only
+    expect(k.transact({ summary: 'x', ops: [{ op: 'add_vias', kind: 'points', net: 'GND', at: [{ x_mm: 2, y_mm: 2 }], fill: 'filled-capped' }] as never }).status).not.toBe('ok');
   });
 
-  it('the router marks the vias it puts in pads (via_in_pad) filled-capped', () => {
+  it('the router leaves the vias it puts in pads (via_in_pad) open, as hints; a via drawn filled stays filled', () => {
     const k = buck();
     ops(k, { op: 'set_board', layers: 4, via_in_pad: true }, { op: 'route' });
     const b = k.board();
-    for (const v of b.vias.filter((v) => holeInPad(b, v))) expect(v.fill, `${v.x},${v.y}`).toBe('filled-capped');
-    for (const v of b.vias.filter((v) => !holeInPad(b, v))) expect(v.fill).toBeUndefined();
-    expect(fillDiags(b)).toEqual([]);
+    for (const v of b.vias) expect(v.fill, `${v.x},${v.y}`).toBeUndefined();
+    const inPad = b.vias.filter((v) => holeInPad(b, v)).length;
+    expect(fillDiags(b).length).toBeLessThanOrEqual(inPad);
+    for (const x of fillDiags(b)) expect(x.severity).toBe('info');
+    // a drawn via with fill, kept while the router routes the rest
+    const pad = b.parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true }, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', fill: 'filled-capped' }, { op: 'route' });
+    expect(k.board().vias.find((v) => v.x === pad.x && v.y === pad.y)?.fill).toBe('filled-capped');
   });
 
-  it('a via drawn into an SMD pad without fill is an error naming via and pad; with fill it is clean', () => {
+  it('a via drawn into an SMD pad without fill is a hint naming via and pad; with fill (or edit_copper fill) it is clean', () => {
     const k = buck();
-    ops(k, { op: 'set_board', layers: 4 }, { op: 'set_copper_mode', mode: 'drawn', keep: false });
+    ops(k, { op: 'set_board', layers: 4, via_in_pad: true }, { op: 'set_copper_mode', mode: 'drawn', keep: false });
     const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
     ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V' });
     const [x, ...rest] = fillDiags(k.board());
     expect(rest).toEqual([]);
-    expect(x).toMatchObject({ severity: 'error', entities: ['C1', 'v1'] });
+    expect(x).toMatchObject({ severity: 'info', entities: ['C1', 'v1'] });
     expect(x!.message).toMatch(/v1 \(\+12V\).*C1\.1.*fill: "filled-capped"/);
+    ops(k, { op: 'edit_copper', ids: ['v1'], fill: 'filled-capped' });
+    expect(k.board().vias.find((v) => v.x === pad.x && v.y === pad.y)?.fill).toBe('filled-capped');
+    expect(fillDiags(k.board())).toEqual([]);
+    ops(k, { op: 'edit_copper', ids: ['v1'], fill: 'open' });
+    expect(fillDiags(k.board()).length).toBe(1);
     ops(k, { op: 'erase_copper', ids: ['v1'] }, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', fill: 'filled-capped' });
     expect(k.board().vias.find((v) => v.fill)).toBeDefined();
     expect(fillDiags(k.board())).toEqual([]);
@@ -88,6 +123,20 @@ describe('vias in pads are filled and capped', () => {
     const d = k.draftDesign();
     const m = new Kernel();
     m.load(d as Design);
+    expect(fillDiags(m.board())).toEqual([]);
+  });
+
+  it('a design saved with a filled via keeps it filled on load', () => {
+    const k = buck();
+    ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: false });
+    const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
+    ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', fill: 'filled-capped' });
+    const d = JSON.parse(JSON.stringify(k.draftDesign())) as Design;
+    expect(d.board!.drawn!.vias[0]!.fill).toBe('filled-capped');
+    const m = new Kernel();
+    m.load(d);
+    expect(m.draftDesign().board!.drawn!.vias[0]!.fill).toBe('filled-capped');
+    expect(m.board().vias.find((v) => v.x === pad.x && v.y === pad.y)?.fill).toBe('filled-capped');
     expect(fillDiags(m.board())).toEqual([]);
   });
 
@@ -130,10 +179,14 @@ describe('vias in pads are filled and capped', () => {
     const led = resolveBoard(k.draftDesign(), 'LED board').id;
     ops(k, { op: 'route', board: 'LED board' }, { op: 'route', board: 'Main' });
     expect(fillDiags(k.board({}, led))).toEqual([]);
-    ops(k, { op: 'set_copper_mode', board: 'LED board', mode: 'drawn', keep: false });
+    ops(k, { op: 'set_board', board: 'LED board', via_in_pad: true }, { op: 'set_copper_mode', board: 'LED board', mode: 'drawn', keep: false });
     const pad = k.board({}, led).parts.find((q) => q.refdes === 'R4')!.pads.find((q) => q.number === '1')!;
     ops(k, { op: 'draw_via', board: 'LED board', at: [pad.x, pad.y], net: '+3V3' });
-    expect(fillDiags(k.board({}, led)).map((x) => x.entities)).toEqual([['R4', 'v1']]);
+    expect(fillDiags(k.board({}, led)).map((x) => [x.entities, x.severity])).toEqual([[['R4', 'v1'], 'info']]);
     expect(fillDiags(k.board())).toEqual([]);
+    // filled on the LED board: its hint goes, the main board is untouched
+    ops(k, { op: 'edit_copper', board: 'LED board', ids: ['v1'], fill: 'filled-capped' });
+    expect(fillDiags(k.board({}, led))).toEqual([]);
+    expect(k.board().vias.some((v) => v.fill)).toBe(false);
   });
 });

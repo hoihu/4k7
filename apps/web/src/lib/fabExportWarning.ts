@@ -15,7 +15,7 @@ const ADVICE: Record<string, string> = {
   'FAB.PAD_MISSING': 'Pad without copper: a pad of the design is not in the files, so nothing could be soldered there. Look at the spot in Tools → Gerber viewer.',
   'FAB.FLOATING': 'Copper joined to nothing: it is made but carries no net. Remove it, or mark the plane floating if that is meant.',
   'FAB.HOLE_RING': "Thin ring: the hole has too little copper round it to be drilled safely. Raise the via pad or lower the via drill under Design rules (a pin: its footprint's pad), and export again.",
-  'FAB.VIA_IN_PAD_OPEN': "Via in a pad left open: solder runs down its hole, away from the joint. Fill and cap it (the layout's checks list it as DRC.VIA_IN_PAD_FILL) or move it out of the pad, and export again.",
+  'FAB.VIA_IN_PAD_OPEN': "Via in a pad left open (a hint): its hole draws some of the joint's solder. Fill and cap it (JLCPCB charges extra on 4 layers), leave it open (vias are tented and get no paste), or move it out of the pad; the layout's checks list it as DRC.VIA_IN_PAD_FILL.",
   'FAB.HOLE_COPPER': 'Copper near a hole: the drill may cut into it and join it to the hole. Give the hole more clearance there, or route again so the planes are cut round it.',
 };
 
@@ -28,7 +28,8 @@ export function fabExportWarning(check: BoardFilesCheck | null, unchecked: strin
   if (unchecked) return { lines: [`The files could not be checked (${unchecked}).`], advice: ['Nothing is known about their copper: look at them in Tools → Gerber viewer before you order.'] };
   // (one line per problem: a panel's copies of one as one)
   const ds = mergeFindings([], fabDiagnostics(check, b), panel ? b : undefined);
-  if (!ds.length) return null;
+  // (hints, such as a via left open in a pad, are listed when there is something else to ask about, but do not ask on their own)
+  if (!ds.some((d) => d.severity !== 'info')) return null;
   const lines = ds.slice(0, SHOWN).map((d) => `${d.code}${d.at && !panel ? ` at ${d.at.x}, ${d.at.y} mm` : ''}: ${d.message.replace(/^Production files: /, '')}`);
   if (ds.length > SHOWN) lines.push(`… and ${ds.length - SHOWN} more (the layout's checks list them all)`);
   const advice = [...new Set(ds.map((d) => d.code))].flatMap((c) => (ADVICE[c] ? [ADVICE[c]] : []));

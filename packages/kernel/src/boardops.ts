@@ -565,7 +565,8 @@ export function addVias(d: Design, op: Extract<EditOp, { op: 'add_vias' }>): OpR
   const nextId = () => {
     for (let i = 1; ; i++) if (!groups.some((g) => g.id === `V${i}`)) return `V${i}`;
   };
-  const sizes = { ...(op.drill_mm !== undefined ? { drill } : {}), ...(op.size_mm !== undefined ? { size } : {}) };
+  if (op.fill && op.kind !== 'pad') reject({ code: 'INVALID_OP', message: 'fill is for add_vias kind "pad" (thermal vias); fill a drawn via with draw_via or edit_copper fill.' });
+  const sizes = { ...(op.drill_mm !== undefined ? { drill } : {}), ...(op.size_mm !== undefined ? { size } : {}), ...(op.fill ? { fill: op.fill } : {}) };
   let group: ViaGroup;
   let what: string;
   if (op.kind === 'pad' || op.kind === 'drop') {

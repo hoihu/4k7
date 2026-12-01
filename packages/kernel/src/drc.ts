@@ -2,7 +2,7 @@
  * Copper design-rule check on exact geometry, independent of the router's grid: clearance
  * between tracks, vias and pads of different nets on the same layer.
  */
-import { cutoutDistance, insideBoard, padCapsule, roundPadDist } from '@4k7/schema';
+import { cutoutDistance, insideBoard, padCapsule, roundPadDist, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { idOf, neckReach, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
@@ -120,21 +120,22 @@ export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       }
     }
   }
-  // a via whose hole is in a pad wicks the joint's solder away unless it is filled and capped
+  // a via whose hole is in a pad wicks some of the joint's solder unless it is filled and capped: a
+  // hint, not an error, since vias stay open unless someone asks (docs/design/fab-rules.md, Via-in-pad)
   for (const v of b.vias) {
     if (v.fill || (focus && !focus.has(idOf(v) ?? ''))) continue;
     for (const part of b.parts) {
       const pad = part.pads.find((p) => viaHoleInPad(p, v));
       if (!pad) continue;
       const id = idOf(v);
-      viaIssues.push({ code: 'DRC.VIA_IN_PAD_FILL', severity: 'error', message: `Via ${id ? `${id} ` : ''}(${b.netNames[v.netId] ?? v.netId}) is in pad ${part.refdes}.${pad.number} but not filled and capped: solder runs down its hole, away from the joint. Fill it (draw_via fill: "filled-capped") or move it out of the pad.`, at: { x: v.x, y: v.y }, entities: [part.refdes, ...(id ? [id] : [])] });
+      viaIssues.push({ code: 'DRC.VIA_IN_PAD_FILL', severity: 'info', message: viaInPadOpen(`Via ${id ? `${id} ` : ''}(${b.netNames[v.netId] ?? v.netId})`, `pad ${part.refdes}.${pad.number}`), at: { x: v.x, y: v.y }, entities: [part.refdes, ...(id ? [id] : [])] });
       break;
     }
   }
-  // one finding per via: one whose hole is in a pad and not filled is that (its fix: fill it or move
-  // it), not also a via in the land pattern while vias in pads are off
-  const fill = new Set(viaIssues.filter((x) => x.code === 'DRC.VIA_IN_PAD_FILL').map((x) => `${x.at!.x},${x.at!.y}`));
-  const vias = viaIssues.filter((x) => x.code !== 'DRC.VIA_IN_PAD' || !fill.has(`${x.at!.x},${x.at!.y}`));
+  // one finding per via: while vias in pads are off, one in a land pattern is that error, not also
+  // the hint that it is open (the hint must not hide the error)
+  const off = new Set(viaIssues.filter((x) => x.code === 'DRC.VIA_IN_PAD').map((x) => `${x.at!.x},${x.at!.y}`));
+  const vias = viaIssues.filter((x) => x.code !== 'DRC.VIA_IN_PAD_FILL' || !off.has(`${x.at!.x},${x.at!.y}`));
   // what is close enough to look at: leftmost first, as the findings are listed
   const out: Diagnostic[] = [];
   const seen = new Set<string>();
