@@ -54,8 +54,8 @@ export function checkFiles(files: { name: string; content: string }[], design: N
 }
 
 /** The files to be exported, checked as checkFiles does and their plated holes measured against the fab's `limits` (one read). */
-export function checkExport(files: { name: string; content: string }[], design: NetDesign, limits: Partial<FabLimits>): Promise<BoardFilesCheck | null> {
-  return enqueue({ files, design, fresh: true, limits });
+export function checkExport(files: { name: string; content: string }[], design: NetDesign, limits: Partial<FabLimits>, latest?: string): Promise<BoardFilesCheck | null> {
+  return enqueue({ files, design, fresh: true, limits }, latest);
 }
 
 /** The board's own files, made in the worker as the export makes them, against the board; a later ask replaces one still waiting. */

@@ -2,7 +2,7 @@
  * The user's view: what they had on screen when they sent a message, so "improve this area" or
  * "the parts here" can be resolved without asking. Unlike an Optimize scope it restricts nothing.
  */
-import type { AreaViewInfo, BoardView, EnclosureViewInfo, GerberViewInfo, Rect, SheetView, ViewInfo } from '@4k7/schema';
+import type { AreaViewInfo, BoardView, Diagnostic, EnclosureViewInfo, GerberViewInfo, Rect, SheetView, ViewInfo } from '@4k7/schema';
 
 const inside = (r: Rect, b: Rect) => b.x >= r.x && b.y >= r.y && b.x + b.w <= r.x + r.w && b.y + b.h <= r.y + r.h;
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -86,6 +86,21 @@ function formatGerbers(v: GerberViewInfo): string {
     ...(v.focused ? [`the finding the user picked: ${v.focused}`] : []),
     '</view>',
   ].join('\n');
+}
+
+/**
+ * view_gerbers' lines for the files' findings past the netlist check's (the holes' rings and walls,
+ * the vias in pads left open), as Layout → Checks lists them (once per problem, a panel's once for
+ * all its copies): one line each, the first `max`. None without findings. See docs/design/fab-check.md.
+ */
+export function fileFindingLines(ds: Diagnostic[], max = 20): string[] {
+  if (!ds.length) return [];
+  const at = (d: Diagnostic) => (d.at ? ` at ${d.at.x.toFixed(2)}, ${d.at.y.toFixed(2)}` : '');
+  return [
+    `File check of the holes (${ds.length}; positions in board coordinates, y down from the top edge, as Layout → Checks gives them):`,
+    ...ds.slice(0, max).map((d) => `- ${d.code}${at(d)}: ${d.message.replace(/^Production files: /, '')}`),
+    ...(ds.length > max ? [`- and ${ds.length - max} more.`] : []),
+  ];
 }
 
 /** The <view> block of the design context. */

@@ -8,6 +8,7 @@ import {
   apiProvider,
   boardViewInfo,
   costUsd,
+  fileFindingLines,
   formatDesignContext,
   optimizePrompt,
   runKernelTool,
@@ -1301,6 +1302,7 @@ class AppState {
             content: [
               fabSetText(set),
               checkText,
+              ...fileFindingLines(gv.holeFindings),
               `Shown: ${shown.map((f) => f.layer.id).join(', ') || 'no layer'}${off.length ? ` (switched off: ${off.join(', ')})` : ''}${unknown.length ? `; not open: ${unknown.join(', ')}` : ''}; seen from ${gv.below ? 'below, mirrored left to right' : 'the top'}; x ${mm(frame.x)}–${mm(frame.x + frame.w)}, y ${mm(frame.y)}–${mm(frame.y + frame.h)} mm${height !== null ? ` (the files' coordinates, y up from the ${gv.source === 'panel' ? 'panel' : 'board'}'s bottom-left corner: ${gv.source === 'panel' ? 'panel' : 'board'} y = ${height} − file y)` : " (the files' coordinates, y up)"}.`,
               `Colours: ${colourLegend(shown)}.`,
             ].join('\n'),

@@ -35,8 +35,9 @@ says which pad touches which net's copper on which layer; at most three spots pe
 
 spiral2 (110 × 150 mm, four layers, 455 pads, 348 plated holes) takes about 0.4 s. The app runs it in a
 worker (`apps/web/src/lib/netcheck.worker.ts`): on the routed board for its checks (below), on every
-export (it asks before the download when the files have findings: below), in the Gerber viewer beside the files (each finding picks its
-layer, the holes and the outline, and rings the spot), and for the agent in `view_gerbers` and in
+export (it asks before the download when the files have findings: below), in the Gerber viewer beside the files (every finding ringed at its spot on the layers it names,
+its text in the status bar under the cursor; picking one shows its layers, the holes and the outline, and
+rings it larger), and for the agent in `view_gerbers` and in
 `<view>` (with the finding the user picked).
 
 Files opened in the viewer are held against the IPC-D-356 netlist among them, if there is one (as the
@@ -107,7 +108,15 @@ findings go through `mergeFindings` with the board: each is taken to its place o
 problem on several copies is one line, "(on all 4 copies)" or "(on copies 1, 3 of 4)". "Export
 anyway" downloads as before; "Cancel" (or Esc) downloads nothing. It warns, never refuses. No findings:
 no dialog, and the flash says the files join every net. The agent has no export; it sees the hole
-findings in `get_diagnostics` (above), not in `view_gerbers`' text.
+findings in `get_diagnostics` (above) and in `view_gerbers`' text (below).
+
+The Gerber viewer checks this board's files and its panel's the same way (`checkExport`, with the
+filled-vias list the export would write beside them): `fileMarks` (fabdiag.ts) gives every finding at
+its spot in the files with the layers it names, the netlist check's and the holes' (on a panel, one on
+each copy), and the viewer rings them all on the layers shown. `view_gerbers` adds one line per hole
+or via-in-pad finding after the netlist check's (code, spot in board coordinates, message; the first
+20), from `mergeFindings([], …)` as the export's dialog lists them: a panel's once, "(on all 4 copies)".
+Files the user opened get the netlist check only.
 
 ## The netlist file (`packages/fab/src/ipc356.ts`)
 
@@ -148,8 +157,8 @@ lines as comments. A build not released says `-dev` after the version.
 ## The ring round each plated hole (`packages/fab/src/filecheck.ts`)
 
 A CAM-style annular-ring check of the files (2026-11-30), beside the model's
-`DRC.FAB_VIA_RING`: in the board's checks as `FAB.HOLE_RING` / `FAB.HOLE_COPPER` (above); in the export's dialog (above); not in the
-viewer yet (nor in view_gerbers' text, which checks the files it shows with `checkFabSet` only). `checkHoleRings(set,
+`DRC.FAB_VIA_RING`: in the board's checks as `FAB.HOLE_RING` / `FAB.HOLE_COPPER` (above); in the export's dialog, the Gerber viewer and
+`view_gerbers`' text (above). `checkHoleRings(set,
 { viaRing, pthRing }, design?)` takes every plated hole of the drill files to every copper layer:
 
 - **RING**: the narrowest copper from the hole's wall outwards, 0 where the wall is not all in copper;

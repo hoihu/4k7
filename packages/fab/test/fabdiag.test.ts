@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
 import type { BoardView, Design, Diagnostic } from '@4k7/schema';
-import { checkBoardFiles, fabDiagnostics, mergeFindings } from '../src/index.ts';
+import { boardNetDesign, checkBoardFiles, checkExportFiles, fabDiagnostics, filledViaFiles, fileMarks, gerbers, mergeFindings, panelBoard } from '../src/index.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // The plated holes' ring and wall clearance of the board's own files as FAB.* warnings. See docs/design/fab-check.md.
@@ -109,5 +109,53 @@ describe('one message per problem in the layout\'s checks', () => {
     const p = buck();
     expect(ops(p, { op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel' }, { op: 'route' }).status).toBe('ok');
     same(p.board());
+  }, 240_000);
+});
+
+describe('the findings marked in the Gerber viewer', () => {
+  /** The check of the files the viewer opens (this board's or its panel's), made as gerberViewer.fromBoard makes it. */
+  const viewed = (b: BoardView, panel = false) => {
+    const files = panel ? [...gerbers(panelBoard(b, b.panel!), 'x-panel', b.panel), ...filledViaFiles(panelBoard(b, b.panel!), 'x-panel')] : [...gerbers(b, 'x'), ...filledViaFiles(b, 'x')];
+    return checkExportFiles(files, boardNetDesign(b, panel ? b.panel : undefined), b.fab?.limits ?? {});
+  };
+
+  it('marks a via\'s thin ring once, at the via in the files (y up), on the four layers it names', () => {
+    const b = thinVia();
+    expect(fileMarks(viewed(b), b)).toEqual([
+      {
+        code: 'FAB.HOLE_RING',
+        severity: 'warning',
+        text: 'the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm.',
+        at: { x: 21.8, y: b.outline.h - 3 },
+        layers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'],
+        area: [20.3, b.outline.h - 4.5, 23.3, b.outline.h - 1.5],
+      },
+    ]);
+  }, 120_000);
+
+  it('marks it on every copy of a panel, at the copy\'s via', () => {
+    const b = thinVia(true);
+    const marks = fileMarks(viewed(b, true), b);
+    const p = b.panel!;
+    expect(p.copies.length).toBeGreaterThan(1);
+    expect(marks.map((m) => m.code)).toEqual(p.copies.map(() => 'FAB.HOLE_RING'));
+    // the panel's files count y up from its bottom edge; a copy is moved by dx, dy (y down)
+    for (const c of p.copies) expect(marks.some((m) => Math.hypot(m.at.x - (21.8 + c.dx), m.at.y - (p.h - 3 - c.dy)) < 0.01), JSON.stringify(c)).toBe(true);
+  }, 120_000);
+
+  it('marks nothing on clean boards: 4 and 2 layers, a design of two boards, a panel', () => {
+    const b = jlc4().board();
+    expect(fileMarks(viewed(b), b)).toEqual([]);
+    const two = buck();
+    expect(ops(two, { op: 'route' }).status).toBe('ok');
+    expect(fileMarks(viewed(two.board()), two.board())).toEqual([]);
+    const k = twoBoards();
+    for (const { id, name } of k.boardList()) {
+      expect(ops(k, { op: 'route', board: name }).status).toBe('ok');
+      expect(fileMarks(viewed(k.board({}, id)), k.board({}, id)), id).toEqual([]);
+    }
+    const p = buck();
+    expect(ops(p, { op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel' }, { op: 'route' }).status).toBe('ok');
+    expect(fileMarks(viewed(p.board(), true), p.board())).toEqual([]);
   }, 240_000);
 });

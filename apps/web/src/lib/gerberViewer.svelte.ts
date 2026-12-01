@@ -2,9 +2,9 @@
  * The Gerber viewer's state (Tools): the production files open in it and how they are shown. The
  * viewer and the agent's view_gerbers share it, so the user sees what the agent looks at.
  */
-import { boardNetDesign, gerbers, ipcNetDesign, isIpc356, panelBoard, readFabFiles, readIpc356, unzip, type CopperCheck, type CopperFinding, type FabFileRead, type FabSet, type NetDesign } from '@4k7/fab';
-import type { BoardView, GerberViewInfo, Rect } from '@4k7/schema';
-import { checkFiles } from './netcheckClient.ts';
+import { boardNetDesign, fabDiagnostics, filledViaFiles, fileMarks, gerbers, ipcNetDesign, isIpc356, mergeFindings, panelBoard, readFabFiles, readIpc356, unzip, type CopperCheck, type CopperFinding, type FabFileRead, type FabSet, type FileMark, type NetDesign } from '@4k7/fab';
+import type { BoardView, Diagnostic, GerberViewInfo, Rect } from '@4k7/schema';
+import { checkExport, checkFiles } from './netcheckClient.ts';
 
 /** What is open: this board's production files, its panel's, or files the user opened. */
 export type GerberSource = 'board' | 'panel' | 'files';
@@ -45,8 +45,15 @@ class GerberViewer {
   against = $state<'board' | 'netlist' | null>(null);
   checkNote = $state('');
   checking = $state(false);
+  /**
+   * Every finding of the check at its spot in the files: the netlist check's and, in this board's
+   * files or its panel's, the plated holes' and the vias in pads (fileMarks).
+   */
+  marks = $state.raw<FileMark[]>([]);
+  /** Those of the holes and vias in pads as Layout → Checks lists them: once per problem, a panel's once for all copies. */
+  holeFindings = $state.raw<Diagnostic[]>([]);
   /** The finding shown on the canvas. */
-  focused = $state.raw<CopperFinding | null>(null);
+  focused = $state.raw<FileMark | null>(null);
   private checkRun = 0;
   private pending: Promise<void> = Promise.resolve();
 
@@ -59,7 +66,9 @@ class GerberViewer {
     this.open(readFabFiles(files), source, `${project} (${panel ? 'its panel' : 'this board'})`);
     this.madeFrom = b;
     this.boardHeight = panel && b.panel ? b.panel.h : b.outline.h;
-    this.runCheck(files, boardNetDesign(b, panel && b.panel ? b.panel : undefined), true, 'board');
+    // (checked as the export checks them: the holes against the fab's limits, the vias in pads against the filled list it writes)
+    const filled = filledViaFiles(panel && b.panel ? panelBoard(b, b.panel) : b, panel ? `${name}-panel` : name);
+    this.runCheck([...files, ...filled], boardNetDesign(b, panel && b.panel ? b.panel : undefined), true, 'board', { b, panel: panel && !!b.panel });
   }
 
   /** Files the user dropped or picked: Gerbers, drill files, zips of them; checked against the netlist among them, else against `board`. */
@@ -106,28 +115,30 @@ class GerberViewer {
 
   private noCheck(note: string) {
     this.checkRun++;
-    [this.check, this.against, this.checkNote, this.checking, this.focused] = [null, null, note, false, null];
+    [this.check, this.against, this.checkNote, this.checking, this.focused, this.marks, this.holeFindings] = [null, null, note, false, null, [], []];
   }
 
   /** Check the files in the worker; a check started later wins. `fresh`: just made from the design. */
-  private runCheck(files: { name: string; content: string }[], design: NetDesign, fresh: boolean, against: 'board' | 'netlist') {
+  private runCheck(files: { name: string; content: string }[], design: NetDesign, fresh: boolean, against: 'board' | 'netlist', of?: { b: BoardView; panel: boolean }) {
     const run = ++this.checkRun;
     this.checking = true;
-    this.pending = checkFiles(files, design, fresh, 'viewer')
+    this.pending = (of ? checkExport(files, design, of.b.fab?.limits ?? {}, 'viewer') : checkFiles(files, design, fresh, 'viewer'))
       .then(
         (c) => {
           if (run !== this.checkRun) return;
           this.focused = null;
           // another board's files (or in other coordinates): too few of the pads are where the board has them
           if (c && against === 'board' && !fresh && c.found < Math.max(1, c.total / 2)) {
-            [this.check, this.against] = [null, null];
+            [this.check, this.against, this.marks, this.holeFindings] = [null, null, [], []];
             this.checkNote = `Only ${c.found} of this board's ${c.total} pads are where these files have pads: they are another board's files, or in other coordinates, so they were not held against this board.`;
             return;
           }
           [this.check, this.against, this.checkNote] = [c, c ? against : null, c ? '' : 'No copper layers to check.'];
+          this.marks = fileMarks(c, of?.b);
+          this.holeFindings = c && of ? mergeFindings([], fabDiagnostics({ ...c, findings: [] }, of.b), of.panel ? of.b : undefined) : [];
         },
         (e: Error) => {
-          if (run === this.checkRun) [this.check, this.against, this.checkNote] = [null, null, `The netlist check failed: ${e.message}`];
+          if (run === this.checkRun) [this.check, this.against, this.checkNote, this.marks, this.holeFindings] = [null, null, `The netlist check failed: ${e.message}`, [], []];
         },
       )
       .finally(() => {
@@ -146,10 +157,10 @@ class GerberViewer {
   }
 
   /** Show a finding: its area, its layer with the holes and the outline (the layers' "all" brings back the rest). */
-  focus(f: CopperFinding | null) {
+  focus(f: FileMark | null) {
     this.focused = f;
     if (!f) return;
-    if (f.layer && this.set) this.hidden = Object.fromEntries(this.set.files.filter((x) => x.layer.id !== f.layer && x.layer.kind !== 'drill' && x.layer.kind !== 'outline').map((x) => [x.layer.id, true]));
+    if (f.layers.length && this.set) this.hidden = Object.fromEntries(this.set.files.filter((x) => !f.layers.includes(x.layer.id) && x.layer.kind !== 'drill' && x.layer.kind !== 'outline').map((x) => [x.layer.id, true]));
     this.show({ x: f.area[0], y: f.area[1], w: f.area[2] - f.area[0], h: f.area[3] - f.area[1] });
   }
 
@@ -187,7 +198,7 @@ class GerberViewer {
       below: this.below,
       layers: this.shown.map((f) => f.layer.id),
       hidden: this.set.files.filter((f) => this.hidden[f.layer.id]).map((f) => f.layer.id),
-      ...(this.check ? { check: checkLine(this.check, this.against) } : this.checkNote ? { check: this.checkNote } : {}),
+      ...(this.check ? { check: checkLine(this.check, this.against) + (this.holeFindings.length ? `; ${this.holeFindings.length} finding(s) of the plated holes or vias in pads (view_gerbers lists them)` : '') } : this.checkNote ? { check: this.checkNote } : {}),
       ...(this.focused ? { focused: this.focused.text } : {}),
     };
   }

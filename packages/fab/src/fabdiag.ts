@@ -5,7 +5,7 @@
  * positions in the board's coordinates. See docs/design/fab-check.md.
  */
 import type { BoardView, Diagnostic, FabLimits, Severity } from '@4k7/schema';
-import { readFabFiles, type FabSet } from './fabread.ts';
+import { readFabFiles, type Box, type FabSet } from './fabread.ts';
 import { gerbers, readFilledVias } from './gerber.ts';
 import { checkHoleClearance, checkHoleRings, checkViasInPads, type ClearanceFinding, type RingFinding, type ViaPadFinding } from './filecheck.ts';
 import { checkFabSet, type CopperCheck, type CopperFindingKind, type NetDesign } from './netcheck.ts';
@@ -75,6 +75,39 @@ export function fabDiagnostics(c: BoardFilesCheck | null, b: BoardView): Diagnos
       at: { x: r(f.x), y: r(b.outline.h - f.y) },
       source: 'the Gerber and drill files and the filled-vias list read back (docs/design/fab-check.md)',
     })));
+}
+
+/** A finding of the files at its spot in them (files' mm, y up), for the Gerber viewer: the layers it names (none: all). */
+export interface FileMark {
+  code: string;
+  severity: Severity;
+  text: string;
+  at: { x: number; y: number };
+  layers: string[];
+  /** An area round it to show. */
+  area: Box;
+}
+
+/**
+ * Every finding of a check of files as marks where the files have it: the netlist check's, and, with
+ * `b` (the board the files were made from, or whose panel), the holes' and the vias in pads, one per
+ * hole as fabDiagnostics gives them (on a panel, one on each copy). See docs/design/fab-check.md.
+ */
+export function fileMarks(c: BoardFilesCheck | null, b?: BoardView): FileMark[] {
+  if (!c) return [];
+  const marks: FileMark[] = c.findings.map((f) => ({ code: FAB_CODES[f.kind], severity: SEVERITY[f.kind], text: f.text, at: f.at, layers: f.layer ? [f.layer] : [], area: f.area }));
+  if (!b) return marks;
+  const near = (a: { x: number; y: number }, p: { x: number; y: number }) => Math.hypot(a.x - p.x, a.y - p.y) < 0.01;
+  for (const d of fabDiagnostics({ ...c, findings: [] }, b)) {
+    // (fabDiagnostics turned y with the board's height: turned back)
+    const at = { x: d.at!.x, y: Math.round((b.outline.h - d.at!.y) * 1000) / 1000 };
+    const of =
+      d.code === 'FAB.VIA_IN_PAD_OPEN'
+        ? (c.viasInPads ?? []).filter((f) => near(f, at)).flatMap((f) => f.layers)
+        : [...(c.rings ?? []), ...(c.holeCopper ?? [])].filter((f) => (f.code === 'HOLE_COPPER') === (d.code === 'FAB.HOLE_COPPER') && near(f, at)).map((f) => f.layer);
+    marks.push({ code: d.code, severity: d.severity, text: d.message.replace(/^Production files: /, ''), at, layers: [...new Set(of)], area: [at.x - 1.5, at.y - 1.5, at.x + 1.5, at.y + 1.5] });
+  }
+  return marks;
 }
 
 /**
