@@ -4,7 +4,7 @@
  * get_diagnostics carry what the files would build beside the DRC. One code per kind of finding;
  * positions in the board's coordinates. See docs/design/fab-check.md.
  */
-import type { BoardView, Diagnostic, FabLimits, Severity } from '@4k7/schema';
+import { viaInPadOpen, type BoardView, type Diagnostic, type FabLimits, type Severity } from '@4k7/schema';
 import { readFabFiles, type Box, type FabSet } from './fabread.ts';
 import { gerbers, readFilledVias } from './gerber.ts';
 import { checkHoleClearance, checkHoleRings, checkViasInPads, type ClearanceFinding, type RingFinding, type ViaPadFinding } from './filecheck.ts';
@@ -32,7 +32,7 @@ export function checkBoardFiles(b: BoardView): BoardFilesCheck | null {
 /**
  * Files read back (the board's, or its panel's as the export writes them): the netlist check and the
  * holes against the fab's limits, from one read. With `filled` (the filled-vias list), the vias in
- * pads not in it too; the board's own checks leave that to DRC.VIA_IN_PAD_FILL.
+ * pads not in it too (a hint: vias are open unless filled on purpose); the board's own checks leave that to DRC.VIA_IN_PAD_FILL.
  */
 export function checkFileSet(set: FabSet, design: NetDesign, l: Partial<FabLimits>, opts: { fresh?: boolean; filled?: { x: number; y: number }[] } = {}): BoardFilesCheck | null {
   const c = checkFabSet(set, design, opts);
@@ -69,8 +69,8 @@ export function fabDiagnostics(c: BoardFilesCheck | null, b: BoardView): Diagnos
     .concat(holeDiagnostics([...(c.rings ?? []), ...(c.holeCopper ?? [])], b))
     .concat((c.viasInPads ?? []).map((f) => ({
       code: 'FAB.VIA_IN_PAD_OPEN',
-      severity: 'warning',
-      message: `Production files: the via${f.net ? ` (${f.net})` : ''}: its ${Math.round(f.drill * 1000) / 1000} mm hole is in ${f.pad ? `pad ${f.pad}` : 'a pad'} (${f.layers.join(', ')}) but not in the filled-vias list, so the fab leaves it open.`,
+      severity: 'info',
+      message: `Production files: ${viaInPadOpen(`the via${f.net ? ` (${f.net})` : ''} with a ${Math.round(f.drill * 1000) / 1000} mm hole, not in the filled-vias list,`, `${f.pad ? `pad ${f.pad}` : 'a pad'} (${f.layers.join(', ')})`)}`,
       entities: [...(f.pad ? [f.pad] : []), ...(f.net ? [`net:${f.net}`] : [])],
       at: { x: r(f.x), y: r(b.outline.h - f.y) },
       source: 'the Gerber and drill files and the filled-vias list read back (docs/design/fab-check.md)',

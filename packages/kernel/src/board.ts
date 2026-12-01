@@ -925,7 +925,7 @@ export function planVias(groups: ViaGroup[], parts: BoardPart[], w: number, h: n
       }
       const xs = spread(pad.x - pad.w / 2 + size / 2, pad.x + pad.w / 2 - size / 2);
       const ys = spread(pad.y - pad.h / 2 + size / 2, pad.y + pad.h / 2 - size / 2);
-      for (const y of ys) for (const x of xs) out.fixed.push(via(x, y, { inPad: true, fill: 'filled-capped' }));
+      for (const y of ys) for (const x of xs) out.fixed.push(via(x, y, { inPad: true, ...(g.fill ? { fill: g.fill } : {}) }));
       entry(xs.length * ys.length);
     } else if (g.kind === 'points') {
       for (const [x, y] of g.points ?? []) out.fixed.push(via(x, y));

@@ -91,8 +91,8 @@ One message per problem (`mergeFindings`, where the layout's checks, the header'
 `get_diagnostics` put the two lists together): a `FAB.HOLE_RING` within 0.05 mm of a `DRC.FAB_VIA_RING`
 or `DRC.FAB_RING` in the list is left out (the DRC names the via or pin and its fix), and two `FAB.HOLE_*`
 of one code at one hole are one. `get_diagnostics` has no board DRC, so it keeps the file finding. In the
-DRC itself a via whose hole is in a pad and not filled is `DRC.VIA_IN_PAD_FILL` only, not also
-`DRC.VIA_IN_PAD` (its fix, fill or move, is the one that matters).
+DRC itself a via in a land pattern while vias in pads are off is `DRC.VIA_IN_PAD` only, not also the
+hint `DRC.VIA_IN_PAD_FILL` (vias are open unless filled on purpose; the hint must not hide that finding).
 
 ## At the export
 
@@ -100,8 +100,8 @@ Layout → Files' export (the board's zip, or the panel's) reads the files it is
 once, in the same worker: the netlist check and the holes' rings and walls against the board's fab
 profile, and the vias in pads against `<name>-filled-vias.txt` (`checkExportFiles`, `checkFileSet`; the
 export's files are stamped, a panel's in the panel's frame). A via in a pad's copper or mask opening
-that the list lacks is `FAB.VIA_IN_PAD_OPEN`, a warning (fab-rules.md, Via-in-pad). Any `FAB.*`
-finding (as `fabDiagnostics` gives them), or a check that failed to run, opens a dialog before the
+that the list lacks is `FAB.VIA_IN_PAD_OPEN`, an `info` hint (fab-rules.md, Via-in-pad). Any `FAB.*`
+finding but a hint (as `fabDiagnostics` gives them), or a check that failed to run, opens a dialog before the
 download (`apps/web/src/lib/fabExportWarning.ts`): one line per finding (code, spot in the board's
 coordinates except for a panel, the message; at most 20) and one line of advice per kind. A panel's
 findings go through `mergeFindings` with the board: each is taken to its place on the board, and a

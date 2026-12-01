@@ -853,7 +853,7 @@ export const DrawViaOp = z.object({
   net: netName,
   drill_mm: z.number().positive().optional().describe('Default the board\'s via drill'),
   size_mm: z.number().positive().optional().describe('Via pad diameter; default the board\'s via pad'),
-  fill: z.literal('filled-capped').optional().describe('Filled and capped: needed for a via inside a pad (DRC.VIA_IN_PAD_FILL)'),
+  fill: z.literal('filled-capped').optional().describe('Optional: fill and cap it (epoxy, POFV) so a via in a pad does not wick the solder. Only when the user asks: JLCPCB charges extra for it on 4 layers. Default open (tented, no paste)'),
 }).describe('Drawn copper: a through via at a spot, of one net: it joins that net\'s copper on every layer it touches (tracks ending on it, a plane or pour of the net it lies in). The effect gives its id (v…) and checks it at once like draw_track.');
 
 export const EditCopperOp = z.object({
@@ -867,7 +867,8 @@ export const EditCopperOp = z.object({
   layer: copperLayer.optional().describe('Tracks: move them to this layer (vias at their ends join the layers)'),
   drill_mm: z.number().positive().optional().describe('Vias: the new drill'),
   size_mm: z.number().positive().optional().describe('Vias: the new pad diameter'),
-}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, via size), keeping their ids, instead of erasing and drawing again. Checked at once like draw_track.');
+  fill: z.enum(['filled-capped', 'open']).optional().describe('Vias: filled-capped fills and caps them (epoxy, POFV: a via in a pad then does not wick the solder; JLCPCB charges extra on 4 layers), open takes that away. Only when the user asks'),
+}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, via size and fill), keeping their ids, instead of erasing and drawing again. Checked at once like draw_track.');
 
 export const TuneLengthOp = z.object({
   op: z.literal('tune_length'),
@@ -974,6 +975,7 @@ export const AddViasOp = z.object({
   pitch_mm: z.number().positive().optional().describe('Centre to centre (default: pad 1.0, grid 3.0, fence 2.0 mm); the datasheet\'s layout example gives it for thermal vias, a fence wants under a tenth of the wavelength'),
   drill_mm: z.number().positive().optional().describe('Drill (default the board\'s via drill)'),
   size_mm: z.number().positive().optional().describe('Via pad diameter (default the board\'s via pad)'),
+  fill: z.literal('filled-capped').optional().describe('pad: fill and cap the thermal vias (epoxy, POFV) so they do not wick the pad\'s solder. Only when the user asks: JLCPCB charges extra for it on 4 layers. Default open: tented on the mask, no paste on them (DRC.VIA_IN_PAD_FILL is a hint then)'),
 }).describe('Place vias on purpose, of one net: thermal vias in a pad, stitching over an area, a fence round one, or at given spots. pad, points and drop vias are copper from the start (the routing goes round them); grid and fence vias are laid by the route step where a via fits (no other net in the way, clear of pads) and joins the net\'s planes or pours on two layers or more. get_board lists each group (via_groups) with how many it got. Replaces nothing: remove_vias takes a group away.');
 
 export const RemoveViasOp = z.object({

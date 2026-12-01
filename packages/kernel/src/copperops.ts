@@ -605,10 +605,10 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   const vias = dc.vias.filter((v) => ids.includes(v.id));
   // (with move, bend bends what the move stretches, the tracks at a moved via too)
   const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined;
-  const forVias = op.drill_mm !== undefined || op.size_mm !== undefined;
-  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, drill_mm or size_mm.' });
+  const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined;
+  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, drill_mm, size_mm or fill.' });
   if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm and layer change tracks; ids names only vias.' });
-  if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm and size_mm change vias; ids names only tracks.' });
+  if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm and fill change vias; ids names only tracks.' });
   if (op.via && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time.' });
   const board = placedOf(d);
   if (op.layer) trackLayer(board, op.layer);
@@ -666,7 +666,14 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
     for (const t of tracks) t.layer = op.layer;
     did.push(`on ${op.layer}`);
   }
-  if (forVias) {
+  if (op.fill) {
+    for (const v of vias) {
+      if (op.fill === 'open') delete v.fill;
+      else v.fill = op.fill;
+    }
+    did.push(op.fill === 'open' ? 'vias open' : 'vias filled and capped');
+  }
+  if (op.drill_mm !== undefined || op.size_mm !== undefined) {
     for (const v of vias) {
       const drill = op.drill_mm ?? v.drill;
       const size = op.size_mm ?? Math.max(v.pad, drill + 0.2);

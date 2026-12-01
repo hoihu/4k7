@@ -54,13 +54,21 @@ Below `maskBridge` a house drops the web and the two pads share one opening, whi
 PCBWay publish 0.1 mm; Eurocircuits' classification does not, so its presets carry no `maskBridge` and nothing is
 checked (an imported profile can give `mask_bridge_mm`). A limit not published is left out, not guessed.
 
-**Via-in-pad** (2026-11-30). A via whose hole lies in a pad's copper wicks the joint's solder down
-its hole unless it is filled with epoxy and capped (IPC-4761 type VII; JLCPCB's "Epoxy Filled &
-Capped", POFV). Such vias carry `Via.fill: 'filled-capped'`: the thermal vias of `add_vias` kind pad
-and every via the router puts in a pad (`via_in_pad`, a tie on a pad) get it by themselves, `draw_via`
-takes it as `fill`. A via in a pad for any other reason (drawn there, a part moved onto it) is not
-changed: `DRC.VIA_IN_PAD_FILL` (an error) names the via, its net and the pad. JLCPCB's page allows
-holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range.
+**Via-in-pad** (2026-11-30; opt-in since 2026-12-01). A via whose hole lies in a pad's copper draws
+some of the joint's solder down its hole unless it is filled with epoxy and capped (IPC-4761 type VII;
+JLCPCB's "Epoxy Filled & Capped", POFV). Filling costs extra (JLCPCB charges for POFV on 4 layers),
+and small open vias in a thermal pad, tented on the bottom with no paste of their own, are a common
+and sound choice, so vias are open unless the user or the agent asks: `Via.fill: 'filled-capped'` is
+set by `draw_via` `fill`, by `edit_copper` `fill` on drawn vias (`open` takes it away), and by
+`add_vias` kind pad `fill` for the group's thermal vias (stored on the `ViaGroup`; the vias are
+recomputed from it). Nothing sets it by itself: neither `add_vias` kind pad nor the router (`via_in_pad`,
+a tie on a pad). From 2026-11-30 to 12-01 (never released) both did; a kind pad group saved then
+carries no `fill`, so its vias are open now (add it again with `fill` to keep them filled), while a `fill` already stored on drawn, laid
+or locked copper is kept as it is. An open via in a pad is `DRC.VIA_IN_PAD_FILL`, an `info` hint, not
+an error: it names the via, its net and the pad and the three ways on (fill and cap it, leave it open,
+move it out of the pad). The text is `viaInPadOpen` (packages/schema), shared with `FAB.VIA_IN_PAD_OPEN`.
+JLCPCB's page allows holes of 0.15–0.55 mm; the preset checks 0.2–0.5 mm as the safe range
+(`DRC.FAB_VIA_FILL`, an error, on filled vias only).
 
 The fab files ask for it (`packages/fab`): the fab notes get a VIAS IN PADS section (how many vias,
 their holes, JLCPCB's order option "Via Covering = Epoxy Filled & Capped") and a line under FOR
@@ -75,9 +83,11 @@ so the netlist is unchanged.
 
 The export's read-back (`checkExportFiles`, docs/design/fab-check.md) holds the files against the
 list: a via hole (a plated hole at no design pad) inside a pad's copper on an outer layer or in a
-mask opening (its own round pad aside), and not in the list, is `FAB.VIA_IN_PAD_OPEN` (a warning).
-It catches files edited after the export or a list left out of the upload; on the board itself
-`DRC.VIA_IN_PAD_FILL` says it first, so the board's own file checks leave it out.
+mask opening (its own round pad aside), and not in the list, is `FAB.VIA_IN_PAD_OPEN`, an `info` hint
+like `DRC.VIA_IN_PAD_FILL` with the same advice: it is listed in the export's dialog when something else
+opens it, but does not open it on its own. It catches files edited after the export or a list left out
+of the upload; on the board itself `DRC.VIA_IN_PAD_FILL` says it first, so the board's own file checks
+leave it out.
 
 ## Applying a profile
 

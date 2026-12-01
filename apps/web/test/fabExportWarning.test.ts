@@ -43,14 +43,18 @@ describe('the warning before the production files are exported', () => {
     expect(exportWarning(m.board(), true)?.lines).toEqual(['FAB.HOLE_RING: the via (+3V3): its 0.5 mm hole has a 0.025 mm copper ring on F.Cu, In1.Cu, In2.Cu, B.Cu; JLCPCB needs 0.05 mm (on all 4 copies).']);
   }, 120_000);
 
-  it('lists a via in a pad the files leave open, with what to do about it', () => {
+  it('lists a via in a pad the files leave open, with what to do about it, only beside another finding', () => {
     const k = jlc4();
     expect(ops(k, { op: 'set_copper_mode', mode: 'drawn', keep: true }).status).toBe('ok');
     const pad = k.board().parts.find((p) => p.refdes === 'C1')!.pads.find((q) => q.number === '1')!;
     expect(ops(k, { op: 'draw_via', at: [pad.x, pad.y], net: '+12V', drill_mm: 0.3, size_mm: 0.6 }).status).toBe('ok');
-    const w = exportWarning(k.board())!;
-    expect(w.lines).toContain(`FAB.VIA_IN_PAD_OPEN at ${pad.x}, ${pad.y} mm: the via (+12V): its 0.3 mm hole is in pad C1.1 (F.Cu, F.Mask) but not in the filled-vias list, so the fab leaves it open.`);
-    expect(w.advice).toContain('Via in a pad left open: solder runs down its hole, away from the joint. Fill and cap it (the layout\'s checks list it as DRC.VIA_IN_PAD_FILL) or move it out of the pad, and export again.');
+    // a hint: it does not ask on its own
+    expect(exportWarning(k.board())).toBeNull();
+    // listed, with what to do, when something else is asked about
+    const b = k.board();
+    const w = exportWarning({ ...b, fab: { ...b.fab!, limits: { ...b.fab!.limits, holeToCopperInner: 0.5 } } })!;
+    expect(w.lines.some((l) => l.startsWith(`FAB.VIA_IN_PAD_OPEN at ${pad.x}, ${pad.y} mm: the via (+12V) with a 0.3 mm hole, not in the filled-vias list, is open in pad C1.1 (F.Cu, F.Mask)`))).toBe(true);
+    expect(w.advice).toContain('Via in a pad left open (a hint): its hole draws some of the joint\'s solder. Fill and cap it (JLCPCB charges extra on 4 layers), leave it open (vias are tented and get no paste), or move it out of the pad; the layout\'s checks list it as DRC.VIA_IN_PAD_FILL.');
   }, 120_000);
 
   it('lists copper too near a via\'s wall on tight rules', () => {

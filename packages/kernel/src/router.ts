@@ -15,7 +15,7 @@
 import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
 import { neckReach, r3, segDist, segmentsOf } from './geom.ts';
 import { Heap } from './heap.ts';
-import { keptCopper, type KeptCopper, viaHoleInPad } from './keep.ts';
+import { keptCopper, type KeptCopper } from './keep.ts';
 import { routeLines } from './pairroute.ts';
 import { passDrops } from './routedrops.ts';
 import { type Conn, CORRIDOR, EDGE, G, HISTORY_STEP, inArea, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
@@ -351,12 +351,9 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     const nets = new Set(conns.map((c) => c.netId));
     if (input.drawn) r = { ...r, failed: openBetween(r.roots, r.failed) };
     const failedNets = new Set(r.failed.map((c) => c.netId));
-    // the router's vias in a pad (via_in_pad, ties on a pad) are filled and capped; drawn ones stay as drawn
-    const drawnAt = new Set((input.drawn?.vias ?? []).map((v) => `${v.netId}@${v.x},${v.y}`));
-    const filled = (v: Via): Via => (v.fill || drawnAt.has(`${v.netId}@${v.x},${v.y}`) || !pads.some((p) => viaHoleInPad(p, v)) ? v : { ...v, fill: 'filled-capped' });
     return {
       tracks: r.tracks,
-      vias: r.vias.map(filled),
+      vias: r.vias,
       zones: r.zones,
       connected: (netId, a, b) => {
         const ia = pads.indexOf(a);
