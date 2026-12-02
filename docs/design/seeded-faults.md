@@ -44,6 +44,11 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `regulator-input-over` | ESP32-C3 sensor | +5V fed 24 V, over the AMS1117's 15 V | `SEM.ABS_MAX` on U2.VIN | found |
 | `boot-pin-loaded` | RP2040 | 4.7k pull-down on QSPI_SS: USB boot on every reset | none | missed |
 | `mate-socket-reversed` | two-board stack | the LED board's socket J3 wired end for end | `ERC.MATE_MISMATCH` on J3 | found |
+| `decoupling-missing` | isolated RS-485 | the 10 µF bulk cap C4 on the logic supply removed | `SEM.DECOUPLING` on U1.VCC | found |
+| `regulator-outputs-shorted` | RP2040 | VREG_VOUT wired to +3V3 instead of +1V1, against the LDO | `ERC.OUTPUT_CONFLICT` on +3V3 | found |
+| `shutdown-pin-floating` | 5 A H-bridge | the second IR2104's SD input left unwired | `ERC.PIN_UNCONNECTED` on U2.SD | found |
+| `led-net-typo` | two-board stack | on the LED board, R4 on `LED_1` instead of `LED1` | `ERC.SINGLE_PIN_NET` on LED_1 | found |
+| `usb-dp-dm-swapped` | STM32 USB | D+ and D- swapped at the micro-USB connector J1 | none | missed |
 
 ## Adding a fault
 
