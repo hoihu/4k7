@@ -186,5 +186,72 @@
     "plant": [{ "op": "place", "board": "LED board", "ref": "D2", "x_mm": 9.1, "y_mm": 27.8, "lock": true }],
     "at": ["D2"],
     "expect": { "codes": ["DRC.OFF_BOARD"], "result": "found" }
+  },
+  {
+    "id": "ldo-too-hot",
+    "base": "esp32c3-sensor.json",
+    "description": "The board now runs from a 12 V adapter: the input capacitor was changed to a 25 V part, but the AMS1117 still drops 12 V to 3.3 V at 0.35 A, about 3 W in a SOT-223.",
+    "plant": [
+      { "op": "set_net", "net": "+5V", "voltage": 12 },
+      { "op": "set_param", "ref": "C1", "params": { "voltage": "25V" } }
+    ],
+    "at": ["U2"],
+    "expect": { "codes": ["SEM.LDO_DISSIPATION"], "result": "found" }
+  },
+  {
+    "id": "strap-io8-pulled-down",
+    "base": "esp32c3-sensor.json",
+    "description": "IO8's strapping resistor R4 goes to GND instead of 3.3 V: with the boot jumper fitted (IO9 low) the ESP32-C3 needs IO8 high, so it never enters download boot and cannot be flashed over serial.",
+    "plant": [
+      { "op": "disconnect", "pins": ["R4.1"] },
+      { "op": "connect", "pins": ["R4.1"], "net": "GND" }
+    ],
+    "at": ["U1.IO8", "net:IO8", "R4"],
+    "expect": { "codes": [], "result": "missed", "why": "no check knows which pins are read at boot or the level each needs" }
+  },
+  {
+    "id": "swd-header-rotated",
+    "base": "stm32-usb-swd.json",
+    "description": "The 10-pin SWD header J2 is wired rotated by 180 degrees (pin n carries pin 11-n's signal): VTref lands on nRESET's pin, and SWCLK on pin 7, the key pin that has no contact.",
+    "plant": [
+      { "op": "disconnect", "pins": ["J2.1", "J2.2", "J2.3", "J2.4", "J2.5", "J2.6", "J2.8", "J2.9", "J2.10"] },
+      { "op": "connect", "pins": ["J2.1"], "net": "NRST" },
+      { "op": "connect", "pins": ["J2.2", "J2.6", "J2.8"], "net": "GND" },
+      { "op": "connect", "pins": ["J2.5"], "net": "SWO" },
+      { "op": "connect", "pins": ["J2.7"], "net": "SWCLK" },
+      { "op": "connect", "pins": ["J2.9"], "net": "SWDIO" },
+      { "op": "connect", "pins": ["J2.10"], "net": "+3V3" },
+      { "op": "no_connect", "pins": ["J2.3", "J2.4"] }
+    ],
+    "at": ["J2"],
+    "expect": { "codes": ["ERC.NC_CONNECTED"], "result": "found" }
+  },
+  {
+    "id": "reset-button-off-header",
+    "base": "two-board-stack.json",
+    "description": "On the LED board, the push button SW1 was rewired to RESET to make it a reset button, but RESET has no pin on the J2/J3 header, so the button reaches nothing on the main board.",
+    "plant": [
+      { "op": "disconnect", "pins": ["SW1.1", "SW1.3"] },
+      { "op": "connect", "pins": ["SW1.1", "SW1.3"], "net": "RESET" }
+    ],
+    "at": ["net:RESET"],
+    "expect": { "codes": ["ERC.BOARD_CROSSING"], "result": "found" }
+  },
+  {
+    "id": "connector-at-edge",
+    "base": "buck-12v.json",
+    "description": "The board was fixed at 22 x 32 mm for its case and the output connector J2 locked at the bottom edge for the cable: its pads end 0.42 mm from the edge, under the 0.5 mm edge clearance.",
+    "layout": [
+      { "op": "set_board", "layers": 4 },
+      { "op": "set_fab_profile", "preset": "jlcpcb/4l-1oz" },
+      { "op": "set_net", "net": "+5V", "max_current": 0.8, "loads": [{ "pin": "J2.1", "amps": 0.8 }] },
+      { "op": "route" }
+    ],
+    "plant": [
+      { "op": "set_board", "width_mm": 22, "height_mm": 32 },
+      { "op": "place", "ref": "J2", "x_mm": 9.7, "y_mm": 29.46, "lock": true }
+    ],
+    "at": ["J2"],
+    "expect": { "codes": ["DRC.EDGE_CLEARANCE"], "result": "found" }
   }
 ]

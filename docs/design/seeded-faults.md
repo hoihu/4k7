@@ -56,6 +56,15 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `track-too-close` | 12 V buck, 4 layers, JLCPCB | FB track t14 bent 0.1 mm past R1's +5V and R2's GND pads | `DRC.CLEARANCE` on t14 | found |
 | `via-in-pad` | two-board stack, 4 layers | on the main board, a GND via in the ATtiny's GND pad U2.4 | `DRC.VIA_IN_PAD` on U2 | found |
 | `led-off-board` | two-board stack, 4 layers | on the LED board, D2 locked half off the bottom edge | `DRC.OFF_BOARD` on D2 | found |
+| `ldo-too-hot` | ESP32-C3 sensor | +5V fed 12 V (C1 made 25 V): the AMS1117 sheds 3 W in a SOT-223 | `SEM.LDO_DISSIPATION` on U2 | found |
+| `strap-io8-pulled-down` | ESP32-C3 sensor | IO8's strapping resistor R4 to GND: download boot fails with the boot jumper | none | missed |
+| `swd-header-rotated` | STM32 USB | the 10-pin SWD header J2 wired rotated 180° (pin n gets pin 11-n's net) | `ERC.NC_CONNECTED` on J2 (SWCLK on the key pin) | found |
+| `reset-button-off-header` | two-board stack | on the LED board, SW1 rewired to RESET, which no header pin carries | `ERC.BOARD_CROSSING` on RESET | found |
+| `connector-at-edge` | 12 V buck, 4 layers, JLCPCB | board fixed at 22 × 32 mm, J2 locked so its pads end 0.42 mm from the edge | `DRC.EDGE_CLEARANCE` on J2 | found |
+
+Totals: 17 found by a check, 3 missed (two boot straps, USB D+/D- swapped); 14 findings on the clean originals, all
+parts without a footprint (`XCHK.NOT_IN_BOM`, `DRC.NO_FOOTPRINT`). `swd-header-rotated` is caught only because SWCLK lands
+on the key pin; the header mirrored the other way (odd and even pins swapped) would be missed.
 
 Not planted: a via ring below the fab limit (JLCPCB 4-layer, a 0.5 mm drill in a 0.55 mm pad) is refused by
 `set_board`, `draw_via` and `add_vias` once a fab profile is set, so ops cannot plant it (`DRC.FAB_VIA_RING`
