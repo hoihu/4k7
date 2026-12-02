@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { Design, Diagnostic, EditOp } from '@4k7/schema';
-import { Kernel } from '@4k7/kernel';
+import { boardList, Kernel } from '@4k7/kernel';
 import type { EvalTask } from './run.ts';
 
 /** One entry of `eval/faults/faults.json`. */
@@ -14,6 +14,8 @@ export interface SeededFault {
   base: string;
   /** The fault in the user's words. */
   description: string;
+  /** Ops that lay out the base's board(s) first (set_board, set_fab_profile, route …), as their own transaction: the clean original is the base laid out. */
+  layout?: EditOp[];
   /** The ops that plant it, applied in one transaction on the solved base. */
   plant: EditOp[];
   /** The planted parts, pins or nets ("U3.SDA", "C1", "net:QSPI_SS"): a finding that names entities must name one of these (or a pin of a part). */
@@ -39,8 +41,11 @@ const json = <T>(url: URL) => JSON.parse(readFileSync(url, 'utf8')) as T;
 
 export const loadFaults = (): SeededFault[] => json<SeededFault[]>(faultsFile);
 
-/** A golden task's design with its scripted design_edit transactions applied: the clean original. */
-export function solvedBase(base: string): Kernel {
+/**
+ * A golden task's design with its scripted design_edit transactions applied, then `layout` if given: the
+ * clean original. Each board is then routed where it asks to be and its copper kept, as the app does.
+ */
+export function solvedBase(base: string, layout?: EditOp[]): Kernel {
   const task = json<EvalTask>(new URL(base, tasks));
   const kernel = new Kernel(task.design ? json<Design>(new URL(task.design, tasks)) : undefined);
   for (const turn of task.script ?? [])
@@ -49,17 +54,28 @@ export function solvedBase(base: string): Kernel {
       const r = kernel.transact(b.input);
       if (r.status === 'rejected') throw new Error(`${base}: its scripted solution was rejected`);
     }
+  if (layout) {
+    const r = kernel.transact({ summary: 'lay out the board', ops: layout });
+    if (r.status === 'rejected') throw new Error(`${base}: its layout was rejected: ${JSON.stringify(r.rejection)}`);
+    for (const { id } of boardList(kernel.draftDesign())) {
+      const copper = kernel.board({}, id).newCopper;
+      if (copper) kernel.keepCopper(copper);
+    }
+  }
   return kernel;
 }
 
-/** Open errors and warnings (not waived). */
-export const findings = (kernel: Kernel): Diagnostic[] => kernel.diagnostics().filter((d) => d.severity !== 'info' && !d.waivedBy);
+/** Open errors and warnings (not waived): the design's, and each board's own DRC (its shorts are in the design's already, as on the scorecard). */
+export const findings = (kernel: Kernel): Diagnostic[] => {
+  const own = boardList(kernel.draftDesign()).flatMap(({ id }) => kernel.board({}, id).diagnostics.filter((d) => d.code !== 'DRC.SHORT' && d.code !== 'DRC.CLEARANCE'));
+  return [...kernel.diagnostics(), ...own].filter((d) => d.severity !== 'info' && !d.waivedBy);
+};
 const key = (d: Diagnostic) => `${d.code}|${d.entities.join(',')}`;
 const names = (d: Diagnostic, at: string[]) =>
   !d.entities.length || d.entities.some((e) => at.some((a) => e === a || e.startsWith(`${a}.`) || e === `net:${a}`));
 
 export function scoreFault(fault: SeededFault): FaultScore {
-  const kernel = solvedBase(fault.base);
+  const kernel = solvedBase(fault.base, fault.layout);
   const before = new Set(findings(kernel).map(key));
   const r = kernel.transact({ summary: `plant ${fault.id}`, ops: fault.plant });
   if (r.status === 'rejected') throw new Error(`${fault.id}: planting was rejected: ${JSON.stringify(r)}`);
@@ -68,9 +84,14 @@ export function scoreFault(fault: SeededFault): FaultScore {
   return { id: fault.id, expected: fault.expect.codes, check: hit ? 'found' : 'missed', reviewer: 'not run', new_codes: [...new Set(fresh.map((d) => d.code))] };
 }
 
-/** Errors and warnings on each distinct clean base: findings a correct design should not have. */
+/** Errors and warnings on each distinct clean base (a base with a layout counts as another one): findings a correct design should not have. */
 export function cleanFindings(faults: SeededFault[]): { base: string; codes: string[] }[] {
-  return [...new Set(faults.map((f) => f.base))].map((base) => ({ base, codes: findings(solvedBase(base)).map((d) => `${d.code} ${d.entities.join(',')}`) }));
+  const bases = new Map<string, SeededFault>();
+  for (const f of faults) bases.set(`${f.base}|${JSON.stringify(f.layout ?? null)}`, bases.get(`${f.base}|${JSON.stringify(f.layout ?? null)}`) ?? f);
+  return [...bases.values()].map((f) => {
+    const kernel = solvedBase(f.base, f.layout);
+    return { base: f.layout ? `${f.base} laid out` : f.base, codes: findings(kernel).map((d) => `${d.code} ${d.entities.join(',')}`) };
+  });
 }
 
 /** The compact table `npm run eval:faults` prints. */

@@ -4,12 +4,14 @@ import { cleanFindings, faultTable, loadFaults, scoreFault } from '../eval/fault
 describe('seeded faults (docs/design/seeded-faults.md)', () => {
   const faults = loadFaults();
 
-  it('has ten faults, two of them on the second board of a two-board design', () => {
+  it('has fifteen faults, five on a laid-out board, four on a two-board design', () => {
     expect(faults.map((f) => f.id)).toEqual([
       'i2c-pullup-missing', 'cap-under-rated', 'regulator-input-over', 'boot-pin-loaded', 'mate-socket-reversed',
       'decoupling-missing', 'regulator-outputs-shorted', 'shutdown-pin-floating', 'led-net-typo', 'usb-dp-dm-swapped',
+      'track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board',
     ]);
-    for (const id of ['mate-socket-reversed', 'led-net-typo']) expect(faults.find((f) => f.id === id)!.base).toBe('two-board-stack.json');
+    for (const id of ['mate-socket-reversed', 'led-net-typo', 'via-in-pad', 'led-off-board']) expect(faults.find((f) => f.id === id)!.base).toBe('two-board-stack.json');
+    expect(faults.filter((f) => f.layout).map((f) => f.id)).toEqual(['track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board']);
   });
 
   for (const fault of faults) {
@@ -23,11 +25,14 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
 
   it('lists the findings on the clean originals, and prints the table', () => {
     const clean = cleanFindings(faults);
-    expect(clean.map((c) => c.base)).toEqual(['esp32c3-sensor.json', 'buck-12v.json', 'rp2040-qspi.json', 'two-board-stack.json', 'rs485-isolated.json', 'hbridge-5a.json', 'stm32-usb-swd.json']);
-    // parts of these bases without a footprint, so in no BOM: reported, counted, not failed on
-    expect(clean.flatMap((c) => c.codes)).toEqual([
-      'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U3', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1',
+    expect(clean.map((c) => c.base)).toEqual(['esp32c3-sensor.json', 'buck-12v.json', 'rp2040-qspi.json', 'two-board-stack.json', 'rs485-isolated.json', 'hbridge-5a.json', 'stm32-usb-swd.json',
+      'buck-12v.json laid out', 'two-board-stack.json laid out',
     ]);
-    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 8 of 10; by a reviewer: not run; missed: 2/);
+    // parts of these bases without a footprint, so in no BOM and not on the board: reported, counted, not failed on
+    expect(clean.flatMap((c) => c.codes)).toEqual([
+      'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U3', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT U3', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
+      'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
+    ]);
+    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 13 of 15; by a reviewer: not run; missed: 2/);
   });
 });
