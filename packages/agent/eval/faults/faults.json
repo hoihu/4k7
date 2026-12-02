@@ -1,0 +1,53 @@
+[
+  {
+    "id": "i2c-pullup-missing",
+    "base": "esp32c3-sensor.json",
+    "description": "The pull-up on the sensor's SDA line was left off.",
+    "plant": [{ "op": "remove", "ref": "R5" }],
+    "at": ["U3.SDA"],
+    "expect": { "codes": ["SEM.PULL"], "result": "found" }
+  },
+  {
+    "id": "cap-under-rated",
+    "base": "buck-12v.json",
+    "description": "The input capacitor on the 12 V rail is a 10 V part.",
+    "plant": [{ "op": "set_param", "ref": "C1", "params": { "voltage": "10V" } }],
+    "at": ["C1"],
+    "expect": { "codes": ["SEM.CAP_VOLTAGE"], "result": "found" }
+  },
+  {
+    "id": "regulator-input-over",
+    "base": "esp32c3-sensor.json",
+    "description": "The board is fed 24 V on J1, more than the LDO takes at its input.",
+    "plant": [{ "op": "set_net", "net": "+5V", "voltage": 24 }],
+    "at": ["U2.VIN"],
+    "expect": { "codes": ["SEM.ABS_MAX"], "result": "found" }
+  },
+  {
+    "id": "boot-pin-loaded",
+    "base": "rp2040-qspi.json",
+    "description": "A 4.7k pull-down on the flash's chip select (QSPI_SS) makes the RP2040 start in USB boot mode on every reset.",
+    "plant": [
+      { "op": "add_part", "part": "generic:R", "refdes": "R7", "params": { "resistance": "4.7k" } },
+      { "op": "connect", "pins": ["R7.1"], "net": "QSPI_SS" },
+      { "op": "connect", "pins": ["R7.2"], "net": "GND" }
+    ],
+    "at": ["U1.QSPI_SS", "net:QSPI_SS", "R7"],
+    "expect": { "codes": [], "result": "missed", "why": "no check knows which pins are read at boot" }
+  },
+  {
+    "id": "mate-socket-reversed",
+    "base": "two-board-stack.json",
+    "description": "The socket on the LED board is wired end for end: its pin 1 carries what the header's pin 6 does.",
+    "plant": [
+      { "op": "disconnect", "pins": ["J3.1", "J3.2", "J3.3", "J3.4", "J3.5", "J3.6"] },
+      { "op": "connect", "pins": ["J3.6"], "net": "+3V3" },
+      { "op": "connect", "pins": ["J3.5"], "net": "LED1" },
+      { "op": "connect", "pins": ["J3.4"], "net": "LED2" },
+      { "op": "connect", "pins": ["J3.3"], "net": "BTN" },
+      { "op": "connect", "pins": ["J3.1", "J3.2"], "net": "GND" }
+    ],
+    "at": ["J3"],
+    "expect": { "codes": ["ERC.MATE_MISMATCH"], "result": "found" }
+  }
+]
