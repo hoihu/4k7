@@ -13,6 +13,7 @@ which a correct design should not.
 | `id` | Short kebab-case name |
 | `base` | A golden task in `eval/tasks/` (`esp32c3-sensor.json`): the base is its design with its scripted solution applied |
 | `description` | The fault in the user's words |
+| `layout` | Optional: ops that lay the base's boards out first (`set_board`, `set_fab_profile`, `route` …), as their own transaction; each board is then routed and its copper kept, as the app does. The clean original is the base laid out, so findings the layout brings are not the fault's |
 | `plant` | The ops that plant it (`remove`, `set_param`, `set_net`, `connect` …), applied as one transaction on the solved base, as the agent would. Never edit a design's JSON by hand |
 | `at` | The parts, pins or nets planted (`U3.SDA`, `C1`, `net:QSPI_SS`); a part also covers its pins |
 | `expect.codes` | The finding codes that should catch it |
@@ -20,12 +21,13 @@ which a correct design should not.
 
 ## Score
 
-For each fault (`packages/agent/eval/faults.ts`): solve the base and list its open errors and warnings, plant
+For each fault (`packages/agent/eval/faults.ts`): solve the base (and lay it out), list its open errors and
+warnings (the design's and each board's own DRC, as on the scorecard), plant
 the fault, list them again. **Found by a check** when a new error or warning has one of `expect.codes` and,
 if it names entities, names one in `at`. Else **missed**. The reviewer column is `not run` until reviewers exist.
 The other new findings the fault brings are printed too, for reading, not scored.
 
-**Findings on the clean originals**: the errors and warnings on each distinct solved base, counted and
+**Findings on the clean originals**: the errors and warnings on each distinct solved base (a laid-out base is another one), counted and
 printed with their codes. Nothing fails on them; they are the false-alarm side of the score.
 
 ```sh
@@ -49,10 +51,21 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `shutdown-pin-floating` | 5 A H-bridge | the second IR2104's SD input left unwired | `ERC.PIN_UNCONNECTED` on U2.SD | found |
 | `led-net-typo` | two-board stack | on the LED board, R4 on `LED_1` instead of `LED1` | `ERC.SINGLE_PIN_NET` on LED_1 | found |
 | `usb-dp-dm-swapped` | STM32 USB | D+ and D- swapped at the micro-USB connector J1 | none | missed |
+| `track-too-narrow` | 12 V buck, 4 layers, JLCPCB | +5V (0.8 A stated) routed at 0.15 mm | `DRC.TRACK_CURRENT` on +5V | found |
+| `plane-split-cuts-vin` | 12 V buck, 4 layers, JLCPCB | In2.Cu split: +5V, +12V only on the left 9 mm, U1's VIN via outside it | `DRC.UNROUTED` on U1 | found |
+| `track-too-close` | 12 V buck, 4 layers, JLCPCB | FB track t14 bent 0.1 mm past R1's +5V and R2's GND pads | `DRC.CLEARANCE` on t14 | found |
+| `via-in-pad` | two-board stack, 4 layers | on the main board, a GND via in the ATtiny's GND pad U2.4 | `DRC.VIA_IN_PAD` on U2 | found |
+| `led-off-board` | two-board stack, 4 layers | on the LED board, D2 locked half off the bottom edge | `DRC.OFF_BOARD` on D2 | found |
+
+Not planted: a via ring below the fab limit (JLCPCB 4-layer, a 0.5 mm drill in a 0.55 mm pad) is refused by
+`set_board`, `draw_via` and `add_vias` once a fab profile is set, so ops cannot plant it (`DRC.FAB_VIA_RING`
+catches it in a design saved before). A stacking connector moved so the boards' connectors no longer line up:
+no check compares the mated connectors' positions yet.
 
 ## Adding a fault
 
-Pick a base whose solved design has the circuit, write the plant ops (try them with `npm run eval:faults`:
+Pick a base whose solved design has the circuit (for a layout fault, give the ops that lay it out in `layout`;
+drawn copper is planted after `set_copper_mode drawn`, which takes the router's copper over with ids t1, v1 …), write the plant ops (try them with `npm run eval:faults`:
 a rejected transaction throws), name the planted entities in `at`, and set `expect` to what the table shows.
 A fault no check finds stays `missed` with its `why`; adding the check is its own change. At least one fault
 stays on the second board of a design of several boards. Add its id to the list in the test.

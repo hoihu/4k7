@@ -99,5 +99,92 @@
     ],
     "at": ["J1", "U1.PA11", "U1.PA12"],
     "expect": { "codes": [], "result": "missed", "why": "no check compares a connector's D+/D- pins with the MCU's USB pins on the same nets" }
+  },
+  {
+    "id": "track-too-narrow",
+    "base": "buck-12v.json",
+    "description": "On the 4-layer JLCPCB board, the 5 V output's tracks were narrowed to 0.15 mm to squeeze the routing; they carry 0.8 A and need about 0.25 mm.",
+    "layout": [
+      { "op": "set_board", "layers": 4 },
+      { "op": "set_fab_profile", "preset": "jlcpcb/4l-1oz" },
+      { "op": "set_net", "net": "+5V", "max_current": 0.8, "loads": [{ "pin": "J2.1", "amps": 0.8 }] },
+      { "op": "route" }
+    ],
+    "plant": [
+      { "op": "set_net", "net": "+5V", "track_mm": 0.15 },
+      { "op": "route" }
+    ],
+    "at": ["net:+5V"],
+    "expect": { "codes": ["DRC.TRACK_CURRENT"], "result": "found" }
+  },
+  {
+    "id": "plane-split-cuts-vin",
+    "base": "buck-12v.json",
+    "description": "In2.Cu was split: +5V fills it and +12V keeps only the left 9 mm, so the converter's VIN via falls outside the +12V area and U1 gets no input.",
+    "layout": [
+      { "op": "set_board", "layers": 4 },
+      { "op": "set_fab_profile", "preset": "jlcpcb/4l-1oz" },
+      { "op": "set_net", "net": "+5V", "max_current": 0.8, "loads": [{ "pin": "J2.1", "amps": 0.8 }] },
+      { "op": "route" }
+    ],
+    "plant": [
+      { "op": "set_copper_mode", "mode": "drawn" },
+      { "op": "set_plane", "layer": "In2.Cu", "net": "+5V" },
+      { "op": "set_plane", "layer": "In2.Cu", "net": "+12V", "rect": { "x_mm": 0, "y_mm": 0, "width_mm": 9, "height_mm": 32 } }
+    ],
+    "at": ["U1", "net:+12V"],
+    "expect": { "codes": ["DRC.UNROUTED"], "result": "found" }
+  },
+  {
+    "id": "track-too-close",
+    "base": "buck-12v.json",
+    "description": "The feedback track between R1 and R2 was dragged down by hand and runs 0.1 mm from their +5V and GND pads, under the 0.2 mm clearance.",
+    "layout": [
+      { "op": "set_board", "layers": 4 },
+      { "op": "set_fab_profile", "preset": "jlcpcb/4l-1oz" },
+      { "op": "set_net", "net": "+5V", "max_current": 0.8, "loads": [{ "pin": "J2.1", "amps": 0.8 }] },
+      { "op": "route" }
+    ],
+    "plant": [
+      { "op": "set_copper_mode", "mode": "drawn" },
+      { "op": "edit_copper", "ids": ["t14"], "via": [[16.2, 16.4], [14.4, 16.4]] }
+    ],
+    "at": ["t14"],
+    "expect": { "codes": ["DRC.CLEARANCE"], "result": "found" }
+  },
+  {
+    "id": "via-in-pad",
+    "base": "two-board-stack.json",
+    "description": "On the main board, a GND via was dropped straight into the ATtiny's GND pad (pin 4), where vias in pads are off: an open via there wicks the solder.",
+    "layout": [
+      { "op": "set_board", "board": "Main", "layers": 4 },
+      { "op": "set_fab_profile", "board": "Main", "preset": "jlcpcb/4l-1oz" },
+      { "op": "route", "board": "Main" },
+      { "op": "set_board", "board": "LED board", "layers": 4, "width_mm": 18, "height_mm": 28 },
+      { "op": "set_fab_profile", "board": "LED board", "preset": "jlcpcb/4l-1oz" },
+      { "op": "route", "board": "LED board" }
+    ],
+    "plant": [
+      { "op": "set_copper_mode", "board": "Main", "mode": "drawn" },
+      { "op": "draw_via", "board": "Main", "at": [15.2, 13.71], "net": "GND" }
+    ],
+    "at": ["U2"],
+    "expect": { "codes": ["DRC.VIA_IN_PAD"], "result": "found" }
+  },
+  {
+    "id": "led-off-board",
+    "base": "two-board-stack.json",
+    "description": "On the LED board, D2 was pinned at the bottom edge to show through the case and now hangs half off the 18 x 28 mm board.",
+    "layout": [
+      { "op": "set_board", "board": "Main", "layers": 4 },
+      { "op": "set_fab_profile", "board": "Main", "preset": "jlcpcb/4l-1oz" },
+      { "op": "route", "board": "Main" },
+      { "op": "set_board", "board": "LED board", "layers": 4, "width_mm": 18, "height_mm": 28 },
+      { "op": "set_fab_profile", "board": "LED board", "preset": "jlcpcb/4l-1oz" },
+      { "op": "route", "board": "LED board" }
+    ],
+    "plant": [{ "op": "place", "board": "LED board", "ref": "D2", "x_mm": 9.1, "y_mm": 27.8, "lock": true }],
+    "at": ["D2"],
+    "expect": { "codes": ["DRC.OFF_BOARD"], "result": "found" }
   }
 ]
