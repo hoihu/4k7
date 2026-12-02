@@ -1,0 +1,141 @@
+{
+  "components": {},
+  "format": 2,
+  "ledger": {},
+  "name": "two-board-stack",
+  "nets": {},
+  "parts": {
+    "project:USBC-6P": {
+      "id": "project:USBC-6P",
+      "title": "USB-C receptacle, power only",
+      "description": "USB Type-C receptacle, 6 pins, power only (VBUS, GND, CC1, CC2), SMD",
+      "category": "connector",
+      "refPrefix": "J",
+      "pins": [
+        {
+          "number": "1",
+          "name": "GND",
+          "type": "pwr_in"
+        },
+        {
+          "number": "2",
+          "name": "VBUS",
+          "type": "pwr_in"
+        },
+        {
+          "number": "3",
+          "name": "CC1",
+          "type": "bidir"
+        },
+        {
+          "number": "4",
+          "name": "CC2",
+          "type": "bidir"
+        },
+        {
+          "number": "5",
+          "name": "SHELL",
+          "type": "passive"
+        }
+      ],
+      "params": {},
+      "provenance": {
+        "source": "datasheet"
+      }
+    },
+    "project:B3F-1000": {
+      "id": "project:B3F-1000",
+      "mpn": "B3F-1000",
+      "manufacturer": "Omron",
+      "title": "B3F-1000",
+      "description": "Tactile switch (push button), 6 x 6 mm, through-hole, 4.3 mm high, 1-50 mA at 3-24 VDC",
+      "category": "other",
+      "refPrefix": "SW",
+      "datasheet": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3f.pdf",
+      "pins": [
+        {
+          "number": "1",
+          "name": "1",
+          "type": "passive"
+        },
+        {
+          "number": "2",
+          "name": "2",
+          "type": "passive"
+        },
+        {
+          "number": "3",
+          "name": "3",
+          "type": "passive"
+        },
+        {
+          "number": "4",
+          "name": "4",
+          "type": "passive"
+        }
+      ],
+      "params": {},
+      "packageInfo": {
+        "name": "B3F-6x6",
+        "family": "other",
+        "pins": 4,
+        "body_mm": [
+          6,
+          6
+        ],
+        "height_mm": 4.3,
+        "page": 4,
+        "pads": [
+          {
+            "number": "4",
+            "x": -3.25,
+            "y": -2.25,
+            "w": 1.8,
+            "drill": 1.0
+          },
+          {
+            "number": "3",
+            "x": 3.25,
+            "y": -2.25,
+            "w": 1.8,
+            "drill": 1.0
+          },
+          {
+            "number": "2",
+            "x": -3.25,
+            "y": 2.25,
+            "w": 1.8,
+            "drill": 1.0
+          },
+          {
+            "number": "1",
+            "x": 3.25,
+            "y": 2.25,
+            "w": 1.8,
+            "drill": 1.0
+          }
+        ],
+        "pads_view": "top",
+        "mating": {
+          "face": "up"
+        }
+      },
+      "notes": [
+        "Pinout: B3F datasheet p. 4, Terminal Arrangement/Internal Connections (Top View) of the B3F-1000: 1 and 3 are joined inside, 2 and 4 are joined inside; the switch closes between the two pairs.",
+        "Pads: p. 4, PCB Processing Dimensions (Top View): four 1.0 mm holes, 6.5 mm by 4.5 mm. Rating p. 3: 1-50 mA, 3-24 VDC (resistive)."
+      ],
+      "provenance": {
+        "source": "datasheet"
+      }
+    }
+  },
+  "seq": 1,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "waivers": {}
+}
