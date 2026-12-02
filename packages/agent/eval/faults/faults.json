@@ -49,5 +49,55 @@
     ],
     "at": ["J3"],
     "expect": { "codes": ["ERC.MATE_MISMATCH"], "result": "found" }
+  },
+  {
+    "id": "decoupling-missing",
+    "base": "rs485-isolated.json",
+    "description": "The 10 uF bulk capacitor at the transceiver's logic supply (VCC) was left off; only the small ceramics remain.",
+    "plant": [{ "op": "remove", "ref": "C4" }],
+    "at": ["U1.VCC"],
+    "expect": { "codes": ["SEM.DECOUPLING"], "result": "found" }
+  },
+  {
+    "id": "regulator-outputs-shorted",
+    "base": "rp2040-qspi.json",
+    "description": "The RP2040's core regulator output (VREG_VOUT) is wired to the 3.3 V rail instead of +1V1, so it fights the LDO.",
+    "plant": [
+      { "op": "disconnect", "pins": ["U1.VREG_VOUT"] },
+      { "op": "connect", "pins": ["U1.VREG_VOUT"], "net": "+3V3" }
+    ],
+    "at": ["net:+3V3"],
+    "expect": { "codes": ["ERC.OUTPUT_CONFLICT"], "result": "found" }
+  },
+  {
+    "id": "shutdown-pin-floating",
+    "base": "hbridge-5a.json",
+    "description": "The second gate driver's shutdown input (U2.SD) was never wired to EN: it floats, so that half-bridge runs when it likes.",
+    "plant": [{ "op": "disconnect", "pins": ["U2.SD"] }],
+    "at": ["U2.SD"],
+    "expect": { "codes": ["ERC.PIN_UNCONNECTED"], "result": "found" }
+  },
+  {
+    "id": "led-net-typo",
+    "base": "two-board-stack.json",
+    "description": "On the LED board, R4 is connected to LED_1 instead of LED1: the name typo splits the net and the first LED never lights.",
+    "plant": [
+      { "op": "disconnect", "pins": ["R4.1"] },
+      { "op": "connect", "pins": ["R4.1"], "net": "LED_1" }
+    ],
+    "at": ["net:LED_1", "R4"],
+    "expect": { "codes": ["ERC.SINGLE_PIN_NET"], "result": "found" }
+  },
+  {
+    "id": "usb-dp-dm-swapped",
+    "base": "stm32-usb-swd.json",
+    "description": "D+ and D- are swapped at the micro-USB connector: the host never sees the device.",
+    "plant": [
+      { "op": "disconnect", "pins": ["J1.2", "J1.3"] },
+      { "op": "connect", "pins": ["J1.2"], "net": "USB_DP" },
+      { "op": "connect", "pins": ["J1.3"], "net": "USB_DM" }
+    ],
+    "at": ["J1", "U1.PA11", "U1.PA12"],
+    "expect": { "codes": [], "result": "missed", "why": "no check compares a connector's D+/D- pins with the MCU's USB pins on the same nets" }
   }
 ]
