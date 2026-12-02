@@ -360,10 +360,15 @@ TPS54331), `esp32c3-sensor` (an ESP32-C3-MINI-1 and an SHT40 as project parts, a
 motor and supply nets' `max_current` as the 5 A item) and `liion-charger-boost` (a USB-C receptacle, an MCP73831 and an
 MT3608 as project parts), `rs485-isolated` (an ADM2587E isolated transceiver with its own isolated 3.3 V as a project
 part, a jumper for the 120 Ω termination) and `rp2040-qspi` (an RP2040, a W25Q128JV and a 12 MHz crystal as project
-parts, wired as the RP2040 hardware design guide's minimal design). No verifier can tell that two nets stay apart, so the
-RS-485 brief's separate grounds are held only by its expected nets (`GND` and `GND_ISO`), not by a spec item. The STM32
-brief is also scripted without its SWD header, the power bank without its charger and the RP2040 board without its
-flash; each must fail on that item.
+parts, wired as the RP2040 hardware design guide's minimal design) and `two-board-stack` (a main board with a USB-C
+receptacle, the library's MCP1700 and ATtiny85, stacked 11 mm under an LED board with two LEDs and an Omron B3F-1000
+button as a project part, joined by a 1×6 header and socket). No verifier can tell that two nets stay apart, so the
+RS-485 brief's separate grounds are held only by its expected nets (`GND` and `GND_ISO`), not by a spec item. The
+two-board items name their board (`board` on a part verifier); that the boards are joined is held by `ERC.BOARD_CROSSING`
+and `ERC.MATE_MISMATCH` finding nothing while parts of the crossing nets are on both boards. No verifier reads a mate's
+stacking height, and on this design's automatic placement `ASM.COLLIDES` finds nothing even with the stack at 0.3 mm, so
+neither is an item. The STM32 brief is also scripted without its SWD header, the power bank without its charger, the RP2040 board
+without its flash and the stack without its mate; each must fail on that item.
 
 ## 10. Not in this step
 

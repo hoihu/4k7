@@ -69,7 +69,7 @@ describe('agent eval runner', () => {
 });
 
 describe('golden tasks', () => {
-  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json', 'opamp-frontend.json', 'hbridge-5a.json', 'liion-charger-boost.json', 'rs485-isolated.json', 'rp2040-qspi.json']) {
+  for (const file of ['led-current.json', 'second-led.json', 'power-input.json', 'buck-12v.json', 'esp32c3-sensor.json', 'stm32-usb-swd.json', 'opamp-frontend.json', 'hbridge-5a.json', 'liion-charger-boost.json', 'rs485-isolated.json', 'rp2040-qspi.json', 'two-board-stack.json']) {
     it(`${file} parses, its design loads clean, and its scripted solution scores ok`, async () => {
       const task = load<EvalTask>(file);
       expect(task.prompt.length).toBeGreaterThan(20);
@@ -129,6 +129,20 @@ describe('golden tasks', () => {
     expect(score.erc_errors).toBe(0);
     expect(score.spec_failures).toEqual(['spec: "A QSPI flash for the program" violated: no fitted ic matches "flash"']);
     expect(score.failures).toEqual(['no part U3', ...['SCLK', 'SD0', 'SD1', 'SD2', 'SD3'].map((n) => `no net QSPI_${n}`), ...score.spec_failures!]);
+  });
+
+  it('fails the two-board stack built without its mate, on the expected item, with the crossings it leaves', async () => {
+    const task = load<EvalTask>('two-board-stack.json');
+    const edit = task.script![0]![0]! as Extract<Block, { type: 'tool_use' }>;
+    const input = edit.input as { summary: string; ops: Record<string, unknown>[] };
+    const ops = input.ops.filter((op) => op.op !== 'mate' && !(op.op === 'specify' && String(op.text).includes('connector')));
+    const script = [[{ ...edit, input: { ...input, ops } }], ...task.script!.slice(1)];
+    const score = await runTask(load<Design>(task.design!), { ...task, script }, scriptedFor({ ...task, script }));
+    // the five nets on both boards cross through nothing: an ERC error each
+    expect(score.erc_errors).toBe(5);
+    expect(score.spec_failures).toHaveLength(1);
+    expect(score.spec_failures![0]).toMatch(/^spec: "The LED board plugged onto the main board, .*" violated: 5 ERC.BOARD_CROSSING findings, the first: \+3V3 has pins on "Main"/);
+    expect(score.failures).toEqual(['5 ERC error(s)', ...score.spec_failures!]);
   });
 
   it('fails a part whose value is not one the task accepts', async () => {

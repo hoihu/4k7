@@ -1,0 +1,75 @@
+{
+  "name": "two-board-stack",
+  "prompt": "Two boards in a stack. The main board takes 5 V from a USB-C receptacle, makes 3.3 V with an LDO and has a small MCU (an ATtiny85 is fine). A smaller LED board sits on top of it, 11 mm above, plugged in with a 6-pin 2.54 mm header on the main board and a socket on the underside of the LED board: two LEDs with their resistors and a push button. 3.3 V, GND, the two LED signals and the button cross the connector. The project has a USB-C part and the button (an Omron B3F-1000).",
+  "design": "two-board-stack.twd.json",
+  "expect": {
+    "parts": ["J1", "U1", "U2", "J2", "J3", "D1", "D2", "SW1"],
+    "nets": ["+5V", "+3V3", "GND", "LED1", "LED2", "BTN"],
+    "spec": [
+      { "text": "The main board takes 5 V from a USB-C receptacle and makes 3.3 V with an LDO", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"], "board": "Main" }, { "kind": "part", "category": "ic", "text": ["LDO"], "board": "Main" }, { "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }, { "kind": "measure", "of": "net.voltage", "net": "+3V3", "min": 3.135, "max": 3.465 }] },
+      { "text": "An LED board with two LEDs and a push button", "verify": [{ "kind": "part", "category": "led", "min": 2, "board": "LED board" }, { "kind": "part", "text": ["switch", "button"], "board": "LED board" }] },
+      { "text": "The LED board plugged onto the main board, with 3.3 V, GND, the LED signals and the button across the connector", "verify": [{ "kind": "part", "category": "connector", "board": "LED board" }, { "kind": "check", "code": "ERC.BOARD_CROSSING" }, { "kind": "check", "code": "ERC.MATE_MISMATCH" }] }
+    ]
+  },
+  "script": [
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "Main board with USB-C, 3.3 V LDO and ATtiny85, LED board with two LEDs and a button, stacked 11 mm on a 1x6 header and socket",
+          "ops": [
+            { "op": "specify", "text": "The main board takes 5 V from a USB-C receptacle and makes 3.3 V with an LDO", "quote": "The main board takes 5 V from a USB-C receptacle, makes 3.3 V with an LDO", "verify": [{ "kind": "part", "category": "connector", "pins": ["CC1", "CC2"], "board": "Main" }, { "kind": "part", "category": "ic", "text": ["LDO"], "board": "Main" }] },
+            { "op": "add_part", "part": "project:USBC-6P", "refdes": "J1" },
+            { "op": "add_part", "part": "microchip:MCP1700T-3302E/TT", "refdes": "U1" },
+            { "op": "add_part", "part": "microchip:ATTINY85-20SU", "refdes": "U2" },
+            { "op": "add_part", "part": "generic:CONN_1x6", "refdes": "J2" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R1", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R2", "params": { "resistance": "5.1k" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C1", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C2", "params": { "capacitance": "1uF", "voltage": "10V", "package": "0603" } },
+            { "op": "add_part", "part": "generic:C", "refdes": "C3", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+            { "op": "add_part", "part": "generic:R", "refdes": "R3", "params": { "resistance": "10k" } },
+            { "op": "add_sheet", "name": "LED" },
+            { "op": "add_part", "part": "generic:CONN_1x6", "refdes": "J3", "sheet": "LED" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R4", "params": { "resistance": "330" }, "sheet": "LED" },
+            { "op": "add_part", "part": "generic:R", "refdes": "R5", "params": { "resistance": "330" }, "sheet": "LED" },
+            { "op": "add_part", "part": "generic:LED", "refdes": "D1", "params": { "color": "red" }, "sheet": "LED" },
+            { "op": "add_part", "part": "generic:LED", "refdes": "D2", "params": { "color": "red" }, "sheet": "LED" },
+            { "op": "add_part", "part": "project:B3F-1000", "refdes": "SW1", "sheet": "LED" },
+            { "op": "connect", "pins": ["J1.VBUS", "U1.VIN", "C1.1"], "net": "+5V" },
+            { "op": "connect", "pins": ["J1.CC1", "R1.1"], "net": "CC1" },
+            { "op": "connect", "pins": ["J1.CC2", "R2.1"], "net": "CC2" },
+            { "op": "connect", "pins": ["U1.VOUT", "C2.1", "U2.VCC", "C3.1", "R3.1", "J2.1", "J3.1"], "net": "+3V3" },
+            { "op": "connect", "pins": ["U2.PB5/RESET", "R3.2"], "net": "RESET" },
+            { "op": "connect", "pins": ["U2.PB0", "J2.2", "J3.2", "R4.1"], "net": "LED1" },
+            { "op": "connect", "pins": ["U2.PB1", "J2.3", "J3.3", "R5.1"], "net": "LED2" },
+            { "op": "connect", "pins": ["U2.PB2", "J2.4", "J3.4", "SW1.1", "SW1.3"], "net": "BTN" },
+            { "op": "connect", "pins": ["R4.2", "D1.A"], "net": "LED1_A" },
+            { "op": "connect", "pins": ["R5.2", "D2.A"], "net": "LED2_A" },
+            { "op": "connect", "pins": ["J1.GND", "J1.SHELL", "R1.2", "R2.2", "C1.2", "U1.GND", "C2.2", "U2.GND", "C3.2", "J2.5", "J2.6", "J3.5", "J3.6", "D1.K", "D2.K", "SW1.2", "SW1.4"], "net": "GND" },
+            { "op": "no_connect", "pins": ["U2.PB3", "U2.PB4"] },
+            { "op": "set_net", "net": "+5V", "external": true, "voltage": 5 },
+            { "op": "set_net", "net": "+3V3", "voltage": 3.3 },
+            { "op": "add_board", "name": "LED board", "sheets": ["LED"] },
+            { "op": "constrain", "kind": "layer", "a": "J3", "value": "bottom" },
+            { "op": "mate", "a": "J2", "b": "J3", "kind": "stack", "height_mm": 11 },
+            { "op": "constrain", "kind": "arrangement", "a": "R3", "value": "up" },
+            {
+              "op": "describe",
+              "blocks": [
+                { "title": "USB-C 5 V in and 3.3 V", "refs": ["J1", "R1", "R2", "C1", "U1", "C2"] },
+                { "title": "MCU and stack header", "refs": ["U2", "C3", "R3", "J2"] },
+                { "title": "LEDs and button", "refs": ["J3", "R4", "D1", "R5", "D2", "SW1"] }
+              ]
+            },
+            { "op": "specify", "text": "An LED board with two LEDs and a push button", "quote": "A smaller LED board sits on top of it", "verify": [{ "kind": "part", "category": "led", "min": 2, "board": "LED board" }, { "kind": "part", "text": ["switch", "button"], "board": "LED board" }] },
+            { "op": "specify", "text": "The LED board plugged onto the main board, with 3.3 V, GND, the LED signals and the button across the connector", "quote": "3.3 V, GND, the two LED signals and the button cross the connector", "verify": [{ "kind": "part", "category": "connector", "board": "LED board" }, { "kind": "check", "code": "ERC.BOARD_CROSSING" }, { "kind": "check", "code": "ERC.MATE_MISMATCH" }] }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "Main board: J1 USB-C with 5.1 kΩ on CC1 and CC2 brings in 5 V; U1 MCP1700 (3.3 V, 250 mA) with 1 µF in and out; U2 ATtiny85 on 3.3 V with 100 nF at VCC and R3 10 kΩ pulling RESET up. PB0 and PB1 drive the LEDs (high: on), PB2 reads the button (use the internal pull-up; pressed reads low). J2, a 1×6 2.54 mm header, carries 3.3 V (pin 1), LED1, LED2, BTN (pins 2–4) and GND (pins 5, 6). LED board: J3, the matching 1×6 socket, on its underside, stacked 11 mm above the main board; D1 and D2 through R4 and R5 330 Ω, about (3.3 − 2.0) V / 330 Ω ≈ 4 mA each, well inside the ATtiny's 40 mA per pin; SW1 Omron B3F-1000 between BTN and GND (pins 1 and 3 on one side, 2 and 4 on the other, datasheet p. 4)." }]
+  ]
+}
