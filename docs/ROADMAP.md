@@ -117,7 +117,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 | Q3 | **Model table.** The briefs run by hand through `eval:mcp` for each agent and model; spec items verified, errors, turns, tokens and cost in a table on the site | The table exists for the four coding agents and is rerun for a release | M | Q2 | open |
 | Q4 | **Router benchmark.** Fixed, placed boards (the project's own and public ones); connections routed, vias, length, time. The same inputs through tscircuit's autorouter as a reference | A number per release in `packages/kernel/bench`, and the comparison S3 is decided on | M | | open |
 | Q5 | **Board log.** `docs/boards.md`: every fabricated board, the version it came from, what went wrong, and the check that catches it now. spiral2 is the first entry | The file exists and number 2 of §1 is read from it | S | | open |
-| Q6 | **Seeded faults.** Twenty designs with one planted fault each (a strapping pin loaded at boot, a pull-up missing, a capacitor under-rated, a mirrored connector, a regulator outside its input range) | A score per release: found by a check, found by a reviewer, missed; and how many findings on the clean originals were wrong | M | | open |
+| Q6 | **Seeded faults.** Twenty designs with one planted fault each (a strapping pin loaded at boot, a pull-up missing, a capacitor under-rated, a mirrored connector, a regulator outside its input range) | A score per release: found by a check, found by a reviewer, missed; and how many findings on the clean originals were wrong | M | | in progress (5 of 20; checks only, reviewers not scored): [seeded faults](design/seeded-faults.md) |
 
 ### A. Agent ([agent-workflows](design/agent-workflows.md))
 

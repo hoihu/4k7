@@ -156,7 +156,8 @@ left without an answer ends the run not ok. `expect.values` checks a part's valu
 `expect.spec` is the brief's own spec items (`{ text, verify }`, as `specify` takes them), evaluated by the
 kernel's verifiers on the design the run left, whatever spec the agent wrote: each one not verified is in the
 score's `spec_failures` and `failures`. A design with a spec scores `spec_written` (`{ items, verified, assumed }`).
-See [spec](design/spec.md) §9.
+See [spec](design/spec.md) §9. The **seeded faults** (`npm run eval:faults`) plant one fault each in a golden design and score whether a
+check finds it: see [seeded faults](design/seeded-faults.md).
 
 The **golden tasks** (`led-current`, `second-led`, `power-input`, and the spec's `usbc-led`, `open-voltage`, `weaken-spec` in `eval/tasks/`) are for real agents; each also
 carries a script that solves it, so `npm test` checks without a model that the task loads and its checks can be met.

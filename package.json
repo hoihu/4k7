@@ -47,6 +47,7 @@
     "check:codex": "node scripts/check-codex.mjs",
     "eval": "node --experimental-transform-types --no-warnings packages/agent/eval/cli.ts",
     "eval:mcp": "node --experimental-transform-types --no-warnings packages/agent/eval/mcp-cli.ts",
+    "eval:faults": "node --experimental-transform-types --no-warnings packages/agent/eval/faults-cli.ts",
     "changelog": "node scripts/changelog.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
