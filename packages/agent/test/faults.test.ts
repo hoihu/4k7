@@ -34,6 +34,6 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
       'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U3', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT U3', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
       'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
     ]);
-    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 17 of 20; by a reviewer: not run; missed: 3/);
+    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 19 of 20; by a reviewer: not run; missed: 1/);
   });
 });

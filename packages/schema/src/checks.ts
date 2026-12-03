@@ -148,6 +148,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'SCH.TEXT_OVERLAP': {},
   // SEM
   'SEM.ABS_MAX': { unknownWhen: ['SEM.VOLTAGE_UNKNOWN'] },
+  'SEM.BOOT_STRAP': {},
   'SEM.CAP_DERATING': { unknownWhen: ['SEM.VOLTAGE_UNKNOWN', 'SEM.RATING_MISSING'] },
   'SEM.CAP_VOLTAGE': { unknownWhen: ['SEM.VOLTAGE_UNKNOWN', 'SEM.RATING_MISSING'] },
   'SEM.DECOUPLING': {},

@@ -79,7 +79,7 @@ After every changeset the kernel runs **incremental checks** and returns machine
 | Layer | Examples |
 |---|---|
 | ERC (electrical) | unconnected inputs, output–output conflicts, power pins without source, missing ground |
-| Semantic ERC | missing decoupling per datasheet, capacitor voltage rating < 1.5 × net voltage, a linear regulator dissipating more than its package sheds (`SEM.LDO_DISSIPATION`), polarised part reversed, open-drain without pull-up, I²C address clash, missing ESD on connector |
+| Semantic ERC | missing decoupling per datasheet, capacitor voltage rating < 1.5 × net voltage, a linear regulator dissipating more than its package sheds (`SEM.LDO_DISSIPATION`), an MCU's boot strapping pin pulled to the level that breaks a normal boot (`SEM.BOOT_STRAP`: RP2040 QSPI_SS, ESP32-C3 IO8/IO9, STM32 BOOT0), polarised part reversed, open-drain without pull-up, I²C address clash, missing ESD on connector |
 | Part integrity | symbol pin ↔ footprint pad mapping, pin count, package mismatch |
 | DRC (physical) | clearance, width, annular ring, drill, courtyard overlap, silkscreen over pads, board-edge clearance |
 | Signal rules | diff-pair skew, length matching, impedance per stack-up, return-path discontinuities |
