@@ -33,7 +33,7 @@
       { "op": "connect", "pins": ["R7.2"], "net": "GND" }
     ],
     "at": ["U1.QSPI_SS", "net:QSPI_SS", "R7"],
-    "expect": { "codes": [], "result": "missed", "why": "no check knows which pins are read at boot" }
+    "expect": { "codes": ["SEM.BOOT_STRAP"], "result": "found" }
   },
   {
     "id": "mate-socket-reversed",
@@ -207,7 +207,7 @@
       { "op": "connect", "pins": ["R4.1"], "net": "GND" }
     ],
     "at": ["U1.IO8", "net:IO8", "R4"],
-    "expect": { "codes": [], "result": "missed", "why": "no check knows which pins are read at boot or the level each needs" }
+    "expect": { "codes": ["SEM.BOOT_STRAP"], "result": "found" }
   },
   {
     "id": "swd-header-rotated",

@@ -40,6 +40,7 @@ export function runChecks(d: Design, placement?: SchematicView['constraintStatus
   netChecks(ctx);
   powerChecks(ctx);
   requirementChecks(ctx);
+  strapChecks(ctx);
   ratingChecks(ctx);
   ldoChecks(ctx);
   pinCurrentChecks(ctx);
@@ -253,6 +254,70 @@ function requirementChecks(ctx: Ctx) {
           push(ctx, 'warning', 'SEM.PULL', [`${c.refdes}.${r.pin}`],
             `${c.refdes}.${r.pin} should have a pull-${r.direction} resistor${r.note ? ` (${r.note})` : ''}.`, { source: src });
         }
+      }
+    }
+  }
+}
+
+/* ---------------------------- boot / strap pins ---------------------------- */
+
+/**
+ * Pins an MCU reads at reset to choose how it boots, and the level a normal boot needs there. Found by
+ * the part number's start (the card's mpn, else its id's name) and the pin's name as the datasheet gives
+ * it. `at`: the fraction of the rail the pin reads high above (level high) or low below (level low).
+ */
+const STRAPS: { mpn: RegExp; pins: string[]; level: 'high' | 'low'; at: number; why: string }[] = [
+  { mpn: /^RP2040/i, pins: ['QSPI_SS'], level: 'high', at: 0.6, why: 'low at reset, the RP2040 starts its USB bootloader (BOOTSEL) instead of the flash' },
+  { mpn: /^ESP32-C3/i, pins: ['IO8', 'GPIO8'], level: 'high', at: 0.75, why: 'the ESP32-C3 needs it high to enter serial download boot (with IO9 low)' },
+  { mpn: /^ESP32-C3/i, pins: ['IO9', 'GPIO9'], level: 'high', at: 0.75, why: 'low at reset, the ESP32-C3 enters download boot instead of running the flash; pull it low with a boot button only' },
+  { mpn: /^STM32/i, pins: ['BOOT0'], level: 'low', at: 0.3, why: 'high at reset, the STM32 starts its system bootloader instead of the flash' },
+];
+
+/**
+ * SEM.BOOT_STRAP: a strapping pin whose resistors (to ground and to rails of known voltage, fitted
+ * ones only) or own net hold it at the level that breaks a normal boot. A button or jumper to ground
+ * is no pull, and a pin with no pull keeps its internal default. See docs/design/seeded-faults.md.
+ */
+function strapChecks(ctx: Ctx) {
+  const { d } = ctx;
+  for (const c of componentsSorted(d)) {
+    const card = cardOf(d, c.part);
+    const mpn = card?.mpn ?? card?.id.split(':')[1] ?? '';
+    for (const s of STRAPS.filter((x) => x.mpn.test(mpn))) {
+      for (const pin of card!.pins.filter((p) => s.pins.includes(p.name))) {
+        const net = d.nets[c.pins[pin.number] ?? ''];
+        if (!net) continue;
+        let v: number | undefined;
+        let rail = 0;
+        const wrong: string[] = [];
+        if (isGroundNet(net) || isPowerNet(net)) {
+          v = rail = netVoltage(net) ?? NaN;
+        } else {
+          // the pin's level from its pulls: Σ(V/R) / Σ(1/R)
+          let g = 0;
+          let gv = 0;
+          for (const x of componentsSorted(d)) {
+            const xc = cardOf(d, x.part);
+            if (xc?.category !== 'resistor' || xc.pins.length !== 2 || x.dnp) continue;
+            const [a, b] = twoPinNets(d, x, xc);
+            const other = d.nets[a === net.id ? b ?? '' : b === net.id ? a ?? '' : ''];
+            if (!other || !(isGroundNet(other) || isPowerNet(other))) continue;
+            const ohms = parseAs(x.params.resistance, 'Ω');
+            const ov = netVoltage(other);
+            if (!ohms || ov === undefined) { g = NaN; break; } // a pull we cannot weigh: no judgement
+            g += 1 / ohms;
+            gv += ov / ohms;
+            rail = Math.max(rail, ov);
+            if ((s.level === 'high') === (ov === 0)) wrong.push(x.refdes);
+          }
+          if (g > 0) v = gv / g;
+        }
+        if (v === undefined || !Number.isFinite(v)) continue;
+        const bad = s.level === 'high' ? !(rail > 0 && v >= s.at * rail) : rail > 0 && v > s.at * rail;
+        if (!bad) continue;
+        const pulled = wrong.length ? ` by ${wrong.join(', ')} (${+v.toFixed(2)} V${rail > 0 ? ` of ${rail} V` : ''})` : ` (on ${net.name})`;
+        push(ctx, 'warning', 'SEM.BOOT_STRAP', [pinRef(c, pin), ...wrong],
+          `${pinRef(c, pin)} is a strapping pin held ${s.level === 'high' ? 'low' : 'high'}${pulled}: ${s.why}.`, { source: card!.id });
       }
     }
   }

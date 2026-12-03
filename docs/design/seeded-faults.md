@@ -44,7 +44,7 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `i2c-pullup-missing` | ESP32-C3 sensor | the SDA pull-up R5 removed | `SEM.PULL` on U3.SDA | found |
 | `cap-under-rated` | 12 V buck | input cap C1 rated 10 V | `SEM.CAP_VOLTAGE` | found |
 | `regulator-input-over` | ESP32-C3 sensor | +5V fed 24 V, over the AMS1117's 15 V | `SEM.ABS_MAX` on U2.VIN | found |
-| `boot-pin-loaded` | RP2040 | 4.7k pull-down on QSPI_SS: USB boot on every reset | none | missed |
+| `boot-pin-loaded` | RP2040 | 4.7k pull-down on QSPI_SS: USB boot on every reset | `SEM.BOOT_STRAP` on U1.QSPI_SS | found |
 | `mate-socket-reversed` | two-board stack | the LED board's socket J3 wired end for end | `ERC.MATE_MISMATCH` on J3 | found |
 | `decoupling-missing` | isolated RS-485 | the 10 µF bulk cap C4 on the logic supply removed | `SEM.DECOUPLING` on U1.VCC | found |
 | `regulator-outputs-shorted` | RP2040 | VREG_VOUT wired to +3V3 instead of +1V1, against the LDO | `ERC.OUTPUT_CONFLICT` on +3V3 | found |
@@ -57,12 +57,12 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `via-in-pad` | two-board stack, 4 layers | on the main board, a GND via in the ATtiny's GND pad U2.4 | `DRC.VIA_IN_PAD` on U2 | found |
 | `led-off-board` | two-board stack, 4 layers | on the LED board, D2 locked half off the bottom edge | `DRC.OFF_BOARD` on D2 | found |
 | `ldo-too-hot` | ESP32-C3 sensor | +5V fed 12 V (C1 made 25 V): the AMS1117 sheds 3 W in a SOT-223 | `SEM.LDO_DISSIPATION` on U2 | found |
-| `strap-io8-pulled-down` | ESP32-C3 sensor | IO8's strapping resistor R4 to GND: download boot fails with the boot jumper | none | missed |
+| `strap-io8-pulled-down` | ESP32-C3 sensor | IO8's strapping resistor R4 to GND: download boot fails with the boot jumper | `SEM.BOOT_STRAP` on U1.IO8 | found |
 | `swd-header-rotated` | STM32 USB | the 10-pin SWD header J2 wired rotated 180° (pin n gets pin 11-n's net) | `ERC.NC_CONNECTED` on J2 (SWCLK on the key pin) | found |
 | `reset-button-off-header` | two-board stack | on the LED board, SW1 rewired to RESET, which no header pin carries | `ERC.BOARD_CROSSING` on RESET | found |
 | `connector-at-edge` | 12 V buck, 4 layers, JLCPCB | board fixed at 22 × 32 mm, J2 locked so its pads end 0.42 mm from the edge | `DRC.EDGE_CLEARANCE` on J2 | found |
 
-Totals: 17 found by a check, 3 missed (two boot straps, USB D+/D- swapped); 14 findings on the clean originals, all
+Totals: 19 found by a check, 1 missed (USB D+/D- swapped); 14 findings on the clean originals, all
 parts without a footprint (`XCHK.NOT_IN_BOM`, `DRC.NO_FOOTPRINT`). `swd-header-rotated` is caught only because SWCLK lands
 on the key pin; the header mirrored the other way (odd and even pins swapped) would be missed.
 
