@@ -50,7 +50,7 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `regulator-outputs-shorted` | RP2040 | VREG_VOUT wired to +3V3 instead of +1V1, against the LDO | `ERC.OUTPUT_CONFLICT` on +3V3 | found |
 | `shutdown-pin-floating` | 5 A H-bridge | the second IR2104's SD input left unwired | `ERC.PIN_UNCONNECTED` on U2.SD | found |
 | `led-net-typo` | two-board stack | on the LED board, R4 on `LED_1` instead of `LED1` | `ERC.SINGLE_PIN_NET` on LED_1 | found |
-| `usb-dp-dm-swapped` | STM32 USB | D+ and D- swapped at the micro-USB connector J1 | none | missed |
+| `usb-dp-dm-swapped` | STM32 USB | D+ and D- swapped at the micro-USB connector J1 | `SEM.USB_DP_DM` on J1, U1.PA11, U1.PA12 | found |
 | `track-too-narrow` | 12 V buck, 4 layers, JLCPCB | +5V (0.8 A stated) routed at 0.15 mm | `DRC.TRACK_CURRENT` on +5V | found |
 | `plane-split-cuts-vin` | 12 V buck, 4 layers, JLCPCB | In2.Cu split: +5V, +12V only on the left 9 mm, U1's VIN via outside it | `DRC.UNROUTED` on U1 | found |
 | `track-too-close` | 12 V buck, 4 layers, JLCPCB | FB track t14 bent 0.1 mm past R1's +5V and R2's GND pads | `DRC.CLEARANCE` on t14 | found |
@@ -62,7 +62,7 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `reset-button-off-header` | two-board stack | on the LED board, SW1 rewired to RESET, which no header pin carries | `ERC.BOARD_CROSSING` on RESET | found |
 | `connector-at-edge` | 12 V buck, 4 layers, JLCPCB | board fixed at 22 × 32 mm, J2 locked so its pads end 0.42 mm from the edge | `DRC.EDGE_CLEARANCE` on J2 | found |
 
-Totals: 19 found by a check, 1 missed (USB D+/D- swapped); 14 findings on the clean originals, all
+Totals: 20 found by a check, none missed; 14 findings on the clean originals, all
 parts without a footprint (`XCHK.NOT_IN_BOM`, `DRC.NO_FOOTPRINT`). `swd-header-rotated` is caught only because SWCLK lands
 on the key pin; the header mirrored the other way (odd and even pins swapped) would be missed.
 
