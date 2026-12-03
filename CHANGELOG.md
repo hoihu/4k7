@@ -78,6 +78,7 @@ and every pull request of a release are on its [GitHub release](https://github.c
 ### Checks
 
 - **The checks catch a boot pin pulled the wrong way.** A pull-down on an RP2040's flash chip select (QSPI_SS) made the board start in USB boot mode on every reset, and an ESP32-C3's IO8 pulled to GND meant it could never be flashed over serial; both passed every check. Now `SEM.BOOT_STRAP` warns when a resistor (or a divider with a pull-up beside it) holds a pin the MCU reads at reset at the level that breaks a normal boot, names the pin and the resistor, and says what goes wrong. It knows the RP2040's QSPI_SS, the ESP32-C3's IO8 and IO9, and an STM32's BOOT0. A boot button or jumper to GND, a pull-up, or a pin left unconnected is fine.
+- **The checks catch USB D+ and D- swapped.** A micro-USB socket whose D+ went to the STM32's D- line (and D- to D+) passed every check, though the computer never sees such a device. Now `SEM.USB_DP_DM` warns when one line joins a D+ pin of one part with a D- pin of another, directly or through the 22 to 33 Ω series resistors, a ferrite bead or a common-mode choke, and names the pins on each side. It reads D+ and D- from the pin names (D+, DP, UD+, USB_DP, a USB-C socket's two pairs) or, for an MCU pin like the STM32's PA12, from its description, and it follows a line across a header to another board. A part where only one of the two is known is not judged.
 
 ### Fixes
 

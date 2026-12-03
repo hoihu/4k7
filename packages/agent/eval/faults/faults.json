@@ -98,7 +98,7 @@
       { "op": "connect", "pins": ["J1.3"], "net": "USB_DM" }
     ],
     "at": ["J1", "U1.PA11", "U1.PA12"],
-    "expect": { "codes": [], "result": "missed", "why": "no check compares a connector's D+/D- pins with the MCU's USB pins on the same nets" }
+    "expect": { "codes": ["SEM.USB_DP_DM"], "result": "found" }
   },
   {
     "id": "track-too-narrow",

@@ -18,7 +18,7 @@ import {
   type Severity,
 } from '@4k7/schema';
 import { sameValue, describeConstraint } from './netops.ts';
-import { packageThermal, THERMAL_AMBIENT_C, THERMAL_JUNCTION_C, type PackageThermal } from '@4k7/parts';
+import { packageThermal, seriesPaths, THERMAL_AMBIENT_C, THERMAL_JUNCTION_C, type PackageThermal } from '@4k7/parts';
 import { statedLoads } from './current.ts';
 import { powerWalk } from './power.ts';
 import { mateChecks } from './mates.ts';
@@ -41,6 +41,7 @@ export function runChecks(d: Design, placement?: SchematicView['constraintStatus
   powerChecks(ctx);
   requirementChecks(ctx);
   strapChecks(ctx);
+  usbChecks(ctx);
   ratingChecks(ctx);
   ldoChecks(ctx);
   pinCurrentChecks(ctx);
@@ -320,6 +321,78 @@ function strapChecks(ctx: Ctx) {
           `${pinRef(c, pin)} is a strapping pin held ${s.level === 'high' ? 'low' : 'high'}${pulled}: ${s.why}.`, { source: card!.id });
       }
     }
+  }
+}
+
+/* ------------------------------- USB D+ / D- ------------------------------ */
+
+/** USB data pin names, spaces and underscores dropped: D+, D-, DP, DM, DN, UD+, USBDP, USB_DM, DP1 (a USB-C side). */
+const USB_PIN = /^(?:USB)?U?D\d?([-+PMN])\d?$/;
+/** The same said in a pin's description, word by word ("USBDM (USB D-)", "alt: USB_DP"): with USB, or a bare D+ / D-. */
+const USB_WORD = /^(?:USB_?D\d?([-+PMN])\d?|D([-+]))$/;
+
+/** A pin's USB data line from its name, else from its description when that names one line only. */
+function usbLine(p: PartPin): '+' | '-' | undefined {
+  const line = (m: RegExpMatchArray | null) => (m ? ('+P'.includes(m[1] ?? m[2]!) ? '+' : '-') : undefined);
+  const named = line(p.name.toUpperCase().replace(/[\s_]/g, '').match(USB_PIN));
+  if (named || !p.description) return named;
+  const said = new Set(p.description.toUpperCase().split(/[\s,;:()/·]+/).map((w) => line(w.match(USB_WORD))).filter(Boolean));
+  return said.size === 1 ? [...said][0] : undefined;
+}
+
+/**
+ * SEM.USB_DP_DM: one USB data line joins a D+ pin of one part with a D- pin of another (a connector's D+
+ * on the MCU's D-), directly or through series parts on the line (a resistor of 100 Ω or less, a ferrite
+ * bead, a common-mode choke's winding; never through a supply or ground). Only parts whose card names
+ * both their D+ and D- pins count. Nets span boards, so a line carried across a mated header is followed.
+ */
+function usbChecks(ctx: Ctx) {
+  const { d, members } = ctx;
+  const line = (id: string | undefined) => (id && d.nets[id] && !isPowerNet(d.nets[id]!) ? id : undefined);
+  const up = new Map<string, string>();
+  const root = (n: string): string => (up.has(n) && up.get(n) !== n ? root(up.get(n)!) : n);
+  const through = new Map<string, string[]>(); // refdes of the series parts, by root net
+  for (const c of componentsSorted(d)) {
+    const card = cardOf(d, c.part);
+    if (!card || c.dnp || card.category === 'diode') continue;
+    if (card.category === 'resistor' && !((parseAs(c.params.resistance, 'Ω') ?? Infinity) <= 100)) continue;
+    for (const [x, y] of seriesPaths(card)) {
+      const [a, b] = [line(c.pins[x]), line(c.pins[y])];
+      if (!a || !b || root(a) === root(b)) continue;
+      const [ra, rb] = [root(a), root(b)];
+      up.set(rb, ra);
+      through.set(ra, [...(through.get(ra) ?? []), ...(through.get(rb) ?? []), c.refdes]);
+    }
+  }
+  // the D+ / D- pins on each line, of parts whose card names both
+  const both = (card: PartCard) => { const ls = card.pins.map(usbLine); return ls.includes('+') && ls.includes('-'); };
+  const onLine = new Map<string, (NetPin & { net: Net; is: '+' | '-' })[]>();
+  for (const net of netsSorted(d)) {
+    if (!line(net.id)) continue;
+    for (const p of members.get(net.id) ?? []) {
+      const is = usbLine(p.pin);
+      if (is && both(cardOf(d, p.comp.part)!)) onLine.set(root(net.id), [...(onLine.get(root(net.id)) ?? []), { ...p, net, is }]);
+    }
+  }
+  // crossed: a D+ and a D- of two parts on one line; one finding per pair of parts
+  const crossed = new Map<string, { a: Component; b: Component; says: Set<string>; entities: Set<string> }>();
+  for (const [r, pins] of onLine) {
+    for (const p of pins) {
+      for (const q of pins) {
+        if (p.is !== '+' || q.is !== '-' || p.comp.id === q.comp.id) continue;
+        const [x, y] = natCmp(p.comp.refdes, q.comp.refdes) <= 0 ? [p, q] : [q, p];
+        const key = `${x.comp.refdes}|${y.comp.refdes}`;
+        const e = crossed.get(key) ?? { a: x.comp, b: y.comp, says: new Set(), entities: new Set() };
+        const via = x.net.id !== y.net.id && through.get(r)?.length ? ` through ${through.get(r)!.join(', ')}` : '';
+        e.says.add(`${pinRef(x.comp, x.pin)} is on ${x.net.name} with ${pinRef(y.comp, y.pin)} (D${y.is})${via}`);
+        for (const z of [x, y]) e.entities.add(pinRef(z.comp, z.pin));
+        crossed.set(key, e);
+      }
+    }
+  }
+  for (const { a, b, says, entities } of crossed.values()) {
+    push(ctx, 'warning', 'SEM.USB_DP_DM', [...entities],
+      `USB D+ and D- are crossed between ${a.refdes} and ${b.refdes}: ${[...says].join('; ')}. The host will not see the device; wire D+ to D+ and D- to D-.`);
   }
 }
 
