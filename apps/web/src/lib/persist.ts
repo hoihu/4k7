@@ -155,6 +155,9 @@ export interface Settings {
   favoriteModels: string[];
   mode: Mode;
   fixBudget: number;
+  /** The in-app agent's run budget: tokens (in and out) and minutes per run; null = no limit. */
+  budgetTokens: number | null;
+  budgetMinutes: number | null;
   theme: 'system' | 'light' | 'dark';
   /** The schematic canvas's colours (schematicThemes.ts); 'app' = the app's light or dark. */
   schematicTheme: SchematicThemeId;
@@ -192,6 +195,8 @@ export const DEFAULT_SETTINGS: Settings = {
   favoriteModels: [],
   mode: 'review',
   fixBudget: 5,
+  budgetTokens: null,
+  budgetMinutes: null,
   theme: 'dark',
   schematicTheme: 'app',
   serverAccessKey: '',
@@ -237,6 +242,7 @@ export async function loadSettings(): Promise<Settings> {
     if (claudeModel && !rest.harnessModels) merged.harnessModels = { 'claude-code': claudeModel };
     if (claudeWeb !== undefined && rest.agentWeb === undefined) merged.agentWeb = claudeWeb;
     if (!MODES.includes(merged.mode)) merged.mode = DEFAULT_SETTINGS.mode;
+    for (const key of ['budgetTokens', 'budgetMinutes'] as const) if (!(typeof merged[key] === 'number' && merged[key] > 0)) merged[key] = null;
     return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };

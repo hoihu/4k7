@@ -17,6 +17,7 @@ import {
   GATE_GO_ON,
   autoCommits,
   modePolicy,
+  budgetLine,
   type AgentEvent,
   type KernelPort,
   type Provider,
@@ -194,6 +195,8 @@ class AppState {
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
   apiKey = $state('');
   spend = $state(0);
+  /** The run budget's line while an in-app run with a limit goes on ('' otherwise). */
+  budgetLine = $state('');
   lastModel = $state('');
   ready = $state(false);
   toast = $state<string | null>(null);
@@ -293,7 +296,7 @@ class AppState {
   async init() {
     this.settings = await loadSettings();
     this.apiKey = await loadApiKey(this.settings.api);
-    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.kernel.port, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode });
+    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.kernel.port, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }) });
     this.settingsChannel?.addEventListener('message', (e: MessageEvent<{ type: string; accessKey?: string }>) => {
       if (e.data?.type === 'server-held' && e.data.accessKey) server.heldElsewhere(e.data.accessKey);
       else void this.reloadSettings();
@@ -1885,6 +1888,7 @@ class AppState {
       item.status = 'done';
       this.running = false;
       this.inAppBusy = false;
+      this.budgetLine = '';
       this.turnView = null;
       this.agentRun = null;
       this.abort = null;
@@ -2015,6 +2019,9 @@ class AppState {
         break;
       case 'gate':
         item.segments.push({ type: 'gate', card: e.card });
+        break;
+      case 'budget':
+        this.budgetLine = budgetLine(e.limits, e.used);
         break;
       case 'usage':
         this.spend += costUsd(e.model ?? this.apiChoice.model, e.usage);
