@@ -595,7 +595,7 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
       description:
         "Call when a gate's work is done: architecture (blocks, power tree, main parts), schematic, placement, routing, files. " +
         'Answers with the gate card the user sees (the scorecard, what changed since the last gate, each spec item\'s status, your ' +
-        'assumptions, the open questions, the open findings)' + (engine === 'app' ? ' and ends your turn: the user reviews the card and says how to go on.' : '; show it to the user and stop until they say how to go on.'),
+        'assumptions, the open questions, the open findings)' + (engine === 'app' ? ' and ends your turn: the user reviews the card and says how to go on (unless the answer tells you to go on: the user\'s autonomy is Auto).' : '; show it to the user and stop until they say how to go on.'),
       input_schema: schemaOf(ReachGateInput),
     },
     ...(engine === 'cli'

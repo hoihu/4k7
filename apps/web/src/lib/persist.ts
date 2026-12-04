@@ -3,7 +3,7 @@
  * artwork and datasheets are files on this computer (files.ts, disk.svelte.ts). The
  * API key is encrypted with a non-extractable AES-GCM key that never leaves this browser profile.
  */
-import type { ApiServiceId } from '@4k7/agent';
+import { MODES, type ApiServiceId, type Mode } from '@4k7/agent';
 import type { SchematicThemeId } from './schematicThemes.ts';
 import type { AgentEffort, Artwork, CheckSettings, HarnessId, PartCard } from '@4k7/schema';
 
@@ -134,7 +134,7 @@ export async function loadPendingImport<T>(): Promise<T | undefined> {
 
 /** The chat: a coding agent on this computer (through the local server), or a model API with the user's key. */
 export type ProviderKind = 'agent' | 'api';
-export type Mode = 'auto' | 'review';
+export type { Mode };
 
 export interface Settings {
   provider: ProviderKind;
@@ -236,6 +236,7 @@ export async function loadSettings(): Promise<Settings> {
     if (model && !rest.apiModels) merged.apiModels = { ...merged.apiModels, anthropic: model };
     if (claudeModel && !rest.harnessModels) merged.harnessModels = { 'claude-code': claudeModel };
     if (claudeWeb !== undefined && rest.agentWeb === undefined) merged.agentWeb = claudeWeb;
+    if (!MODES.includes(merged.mode)) merged.mode = DEFAULT_SETTINGS.mode;
     return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
