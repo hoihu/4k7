@@ -105,6 +105,8 @@ export interface SpecRow {
   how: { text: string; result: SpecVerifierResult['result']; why: string }[];
   /** The kind of each verifier, in the order of `how` (a manual one can be ticked). */
   kinds: SpecVerifierResult['kind'][];
+  /** The agent's question this assumption answers until the user does (its options and default); null when none is open. */
+  question: NonNullable<SpecAnswer['items'][number]['asked']> | null;
 }
 
 const ORDER: Record<SpecStatus, number> = { violated: 0, unverified: 1, waived: 2, verified: 3 };
@@ -128,6 +130,7 @@ export function specTab(spec: SpecAnswer | null | undefined): { counts: string; 
       boards: [...new Set(it.verify.flatMap((v) => ('board' in v && v.board !== undefined ? [v.board] : [])))],
       how: it.verify.map((v) => ({ text: verifierText(v, true), result: v.result, why: v.why })),
       kinds: it.verify.map((v) => v.kind),
+      question: it.assumed && it.asked ? it.asked : null,
     }));
   return { counts: line.counts, rows };
 }

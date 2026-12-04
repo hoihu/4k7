@@ -287,7 +287,9 @@ does not have, or listed that nothing reports. The [scorecard](scorecard.md) use
   several; text and the other verifiers stay), and an assumed row has a Confirm button, sent as `specify` with
   the id only (nothing changes but the source, which becomes the user's). Confirm on an item that is not
   assumed sends nothing; a tick on a verifier that is not manual is refused in the app. A tick on an assumed
-  item confirms it as well, as any user `specify` does.
+  item confirms it as well, as any user `specify` does. An assumed item that carries the agent's question (`asked`, ask_user with a
+  default) shows the question with its options as buttons, the default marked; a click sends `specify` with the
+  id and the option as the text (`answerQuestion`), which confirms it ([agent-workflows](agent-workflows.md) §5).
 - **The changeset card** (built): §5.
 - **The design document** (built: `apps/web/src/lib/specdoc.ts`): a Spec section after the description (the
   overview and the functional blocks), one row per item: its text, its status, "assumed, not confirmed" where
