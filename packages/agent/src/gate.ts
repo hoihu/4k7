@@ -2,7 +2,7 @@
  * reach_gate for every engine: the card of the design as it is now, compared with the last gate's
  * snapshot, which this keeps (run state, forgotten with the conversation). See docs/design/agent-workflows.md §5.
  */
-import { ReachGateInput, gateCard, gateText, type GateCard, type GateSnapshot, type Scorecard } from '@4k7/schema';
+import { ReachGateInput, gateCard, gateText, mustFix, type Diagnostic, type GateCard, type GateSnapshot, type Scorecard } from '@4k7/schema';
 import type { KernelPort } from './types.ts';
 
 export class Gates {
@@ -23,3 +23,20 @@ export class Gates {
     this.last = undefined;
   }
 }
+
+/** The user's autonomy: Review waits for them on each changeset; Gates commits clean changesets and stops at each gate; Auto commits and runs on through the gates. */
+export type Mode = 'review' | 'gates' | 'auto';
+export const MODES: readonly Mode[] = ['review', 'gates', 'auto'];
+
+/** What a mode lets the agent do by itself. A value no version wrote is taken as Review. */
+export function modePolicy(mode: Mode): { autoCommit: boolean; stopAtGate: boolean } {
+  return { autoCommit: mode === 'gates' || mode === 'auto', stopAtGate: mode !== 'auto' };
+}
+
+/** Whether a changeset commits without the user: the mode commits by itself and no finding must be fixed. */
+export function autoCommits(mode: Mode, diagnostics: readonly Diagnostic[]): boolean {
+  return modePolicy(mode).autoCommit && !diagnostics.some(mustFix);
+}
+
+/** Said after the card where the mode goes on past a gate (Auto). */
+export const GATE_GO_ON = 'The user saw this card. Autonomy is Auto: do not wait, go on with the next gate\'s work.';

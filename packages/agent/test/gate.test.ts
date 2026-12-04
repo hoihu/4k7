@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
-import { GATES, ReachGateInput, gateCard, gateText, type GateState } from '@4k7/schema';
+import { GATES, ReachGateInput, gateCard, gateText, mustFix, type GateState } from '@4k7/schema';
 import { Agent } from '../src/loop.ts';
-import { Gates } from '../src/gate.ts';
+import { GATE_GO_ON, Gates, autoCommits, modePolicy, type Mode } from '../src/gate.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import type { AgentEvent, Block, KernelPort } from '../src/types.ts';
 import { headlessCalls } from '../eval/headless.ts';
@@ -154,4 +154,41 @@ describe('reach_gate for terminal agents', () => {
     expect('card' in o && o.card.gate).toBe('placement');
     expect(g.last?.gate).toBe('placement');
   });
+});
+
+describe('autonomy modes (docs/design/agent-workflows.md §5)', () => {
+  it('Review waits for the user, Gates commits and stops at a gate, Auto commits and goes on', () => {
+    expect(modePolicy('review')).toEqual({ autoCommit: false, stopAtGate: true });
+    expect(modePolicy('gates')).toEqual({ autoCommit: true, stopAtGate: true });
+    expect(modePolicy('auto')).toEqual({ autoCommit: true, stopAtGate: false });
+    // a value no version wrote is the safe one
+    expect(modePolicy('yolo' as Mode)).toEqual({ autoCommit: false, stopAtGate: true });
+  });
+
+  it('a clean changeset commits by itself in Gates and Auto, not in Review; one with an error never does', () => {
+    // the two-board design's findings that need no fix (warnings) do not hold a changeset back
+    const clean = design().state().diagnostics.filter((d) => !mustFix(d));
+    expect(clean.length).toBeGreaterThan(0);
+    const error = [...clean, { code: 'ERC.TEST', severity: 'error' as const, message: 'x', entities: [] }];
+    expect((['review', 'gates', 'auto'] as const).map((m) => autoCommits(m, clean))).toEqual([false, true, true]);
+    expect((['review', 'gates', 'auto'] as const).map((m) => autoCommits(m, error))).toEqual([false, false, false]);
+  });
+
+  for (const [mode, stops] of [['review', true], ['gates', true], ['auto', false]] as const) {
+    it(`on two boards, ${mode} ${stops ? 'stops at' : 'goes on past'} a gate and posts its card`, async () => {
+      const agent = new Agent({
+        provider: new ScriptedProvider([{ name: 't', match: /[\s\S]*/, steps: [[use('reach_gate', { gate: 'placement' })], say('went on')] }]),
+        kernel: port(design()),
+        mode: () => mode,
+      });
+      const events: AgentEvent[] = [];
+      await agent.run('go', { selection: [] }, (e) => events.push(e));
+      const card = (events.find((e) => e.type === 'gate') as Extract<AgentEvent, { type: 'gate' }>).card;
+      expect(card.gate).toBe('placement');
+      expect(card.scorecard.boards).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: 'done', reason: stops ? 'gate' : 'complete' });
+      expect(events.some((e) => e.type === 'text')).toBe(!stops);
+      if (!stops) expect(result(agent, 'reach_gate')!.content).toMatch(new RegExp(`^Gate 3 of 5: placement\\n[\\s\\S]*${GATE_GO_ON.slice(0, 20)}`));
+    });
+  }
 });

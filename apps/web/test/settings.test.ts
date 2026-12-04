@@ -36,4 +36,15 @@ describe('settings of versions before the agent and API choices', () => {
     await saveSettings({ ...s, harnessModels: new Proxy({ 'claude-code': 'opus' }, {}), project: 'blinker' });
     expect(await loadSettings()).toMatchObject({ harnessModels: { 'claude-code': 'opus' }, project: 'blinker' });
   });
+
+  it('keeps Review and Auto, loads Gates, and takes an unknown autonomy as Review', async () => {
+    for (const mode of ['review', 'gates', 'auto']) {
+      await saveOld({ provider: 'agent', mode });
+      expect((await loadSettings()).mode).toBe(mode);
+    }
+    await saveOld({ provider: 'agent', mode: 'yolo' });
+    expect((await loadSettings()).mode).toBe('review');
+    await saveOld({ provider: 'agent' });
+    expect((await loadSettings()).mode).toBe('review');
+  });
 });

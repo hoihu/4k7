@@ -14,6 +14,9 @@ import {
   runKernelTool,
   schematicViewInfo,
   unknownTool,
+  GATE_GO_ON,
+  autoCommits,
+  modePolicy,
   type AgentEvent,
   type KernelPort,
   type Provider,
@@ -290,7 +293,7 @@ class AppState {
   async init() {
     this.settings = await loadSettings();
     this.apiKey = await loadApiKey(this.settings.api);
-    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.kernel.port, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input) });
+    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.kernel.port, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode });
     this.settingsChannel?.addEventListener('message', (e: MessageEvent<{ type: string; accessKey?: string }>) => {
       if (e.data?.type === 'server-held' && e.data.accessKey) server.heldElsewhere(e.data.accessKey);
       else void this.reloadSettings();
@@ -1586,9 +1589,9 @@ class AppState {
         if (args.data.spec_open?.trim()) this.specOpen[it.id] = args.data.spec_open;
         else delete this.specOpen[it.id];
         this.conversationChanged();
-        if (this.settings.mode === 'auto') {
+        if (autoCommits(this.settings.mode, this.k!.diagnostics)) {
           await this.accept();
-          return text(`Committed (autonomy is Auto): ${p.hunks.length} changes.`);
+          return text(`Committed (autonomy commits clean changesets): ${p.hunks.length} changes.`);
         }
         this.flash(`${server.agent ?? 'External agent'} proposed ${p.hunks.length} changes`);
         return text(`Proposed ${p.hunks.length} changes for review. Call wait_for_review to get the user's decision.`);
@@ -1613,7 +1616,7 @@ class AppState {
         if ('error' in o) return text(o.error, true);
         item().segments.push({ type: 'gate', card: o.card });
         this.conversationChanged();
-        return text(o.text);
+        return text(modePolicy(this.settings.mode).stopAtGate ? o.text : `${o.text}\n${GATE_GO_ON}`);
       }
       case 'wait_for_review': {
         const args = WaitForReviewInput.parse(input ?? {});
@@ -1889,7 +1892,7 @@ class AppState {
       if (this.k?.proposal) {
         const step = viaAgent ? undefined : this.agent.proposalStep;
         item.changeset = { state: 'pending', ...(step ? { step } : {}) };
-        if (this.settings.mode === 'auto' && !this.k.diagnostics.some(mustFix)) await this.accept();
+        if (autoCommits(this.settings.mode, this.k.diagnostics)) await this.accept();
       }
       this.conversationChanged();
     }

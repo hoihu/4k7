@@ -5,7 +5,7 @@
  */
 import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
 import type { TrackedPlan } from '@4k7/schema';
-import { Gates } from './gate.ts';
+import { GATE_GO_ON, Gates, modePolicy, type Mode } from './gate.ts';
 import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
@@ -22,6 +22,8 @@ export interface AgentOptions {
   exec?: ToolExecutor;
   /** Answers a question with a default before the agent goes on with it (the eval runner's scripted answers). */
   answer?: (question: string) => string | null;
+  /** The user's autonomy, read at each gate: whether the run stops there (default Review: it stops). */
+  mode?: () => Mode;
 }
 
 /** What the next turn starts with: the tool results of a run that stopped at a question (askId) or a gate. */
@@ -168,12 +170,13 @@ export class Agent {
           }
           if (u.name === TOOL_NAMES.reachGate) {
             const o = await this.gates.reach(this.opts.kernel, u.input);
+            const stop = modePolicy(this.opts.mode?.() ?? 'review').stopAtGate;
             if ('card' in o) {
-              gate = true;
+              gate ||= stop;
               emit({ type: 'gate', card: o.card });
             }
             emit({ type: 'tool', id: u.id, name: u.name, label: 'card' in o ? `reach_gate · ${o.card.gate}` : u.name, ok: 'card' in o, detail: 'card' in o ? `${o.card.spec.length} spec items, ${o.card.questions.length} open questions` : o.error });
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'card' in o ? `${o.text}\nThe run stopped here; the user saw this card.` : o.error, ...('card' in o ? {} : { is_error: true }) });
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'card' in o ? `${o.text}\n${stop ? 'The run stopped here; the user saw this card.' : GATE_GO_ON}` : o.error, ...('card' in o ? {} : { is_error: true }) });
             continue;
           }
           const r = await this.execTool(u.name, u.input);

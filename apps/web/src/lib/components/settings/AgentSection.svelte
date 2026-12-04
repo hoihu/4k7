@@ -10,9 +10,10 @@
 </script>
 
 <Section id="agent" title="Changesets">
-  <Field label="Autonomy" hint="Auto-commit applies a changeset as soon as the checks pass.">
+  <Field label="Autonomy" hint="Stop at gates and Auto-commit apply a changeset as soon as the checks pass; Stop at gates also ends the run at each gate (architecture, schematic, placement, routing, files).">
     <div class="seg">
       <button aria-pressed={app.settings.mode === 'review'} onclick={() => set('mode', 'review')}>Review each changeset</button>
+      <button aria-pressed={app.settings.mode === 'gates'} onclick={() => set('mode', 'gates')}>Stop at gates</button>
       <button aria-pressed={app.settings.mode === 'auto'} onclick={() => set('mode', 'auto')}>Auto-commit when clean</button>
     </div>
   </Field>

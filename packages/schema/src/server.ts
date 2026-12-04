@@ -30,7 +30,7 @@ export type TabToServer =
       model?: string;
       /** How hard the agent thinks (its own default when left out); only for agents with `effort` in HARNESSES. */
       effort?: AgentEffort;
-      autonomy: 'auto' | 'review';
+      autonomy: 'review' | 'gates' | 'auto';
       /** Let the agent read the web (fetch/search), e.g. to look up datasheets. Off by default. */
       web?: boolean;
     }

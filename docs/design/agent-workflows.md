@@ -202,7 +202,16 @@ plan, meet at milestones, decide what was left open.
   posts the card into the chat (a read-only `gate` segment) and ends the run as a blocking question does; the card's
   text reaches the model with the user's next message. Terminal agents (and the headless eval server) get the card as
   text and are told to stop; the app posts it in the chat too. The eval runner goes on past a gate, as Auto would.
-  Still open of A7: Gates mode, the budget.
+  *Built (part 5):* the Gates mode. Settings → Changesets → Autonomy has three: Review each changeset, Stop at
+  gates, Auto-commit when clean. One pure function, `modePolicy` in `packages/agent/src/gate.ts`, says what each
+  lets the agent do: Review waits for the user on each changeset and stops at each gate; Gates commits a changeset
+  that has nothing to fix (`autoCommits`, the one condition the in-app turn and `propose` share) and stops at each
+  gate; Auto commits the same way and goes on past a gate: the card is still posted, and the model gets its text
+  with a note to go on. The loop reads the mode at each gate (`AgentOptions.mode`). Terminal agents in the app's chat
+  get the same note in Auto; the headless eval server is unchanged. No tool of 4k7 exports production files to disk
+  or orders: `view_gerbers` only shows them and `sourcing` only looks up, so Auto does neither by itself (a terminal
+  agent's own shell is outside the app). A saved autonomy no version knows loads as Review.
+  Still open of A7: the budget.
 - **A budget.** A run has a limit in time and tokens, shown as it is used; at the limit it stops at the
   next gate with what it has.
 
