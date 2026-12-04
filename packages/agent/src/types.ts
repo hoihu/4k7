@@ -1,4 +1,5 @@
 import type { GateCard, TrackedPlan, DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
+import type { Budget, BudgetUsed } from './budget.ts';
 
 /** Provider-neutral conversation blocks. Assistant messages also keep the raw provider payload. */
 export type Block =
@@ -67,4 +68,6 @@ export type AgentEvent =
   /** The agent reached a gate (reach_gate): its card; the run stops. */
   | { type: 'gate'; card: GateCard }
   | { type: 'usage'; usage: Usage; model?: string }
+  /** The run's budget and what it has used, after each model call (only when a limit is set). */
+  | { type: 'budget'; limits: Budget; used: BudgetUsed }
   | { type: 'done'; reason: 'complete' | 'question' | 'gate' | 'budget' | 'refusal' | 'max_tokens' | 'aborted' | 'error'; message?: string };

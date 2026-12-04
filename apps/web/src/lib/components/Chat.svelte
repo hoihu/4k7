@@ -136,6 +136,7 @@
       </ol>
     </details>
   {/if}
+  {#if app.running && app.budgetLine}<div class="budget" title="The run's limit (Settings → Changesets → Run budget): at the limit it stops at the next gate">{app.budgetLine}</div>{/if}
   <form class="composer" onsubmit={submit}>
     {#if app.selection.length}
       <div class="refs">
@@ -203,6 +204,7 @@
   .refs { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-bottom: 3px; }
   .rchip { font-family: var(--mono); font-size: 11px; background: var(--info-soft); color: var(--info); border-radius: 4px; padding: 0 5px; line-height: 18px; }
   .plan { border-top: 1px solid var(--line); padding: 4px 8px; font-size: 12px; flex: none; max-height: 30%; overflow-y: auto; }
+  .budget { border-top: 1px solid var(--line); padding: 3px 8px; font-family: var(--mono); font-size: 10.5px; color: var(--txt-3); flex: none; }
   .plan summary { color: var(--txt-2); cursor: default; }
   .plan ol { list-style: none; margin: 3px 0 0; padding: 0; }
   .plan li { display: flex; gap: 5px; color: var(--txt-2); }

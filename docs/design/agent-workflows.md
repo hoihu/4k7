@@ -211,9 +211,20 @@ plan, meet at milestones, decide what was left open.
   get the same note in Auto; the headless eval server is unchanged. No tool of 4k7 exports production files to disk
   or orders: `view_gerbers` only shows them and `sourcing` only looks up, so Auto does neither by itself (a terminal
   agent's own shell is outside the app). A saved autonomy no version knows loads as Review.
-  Still open of A7: the budget.
 - **A budget.** A run has a limit in time and tokens, shown as it is used; at the limit it stops at the
   next gate with what it has.
+  *Built (part 6):* the run budget of the in-app agent. Settings → Changesets → Run budget has a token limit and
+  a limit in minutes, empty = none (and settings saved before load as none). The loop gets them with its options
+  (`AgentOptions.budget`, read when a run starts; `now` is its clock) and counts the tokens of the run's model
+  calls, in (with the prompt cache) and out, as the usage line under a message does. One pure function,
+  `budgetState` in `packages/agent/src/budget.ts`, gives the share used of the tighter limit. After each model
+  call the loop emits a `budget` event, which the chat shows above the composer while the run goes on
+  ("Budget: 12.3k / 50k tokens · 3 / 20 min"). Once over the limit, the next `reach_gate` stops the run in Auto
+  too: the card is posted, the model is told the run stopped there because of its budget, and the run ends with
+  reason `budget` and a message naming the gate. Where no gate comes, the run ends at 1.5 times the limit
+  (`BUDGET_HARD`), with reason `budget`, checked before each model call. Review and Gates stop at every gate
+  as before (reason `gate`); only the hard stop is new for them. Terminal agents and the eval runner have no
+  budget. With this every item of A7 is built.
 
 With this a board can be started in the evening and stand at the placement gate in the morning, with three
 questions and a comparison waiting, instead of a finished board built on a wrong guess.

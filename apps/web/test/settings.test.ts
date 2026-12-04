@@ -48,3 +48,12 @@ describe('settings of versions before the agent and API choices', () => {
     expect((await loadSettings()).mode).toBe('review');
   });
 });
+
+describe('the run budget setting', () => {
+  it('loads settings saved before it as no limit, and drops a value that is not a positive number', async () => {
+    await saveOld({ provider: 'agent', mode: 'auto' });
+    expect(await loadSettings()).toMatchObject({ budgetTokens: null, budgetMinutes: null });
+    await saveOld({ provider: 'agent', budgetTokens: 50_000, budgetMinutes: -3 });
+    expect(await loadSettings()).toMatchObject({ budgetTokens: 50_000, budgetMinutes: null });
+  });
+});

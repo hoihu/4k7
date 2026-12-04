@@ -1,6 +1,7 @@
 export * from './types.ts';
 export { Agent, type AgentOptions } from './loop.ts';
 export { GATE_GO_ON, Gates, MODES, autoCommits, modePolicy, type Mode } from './gate.ts';
+export { BUDGET_HARD, budgetLine, budgetState, type Budget, type BudgetUsed } from './budget.ts';
 export { runKernelTool, unknownTool, type ToolExecutor, type ToolImage, type ToolOutcome } from './tools.ts';
 export { runCalc, calcBoard, nearestE, CalcError } from './calc.ts';
 export { SYSTEM_PROMPT, formatDesignContext } from './prompt.ts';

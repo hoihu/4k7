@@ -5,6 +5,7 @@
  */
 import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
 import type { TrackedPlan } from '@4k7/schema';
+import { BUDGET_HARD, budgetState, hasBudget, type Budget } from './budget.ts';
 import { GATE_GO_ON, Gates, modePolicy, type Mode } from './gate.ts';
 import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
@@ -24,6 +25,10 @@ export interface AgentOptions {
   answer?: (question: string) => string | null;
   /** The user's autonomy, read at each gate: whether the run stops there (default Review: it stops). */
   mode?: () => Mode;
+  /** The run's limits, read when a run starts (default none). At the limit the run stops at the next gate. */
+  budget?: () => Budget;
+  /** The clock the time limit is measured on (ms; default Date.now). */
+  now?: () => number;
 }
 
 /** What the next turn starts with: the tool results of a run that stopped at a question (askId) or a gate. */
@@ -68,6 +73,11 @@ export class Agent {
     const { kernel } = this.opts;
     const maxSteps = this.opts.maxSteps ?? 40;
     const fixBudget = this.opts.fixBudget ?? 5;
+    const now = this.opts.now ?? Date.now;
+    const limits = this.opts.budget?.() ?? {};
+    const started = now();
+    let tokens = 0;
+    const used = () => ({ tokens, seconds: (now() - started) / 1000 });
 
     const snap = await kernel.snapshot();
     const context = formatDesignContext({ ...snap, selection: ctx.selection, scope: ctx.scope ?? null, view: ctx.view ?? null, rules: ctx.rules, layoutRules: ctx.layoutRules, enclosureRules: ctx.enclosureRules }) + (this.plan ? `\n${formatPlan(this.plan)}` : '');
@@ -95,6 +105,10 @@ export class Agent {
         emit({ type: 'done', reason: 'budget', message: `Stopped after ${maxSteps} model calls.` });
         return;
       }
+      if (budgetState(limits, used()).hard) {
+        emit({ type: 'done', reason: 'budget', message: `The run's budget was reached and no gate came: stopped at ${BUDGET_HARD} times the limit.` });
+        return;
+      }
 
       let res;
       try {
@@ -111,7 +125,11 @@ export class Agent {
         emit({ type: 'done', reason: 'error', message: errorMessage(e) });
         return;
       }
-      if (res.usage) emit({ type: 'usage', usage: res.usage, ...(res.model ? { model: res.model } : {}) });
+      if (res.usage) {
+        emit({ type: 'usage', usage: res.usage, ...(res.model ? { model: res.model } : {}) });
+        tokens += res.usage.input + res.usage.cacheRead + res.usage.cacheWrite + res.usage.output;
+      }
+      if (hasBudget(limits)) emit({ type: 'budget', limits, used: used() });
       this.messages.push({ role: 'assistant', content: res.content, raw: res.raw });
 
       if (res.stop === 'refusal') {
@@ -131,6 +149,7 @@ export class Agent {
         const results: Block[] = [];
         let question: { id: string; q: AskUser } | null = null;
         let gate = false;
+        let budgetGate = '';
         for (const u of uses) {
           if (signal?.aborted) {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Aborted by the user before execution.', is_error: true });
@@ -170,13 +189,15 @@ export class Agent {
           }
           if (u.name === TOOL_NAMES.reachGate) {
             const o = await this.gates.reach(this.opts.kernel, u.input);
-            const stop = modePolicy(this.opts.mode?.() ?? 'review').stopAtGate;
+            const modeStops = modePolicy(this.opts.mode?.() ?? 'review').stopAtGate;
+            const stop = modeStops || budgetState(limits, used()).over;
             if ('card' in o) {
               gate ||= stop;
+              if (!modeStops && stop) budgetGate ||= o.card.gate;
               emit({ type: 'gate', card: o.card });
             }
             emit({ type: 'tool', id: u.id, name: u.name, label: 'card' in o ? `reach_gate · ${o.card.gate}` : u.name, ok: 'card' in o, detail: 'card' in o ? `${o.card.spec.length} spec items, ${o.card.questions.length} open questions` : o.error });
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'card' in o ? `${o.text}\n${stop ? 'The run stopped here; the user saw this card.' : GATE_GO_ON}` : o.error, ...('card' in o ? {} : { is_error: true }) });
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'card' in o ? `${o.text}\n${stop ? `The run stopped here${modeStops ? '' : ' (its budget was reached)'}; the user saw this card.` : GATE_GO_ON}` : o.error, ...('card' in o ? {} : { is_error: true }) });
             continue;
           }
           const r = await this.execTool(u.name, u.input);
@@ -191,7 +212,7 @@ export class Agent {
         }
         if (gate) {
           this.pending = { otherResults: results };
-          emit({ type: 'done', reason: 'gate' });
+          emit(budgetGate ? { type: 'done', reason: 'budget', message: `The run's budget was reached: stopped at the ${budgetGate} gate.` } : { type: 'done', reason: 'gate' });
           return;
         }
         this.messages.push({ role: 'user', content: results });
