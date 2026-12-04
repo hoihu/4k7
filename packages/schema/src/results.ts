@@ -471,6 +471,29 @@ export interface ExplainAnswer {
   not_recorded: string[];
 }
 
+/**
+ * design_query explain for a net (packages/kernel/src/explain.ts, docs/design/agent-workflows.md §6):
+ * the part answer's kinds that apply to a net, each with its source; not_recorded says per kind where nothing does.
+ */
+export interface ExplainNetAnswer {
+  net: string;
+  /** Only on a design of several boards: the boards its pins are on. */
+  boards?: string[];
+  /** The changesets that created it (added), renamed it or changed its attributes; `what`: "voltage 3.3 → 3.4", "renamed +3V3 → VOUT". */
+  history: ExplainAnswer['history'];
+  /** Its attributes now, by their set_net names, with the entry of the accepted changeset that last set each (null: before this session's history, or pending). */
+  attrs: { attr: string; value: string; set_by: number | null }[];
+  /** Spec items whose text names it (in_text) or whose measure or check verifiers name it. */
+  spec: ExplainAnswer['spec'];
+  /** Ledger entries whose text or quote names it (the ledger's kinds are about parts; nothing ties an entry to a net otherwise). */
+  ledger: ExplainAnswer['ledger'];
+  /** Waivers naming "net:<name>". */
+  waivers: ExplainAnswer['waivers'];
+  /** Mates with a pin pair on it: "J2.1↔J3.1". */
+  mates: { id: string; a: string; b: string; kind: string; pins: string[] }[];
+  not_recorded: string[];
+}
+
 /** get_spec, and KernelState.spec: every item with its status and each verifier's result. */
 export interface SpecAnswer {
   counts: SpecCounts;

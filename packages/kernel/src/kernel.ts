@@ -71,7 +71,7 @@ import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
-import { explainPart, type Commit } from './explain.ts';
+import { explainNet, explainPart, type Commit } from './explain.ts';
 import { scorecard } from './scorecard.ts';
 import { bringUpPlan } from './bringup.ts';
 import type { RouteProgress } from './router.ts';
@@ -736,7 +736,7 @@ export class Kernel {
       }
       case 'get_component': {
         const c = findComponent(d, q.ref);
-        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref, Object.values(d.components).map((x) => x.refdes)));
+        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref!, Object.values(d.components).map((x) => x.refdes)));
         const card = cardOf(d, c.part);
         return {
           refdes: c.refdes,
@@ -761,8 +761,16 @@ export class Kernel {
         };
       }
       case 'explain': {
-        const c = findComponent(d, q.ref);
-        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref, Object.values(d.components).map((x) => x.refdes)));
+        if ((q.ref === undefined) === (q.net === undefined)) {
+          return queryError(`explain takes one subject: ref (a part, e.g. "U1") or net (a net, e.g. "+3V3"), ${q.ref === undefined ? 'got neither' : 'not both'}.`, 'INVALID_OP', []);
+        }
+        if (q.net !== undefined) {
+          const n = findNet(d, q.net);
+          if (!n) return queryError(`No net ${q.net}`, 'NET_UNKNOWN', closest(q.net, Object.values(d.nets).map((x) => x.name).sort(natCmp)));
+          return explainNet(d, n, this.commits(), d.spec ? { answer: this.specOf(d)!.answer } : null);
+        }
+        const c = findComponent(d, q.ref!);
+        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref!, Object.values(d.components).map((x) => x.refdes)));
         return explainPart(d, c, this.commits(), d.spec ? { answer: this.specOf(d)!.answer, facts: this.specFactsOf(d, d.spec) } : null);
       }
       case 'get_net': {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExplainAnswer, QueryError } from '@4k7/schema';
+import type { ExplainAnswer, ExplainNetAnswer, QueryError } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
@@ -104,6 +104,102 @@ describe('explain a part', () => {
     const k = buck();
     const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
     explain(k, 'U1');
+    expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
+  });
+});
+
+// design_query explain { net }: where a net and its attributes come from.
+const explainNet = (k: Kernel, net: string) => k.query({ op: 'explain', net }) as ExplainNetAnswer;
+
+describe('explain a net', () => {
+  it('names the changeset that created it, with its message', () => {
+    const a = explainNet(buck(), '+3V3');
+    expect(a.net).toBe('+3V3');
+    expect(a.history).toEqual([expect.objectContaining({ entry: 1, change: 'added', summary: '12V to 3.3V buck converter', by: 'agent' })]);
+    expect(a.attrs).toEqual([
+      { attr: 'voltage', value: '3.3', set_by: 1 },
+      { attr: 'max_current', value: '2', set_by: 1 },
+    ]);
+  });
+
+  it('lists an attribute set later after the creation, with its current value and who set it', () => {
+    const k = buck();
+    ok(k, 'Output to 3.4 V', [{ op: 'set_net', net: '+3V3', voltage: 3.4 }], 'user');
+    k.accept(undefined, 'user', 'Output to 3.4 V');
+    ok(k, 'Rename', [{ op: 'set_net', net: '+3V3', rename: 'VOUT' }]);
+    const a = explainNet(k, 'VOUT');
+    expect(a.history.map((x) => [x.entry, x.change, x.summary, x.what])).toEqual([
+      [1, 'added', '12V to 3.3V buck converter', undefined],
+      [2, 'changed', 'Output to 3.4 V', ['voltage 3.3 → 3.4']],
+      [null, 'pending', 'Rename', ['renamed +3V3 → VOUT']],
+    ]);
+    expect(a.history[1]!.by).toBe('user');
+    expect(a.attrs).toEqual([
+      { attr: 'voltage', value: '3.4', set_by: 2 },
+      { attr: 'max_current', value: '2', set_by: 1 },
+    ]);
+  });
+
+  it('names the spec items that name or verify it, with their result', () => {
+    const k = buck();
+    ok(k, 'spec', [
+      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: '+3V3 carries 2 A' },
+      { op: 'specify', text: 'a 12 V input', verify: [{ kind: 'measure', of: 'net.voltage', net: '+12V', min: 11, max: 13 }] },
+    ], 'user');
+    const s = explainNet(k, '+3V3').spec;
+    expect(s.map((x) => x.text)).toEqual(['the rail holds 3.3 V', '+3V3 carries 2 A']);
+    expect(s[0]).toMatchObject({ status: 'verified', in_text: false, verifiers: [{ kind: 'measure', result: 'holds' }] });
+    expect(s[1]).toMatchObject({ status: 'unverified', in_text: true, verifiers: [] });
+    expect(explainNet(k, 'SW').not_recorded).toContain('no spec item names or verifies SW');
+  });
+
+  it('says per kind what is not recorded, guessing nothing', () => {
+    const k = new Kernel();
+    ok(k, 'one part', [{ op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '10k' } }, { op: 'connect', pins: ['R1.1'], net: 'A' }]);
+    const a = explainNet(k, 'A');
+    expect(a.history).toEqual([{ entry: null, change: 'pending', summary: 'one part', by: null, time: null }]);
+    expect(a).toMatchObject({ attrs: [], spec: [], ledger: [], waivers: [], mates: [] });
+    expect(a).not.toHaveProperty('boards');
+    expect(a.not_recorded).toEqual([
+      'no accepted changeset in this session\'s history created A (the history starts when the project is opened)',
+      'no attribute is set on A (set_net)',
+      'no spec item names or verifies A (the design has no spec)',
+      'no ledger entry names A',
+      'no waiver names A',
+    ]);
+  });
+
+  it('refuses an unknown net with the nearest nets', () => {
+    const a = buck().query({ op: 'explain', net: '+3V4' }) as QueryError;
+    expect(a.code).toBe('NET_UNKNOWN');
+    expect(a.error).toContain('+3V4');
+    expect(a.candidates).toContain('+3V3');
+  });
+
+  it('refuses both a ref and a net, and neither', () => {
+    for (const q of [{ op: 'explain', ref: 'U1', net: '+3V3' }, { op: 'explain' }]) {
+      const a = buck().query(q) as QueryError;
+      expect(a.code).toBe('INVALID_OP');
+      expect(a.error).toContain('ref');
+      expect(a.error).toContain('net');
+    }
+  });
+
+  it('names the boards it is on and the mates that carry it', () => {
+    const k = twoBoards();
+    const a = explainNet(k, '+3V3');
+    expect(a.boards).toHaveLength(2);
+    expect(a.boards).toContain('LED board');
+    expect(explainNet(k, 'LED_A').boards).toEqual(['LED board']);
+    ok(k, 'join', [{ op: 'mate', a: 'J2', b: 'J3', kind: 'cable' }]);
+    expect(explainNet(k, '+3V3').mates).toEqual([expect.objectContaining({ a: 'J2', b: 'J3', kind: 'cable', pins: ['J2.1↔J3.1'] })]);
+  });
+
+  it('changes nothing: neither the design nor the history', () => {
+    const k = buck();
+    const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
+    explainNet(k, '+3V3');
     expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
   });
 });
