@@ -5,6 +5,7 @@
  */
 import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
 import type { TrackedPlan } from '@4k7/schema';
+import { Gates } from './gate.ts';
 import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
@@ -23,8 +24,9 @@ export interface AgentOptions {
   answer?: (question: string) => string | null;
 }
 
+/** What the next turn starts with: the tool results of a run that stopped at a question (askId) or a gate. */
 interface PendingQuestion {
-  askId: string;
+  askId?: string;
   otherResults: Block[];
 }
 
@@ -38,6 +40,8 @@ export class Agent {
   plan: TrackedPlan | null = null;
   /** The plan step that was doing at the last design change, which the proposal is linked to. */
   proposalStep: number | undefined;
+  /** The last gate reached (reach_gate), which the next gate card compares with. */
+  readonly gates = new Gates();
 
   constructor(private opts: AgentOptions) {}
 
@@ -55,6 +59,7 @@ export class Agent {
     this.pending = null;
     this.plan = null;
     this.proposalStep = undefined;
+    this.gates.reset();
   }
 
   async run(userText: string, ctx: { selection: string[]; scope?: ScopeInfo | null; view?: ViewInfo | null; rules?: string; layoutRules?: string; enclosureRules?: string }, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
@@ -65,10 +70,14 @@ export class Agent {
     const snap = await kernel.snapshot();
     const context = formatDesignContext({ ...snap, selection: ctx.selection, scope: ctx.scope ?? null, view: ctx.view ?? null, rules: ctx.rules, layoutRules: ctx.layoutRules, enclosureRules: ctx.enclosureRules }) + (this.plan ? `\n${formatPlan(this.plan)}` : '');
     const content: Block[] = [];
-    if (this.pending) {
+    if (this.pending?.askId) {
       content.push(...this.pending.otherResults, { type: 'tool_result', tool_use_id: this.pending.askId, content: `The user answered: ${userText}` });
       this.pending = null;
       content.push({ type: 'text', text: context });
+    } else if (this.pending) {
+      // stopped at a gate: its card, then what the user says now
+      content.push(...this.pending.otherResults, { type: 'text', text: `${context}\n\n${userText}` });
+      this.pending = null;
     } else {
       content.push({ type: 'text', text: `${context}\n\n${userText}` });
     }
@@ -119,6 +128,7 @@ export class Agent {
       if (uses.length) {
         const results: Block[] = [];
         let question: { id: string; q: AskUser } | null = null;
+        let gate = false;
         for (const u of uses) {
           if (signal?.aborted) {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Aborted by the user before execution.', is_error: true });
@@ -156,6 +166,16 @@ export class Agent {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: 'plan' in o ? o.text : o.error, ...('plan' in o ? {} : { is_error: true }) });
             continue;
           }
+          if (u.name === TOOL_NAMES.reachGate) {
+            const o = await this.gates.reach(this.opts.kernel, u.input);
+            if ('card' in o) {
+              gate = true;
+              emit({ type: 'gate', card: o.card });
+            }
+            emit({ type: 'tool', id: u.id, name: u.name, label: 'card' in o ? `reach_gate · ${o.card.gate}` : u.name, ok: 'card' in o, detail: 'card' in o ? `${o.card.spec.length} spec items, ${o.card.questions.length} open questions` : o.error });
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'card' in o ? `${o.text}\nThe run stopped here; the user saw this card.` : o.error, ...('card' in o ? {} : { is_error: true }) });
+            continue;
+          }
           const r = await this.execTool(u.name, u.input);
           emit({ type: 'tool', id: u.id, name: u.name, label: r.label, ok: !r.isError, detail: r.detail });
           results.push({ type: 'tool_result', tool_use_id: u.id, content: truncate(r.content), ...(r.images?.length ? { images: r.images } : {}), ...(r.isError ? { is_error: true } : {}) });
@@ -164,6 +184,11 @@ export class Agent {
           this.pending = { askId: question.id, otherResults: results };
           emit({ type: 'question', question: question.q.question, options: question.q.options });
           emit({ type: 'done', reason: 'question' });
+          return;
+        }
+        if (gate) {
+          this.pending = { otherResults: results };
+          emit({ type: 'done', reason: 'gate' });
           return;
         }
         this.messages.push({ role: 'user', content: results });

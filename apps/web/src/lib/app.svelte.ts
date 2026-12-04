@@ -1607,6 +1607,14 @@ class AppState {
         this.flash(`${server.agent ?? 'External agent'} proposed a plan of ${args.data.steps.length} steps`);
         return text(reply);
       }
+      case 'reach_gate': {
+        // the conversation's gates, shared with the in-app agent (docs/design/agent-workflows.md §5)
+        const o = await this.agent.gates.reach(this.kernel.port, input);
+        if ('error' in o) return text(o.error, true);
+        item().segments.push({ type: 'gate', card: o.card });
+        this.conversationChanged();
+        return text(o.text);
+      }
       case 'wait_for_review': {
         const args = WaitForReviewInput.parse(input ?? {});
         const plan = this.plans.wait(args.timeout_s);
@@ -2001,6 +2009,9 @@ class AppState {
         break;
       case 'plan':
         this.agentPlan = e.plan;
+        break;
+      case 'gate':
+        item.segments.push({ type: 'gate', card: e.card });
         break;
       case 'usage':
         this.spend += costUsd(e.model ?? this.apiChoice.model, e.usage);

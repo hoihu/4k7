@@ -1,4 +1,4 @@
-import type { TrackedPlan, DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
+import type { GateCard, TrackedPlan, DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
 
 /** Provider-neutral conversation blocks. Assistant messages also keep the raw provider payload. */
 export type Block =
@@ -64,5 +64,7 @@ export type AgentEvent =
   | { type: 'verify'; round: number; errors: number; message: string; /** A look over the drawing (new SCH.* warnings), not errors to fix. */ review?: boolean }
   | { type: 'question'; question: string; options: string[] }
   | { type: 'plan'; plan: TrackedPlan }
+  /** The agent reached a gate (reach_gate): its card; the run stops. */
+  | { type: 'gate'; card: GateCard }
   | { type: 'usage'; usage: Usage; model?: string }
-  | { type: 'done'; reason: 'complete' | 'question' | 'budget' | 'refusal' | 'max_tokens' | 'aborted' | 'error'; message?: string };
+  | { type: 'done'; reason: 'complete' | 'question' | 'gate' | 'budget' | 'refusal' | 'max_tokens' | 'aborted' | 'error'; message?: string };

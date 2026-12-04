@@ -168,6 +168,8 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   the client connects, and only the tab knows which project is open. Not yet for a terminal agent: tracking the steps, editing them, or
   linking a later `propose` to a step. The in-app agent has `propose_plan` too, without a review, and tracks its
   steps with `update_plan` ([agent workflows](agent-workflows.md) §5). Logic in `apps/web/src/lib/plan.ts`.
+- **Gates**: every engine has `reach_gate { gate }`, which answers with the gate card; the in-app agent's run ends
+  there and the card is posted in the chat ([agent workflows](agent-workflows.md) §5).
 - **Prompt**: the design guidance is one text (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`); the in-app system prompt
   and the server `instructions` (the external agent's equivalent of the system prompt) only add their engine's framing.
 - The in-app agent and an external agent never edit at the same time: server calls are refused while the in-app agent runs.
