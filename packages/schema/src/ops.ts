@@ -1139,7 +1139,9 @@ export const QueryOp = z.discriminatedUnion('op', [
     category: z.string().optional(),
   }),
   z.object({ op: z.literal('get_component'), ref: componentRef }),
-  z.object({ op: z.literal('explain'), ref: componentRef }).describe("Why a part is here and why its value, from what the design records: the accepted changesets of this session that added and changed it (their summaries, who, when; then any pending change), the spec items that name or count it with their status, its ledger entries and waivers, its functional block, sheet and board, and its part card's provenance. not_recorded says per kind what nothing records; nothing is guessed"),
+  z
+    .object({ op: z.literal('explain'), ref: componentRef.optional().describe('A part: explain it'), net: netName.optional().describe('A net: explain it (instead of ref)') })
+    .describe("Why a part or a net is here, from what the design records; give ref or net, not both. A part: the accepted changesets of this session that added and changed it (their summaries, who, when; then any pending change), the spec items that name or count it with their status, its ledger entries and waivers, its functional block, sheet and board, and its part card's provenance. A net: the changesets that created, renamed it or changed its attributes, each attribute (set_net names) with the changeset that last set it, the spec items that name or verify it, ledger entries and waivers that name it, its boards and the mates that carry it. not_recorded says per kind what nothing records; nothing is guessed"),
   z.object({ op: z.literal('get_net'), net: netName }),
   z.object({
     op: z.literal('get_diagnostics'),

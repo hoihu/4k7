@@ -238,7 +238,7 @@ gave it (to be recorded with the op), the ledger entry and its message, the revi
 In the Inspector it is a "Why" section. Where nothing is recorded it says so. It makes the review of a
 changeset quicker and is the thing a user learns from.
 
-Built for parts (`explain { ref }`, [ops-api](ops-api.md) §2): the session's changesets that added and changed the part, the spec items that name or count it, its ledger entries, waivers, block, board and its card's provenance. Still open: values and nets' attributes on their own, constraints as subjects, the calculator call behind a value (not recorded yet), the reviewer finding, and a history that outlives the session. The Inspector shows it as a "Why" section when one part is selected (`apps/web/src/lib/whydoc.ts`): read-only, with the not-recorded lines as text.
+Built for parts (`explain { ref }`, [ops-api](ops-api.md) §2): the session's changesets that added and changed the part, the spec items that name or count it, its ledger entries, waivers, block, board and its card's provenance. Built for nets (`explain { net }`): the changesets that created, renamed it or changed its attributes, each attribute with the changeset that last set it, the spec items that name or measure it, the ledger entries (by their text: no ledger kind refers to a net) and waivers that name it, its boards and the mates that carry it. Still open: values on their own, constraints as subjects, the calculator call behind a value (not recorded yet), the reviewer finding, and a history that outlives the session. The Inspector shows it as a "Why" section when one part is selected (`apps/web/src/lib/whydoc.ts`): read-only, with the not-recorded lines as text; nets have no Why section yet.
 
 ## 7. Hints beyond chat (A9)
 
