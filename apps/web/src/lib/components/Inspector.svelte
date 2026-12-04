@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { ASSEMBLY_HOUSES, currencySymbol, drawingFinding, feeFreeTiers, whose, type ParamSpec, type SupplierPart } from '@4k7/schema';
+  import { ASSEMBLY_HOUSES, currencySymbol, type ExplainAnswer, drawingFinding, feeFreeTiers, whose, type ParamSpec, type SupplierPart } from '@4k7/schema';
   import { canPackage, describePart, lifecycleWarning, samePackage, sourcingMismatch, stockState } from '@4k7/parts';
   import { app, type InspectorTab } from '../app.svelte.ts';
   import { catalogueOf } from '../sourcing.ts';
   import { SPEC_EMPTY, specTab } from '../specdoc.ts';
   import { specEdit, type SpecAction } from '../specedit.ts';
+  import { whySection, type WhySection } from '../whydoc.ts';
 
   interface ComponentInfo {
     refdes: string;
@@ -53,6 +54,21 @@
         info = null;
         infoError = `${ref} could not be read: ${e.message}`;
       });
+  });
+
+  /** The "Why" section: only when exactly one part is selected (docs/design/agent-workflows.md §6). */
+  let why = $state<WhySection | null>(null);
+  $effect(() => {
+    const ref = app.selection.length === 1 ? sel : undefined;
+    void app.k; // refresh when the design changes
+    why = null;
+    if (!ref) return;
+    app
+      .queryExplain(ref)
+      .then((r) => {
+        if (app.selection.length === 1 && app.selection[0] === ref) why = r && typeof r === 'object' && 'not_recorded' in r ? whySection(r as ExplainAnswer) : null;
+      })
+      .catch(() => {}); // no section rather than an error: the part's own section says if it cannot be read
   });
 
   /** Pick a package for the selected part ('' = back to the design default). */
@@ -557,6 +573,26 @@
         {#if info.constraints.length}
           <div class="sect">Constraints</div>
           <ul class="rows">{#each info.constraints as c (c.id)}<li class="r"><span class="grow mono trunc">{c.text}</span><span class="tag" class:hard={c.strength === 'hard'}>{c.strength}</span></li>{/each}</ul>
+        {/if}
+        {#if why}
+          <div class="sect">Why</div>
+          <p class="note">{why.where}</p>
+          <ul class="rows">
+            {#each why.history as h, i (i)}
+              <li class="r" title={h.time ?? 'not accepted yet'}><span class="grow">{h.text}{#if h.what.length}<span class="muted mono"> · {h.what.join('; ')}</span>{/if}</span><span class="tag" class:info={h.tag === 'you'} class:warn={h.tag === 'pending'}>{h.tag}</span></li>
+            {/each}
+            {#each why.spec as s, i (i)}
+              <li class="r"><span class="grow">Spec: {s.text}</span><span class="tag" class:spec-bad={s.bad}>{s.status}</span></li>
+            {/each}
+            {#each why.ledger as l (l.id)}
+              <li class="r" title={l.quote ? `“${l.quote}”` : `by ${l.by}`}><span class="grow mono trunc">{l.text}</span><span class="tag" class:hard={l.strength === 'hard'}>{l.strength}</span></li>
+            {/each}
+            {#each why.waivers as w, i (i)}
+              <li class="r"><span class="grow">Waived {w.text}</span><span class="tag" class:info={w.by === 'you'}>{w.by}</span></li>
+            {/each}
+            <li class="r"><span class="grow">{why.card.text}{#if why.card.href} · <a href={why.card.href} target="_blank" rel="noopener">datasheet</a>{/if}</span></li>
+          </ul>
+          {#each why.notRecorded as n, i (i)}<p class="note">{n[0]!.toUpperCase()}{n.slice(1)}.</p>{/each}
         {/if}
         <div class="sect">Hints</div>
         <div class="sugg">

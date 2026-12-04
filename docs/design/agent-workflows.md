@@ -192,7 +192,7 @@ gave it (to be recorded with the op), the ledger entry and its message, the revi
 In the Inspector it is a "Why" section. Where nothing is recorded it says so. It makes the review of a
 changeset quicker and is the thing a user learns from.
 
-Built for parts (`explain { ref }`, [ops-api](ops-api.md) §2): the session's changesets that added and changed the part, the spec items that name or count it, its ledger entries, waivers, block, board and its card's provenance. Still open: values and nets' attributes on their own, constraints as subjects, the calculator call behind a value (not recorded yet), the reviewer finding, a history that outlives the session, and the Inspector's "Why" section.
+Built for parts (`explain { ref }`, [ops-api](ops-api.md) §2): the session's changesets that added and changed the part, the spec items that name or count it, its ledger entries, waivers, block, board and its card's provenance. Still open: values and nets' attributes on their own, constraints as subjects, the calculator call behind a value (not recorded yet), the reviewer finding, and a history that outlives the session. The Inspector shows it as a "Why" section when one part is selected (`apps/web/src/lib/whydoc.ts`): read-only, with the not-recorded lines as text.
 
 ## 7. Hints beyond chat (A9)
 

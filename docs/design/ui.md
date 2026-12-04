@@ -30,6 +30,7 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    out ([spec](spec.md) §7). The user adds an item (a field on top), changes its text (in the opened row)
    and removes it (its ✕), ticks a manual verifier (its checkbox) and confirms an assumed item (Confirm),
    each a user edit through `specify` / `remove_spec` like any other: undoable, in History.
+   With one part selected, Selection ends with a read-only Why section from `explain` ([agent-workflows](agent-workflows.md) §6).
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
