@@ -2,6 +2,7 @@ import type { Stackup } from './stackup.ts';
 import type { EditOp } from './ops.ts';
 import type { ScopeOutcome } from './scope.ts';
 import type { QuarterTurn, SpecItem, SpecVerifier, ValueSeries } from './model.ts';
+import type { Provenance } from './part.ts';
 import { drawingFinding } from './rules.ts';
 
 /**
@@ -439,6 +440,36 @@ export interface SpecCounts {
 
 /** What a verifier came to: holds, fails or unknown, with one sentence why. Nets, boards and parts by name. */
 export type SpecVerifierResult = SpecVerifier & { result: 'holds' | 'fails' | 'unknown'; why: string };
+
+/**
+ * design_query explain for a part (packages/kernel/src/explain.ts, docs/design/agent-workflows.md §6):
+ * only what the design records, each with its source; not_recorded says per kind where nothing does.
+ */
+export interface ExplainAnswer {
+  ref: string;
+  /** Its part card's id. */
+  part: string;
+  value: string;
+  sheet: string;
+  /** Only on a design of several boards: the board it is on. */
+  board?: string;
+  /** The functional block (describe) it is in, by title, or null. */
+  block: string | null;
+  /**
+   * The accepted changesets of this session that added or changed it, oldest first, then the pending
+   * change (entry, by and time null). `what`: what a change did to it ("resistance 31.6k → 33k").
+   */
+  history: { entry: number | null; change: 'added' | 'changed' | 'pending'; summary: string; by: 'user' | 'agent' | null; time: string | null; what?: string[] }[];
+  /** Spec items whose text names it (in_text) or whose verifiers count it or name it, with their status and those verifiers' results. */
+  spec: { id: string; text: string; status: SpecStatus; assumed: boolean; in_text: boolean; verifiers: SpecVerifierResult[] }[];
+  /** Ledger entries with it as a or b. */
+  ledger: { id: string; text: string; strength: 'hard' | 'soft'; by: string; quote?: string }[];
+  waivers: { id: string; code: string; reason: string; by: 'user' | 'agent' }[];
+  /** Where its card's facts come from (builtin, a datasheet and page, the user) and its datasheet link; null when the card is missing. */
+  card: { provenance: Provenance; datasheet?: string } | null;
+  /** Each kind nothing records, in words: "no spec item names or counts U1". */
+  not_recorded: string[];
+}
 
 /** get_spec, and KernelState.spec: every item with its status and each verifier's result. */
 export interface SpecAnswer {

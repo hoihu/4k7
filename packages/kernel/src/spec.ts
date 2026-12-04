@@ -60,7 +60,7 @@ function checkCodes(items: SpecItem[]): Set<string> {
 const fact = (x: Diagnostic): FactFinding => ({ code: x.code, entities: [...x.entities], message: x.message, waived: !!x.waivedBy });
 
 /** A stored entity's part or net id, if it names one. */
-function entityTarget(e: string): { comp?: string; net?: string } {
+export function entityTarget(e: string): { comp?: string; net?: string } {
   if (e.startsWith('net:')) return { net: e.slice(4) };
   const dot = e.indexOf('.');
   return { comp: dot > 0 ? e.slice(0, dot) : e };
@@ -176,12 +176,19 @@ function entityName(e: string, f: SpecFacts): string | undefined {
   return e;
 }
 
+/** The fitted parts a part verifier counts (explain asks which items count a part). */
+export function partsCounted(v: Extract<SpecVerifier, { kind: 'part' }>, f: SpecFacts): SpecFacts['parts'] & {} {
+  const pins = (v.pins ?? []).map((p) => p.toUpperCase());
+  const text = (v.text ?? []).map((t) => t.toLowerCase());
+  return (f.parts ?? []).filter((p) => (v.board === undefined || p.board === v.board) && (!v.category || p.category === v.category) && pins.every((x) => p.pins.includes(x)) && (!text.length || text.some((t) => p.text.includes(t))));
+}
+
 function partResult(v: Extract<SpecVerifier, { kind: 'part' }>, f: SpecFacts): Result {
   const board = v.board !== undefined ? f.boards.find((b) => b.id === v.board) : undefined;
   if (v.board !== undefined && !board) return { result: 'unknown', why: 'the board it counts on is no longer in the design' };
   const pins = (v.pins ?? []).map((p) => p.toUpperCase());
   const text = (v.text ?? []).map((t) => t.toLowerCase());
-  const found = (f.parts ?? []).filter((p) => (!board || p.board === board.id) && (!v.category || p.category === v.category) && pins.every((x) => p.pins.includes(x)) && (!text.length || text.some((t) => p.text.includes(t))));
+  const found = partsCounted(v, f);
   const min = v.min ?? 1;
   const n = found.length;
   const refs = found.map((p) => p.refdes);

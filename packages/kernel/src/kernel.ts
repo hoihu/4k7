@@ -71,6 +71,7 @@ import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
+import { explainPart, type Commit } from './explain.ts';
 import { scorecard } from './scorecard.ts';
 import { bringUpPlan } from './bringup.ts';
 import type { RouteProgress } from './router.ts';
@@ -646,6 +647,13 @@ export class Kernel {
     return next.entry;
   }
 
+  /** The accepted commits oldest first with the design before and after each, then the pending change if any (explain). */
+  private commits(): Commit[] {
+    const out: Commit[] = this.undoStack.map((u, i) => ({ entry: u.entry, summary: u.entry.summary, before: u.design, after: this.undoStack[i + 1]?.design ?? this.committed }));
+    if (this.draft !== this.committed) out.push({ entry: null, summary: this.pendingSummaries.join('; ') || 'Edit', before: this.committed, after: this.draft });
+    return out;
+  }
+
   /* -------------------------------- queries ------------------------------- */
 
   /**
@@ -751,6 +759,11 @@ export class Kernel {
           })),
           constraints: Object.values(d.ledger).filter((k) => k.a === c.id || k.b === c.id).map((k) => ({ id: k.id, text: describeConstraint(d, k), strength: k.strength })),
         };
+      }
+      case 'explain': {
+        const c = findComponent(d, q.ref);
+        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref, Object.values(d.components).map((x) => x.refdes)));
+        return explainPart(d, c, this.commits(), d.spec ? { answer: this.specOf(d)!.answer, facts: this.specFactsOf(d, d.spec) } : null);
       }
       case 'get_net': {
         const n = findNet(d, q.net);
