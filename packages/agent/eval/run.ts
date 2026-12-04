@@ -21,7 +21,7 @@ export interface EvalTask {
   design?: string;
   /** What the scripted provider answers, one entry per model call. Real providers ignore it. */
   script?: Block[][];
-  /** What the user answers when asked (ask_user); a question with no answer left ends the run not ok. */
+  /** What the user answers when asked (ask_user); a question with no answer left ends the run not ok, unless it has a default to go on with. */
   answers?: EvalAnswer[];
   /**
    * Checked after the run, on top of a clean design. values: a part's value (as get_summary gives it) is one of these.
@@ -163,7 +163,7 @@ export async function runTask(design: Design | undefined, task: EvalTask, provid
   const { kernel, port, counts } = countingKernel(design);
   const answer = answerer(task.answers);
   const run: RunReport = { done: { reason: 'none' }, counts, turns: 0, tokensIn: 0, tokensOut: 0 };
-  const agent = new Agent({ provider, kernel: port });
+  const agent = new Agent({ provider, kernel: port, answer });
   let text: string | null = task.prompt;
   while (text !== null) {
     let question = '';

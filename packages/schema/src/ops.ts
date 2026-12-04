@@ -268,6 +268,10 @@ export const SpecifyOp = z.object({
   quote: z.string().optional().describe("The user's words it comes from. Without it the item is yours: an assumption the user is asked to confirm"),
   verify: z.array(SpecVerifierArg).optional().describe("How the kernel can tell; replaces the item's verifiers"),
   done: z.boolean().optional().describe("The item's manual verifier: the user says it holds (true) or no longer does (false). From you only with the user's words in quote"),
+  asked: z
+    .object({ question: z.string(), options: z.array(z.string()), default: z.string() })
+    .optional()
+    .describe('Set by ask_user with a default (a new item only): the question this assumption answers until the user does. Leave it out'),
 }).describe("Write down what the product must do (the spec), or change an item. An item of the user's (said by them, or with their words in quote) is theirs: without quote you may only add verifiers to it. One without quote is an assumption of yours until the user confirms it (specify its id again with their words in quote). See get_spec");
 
 export const RemoveSpecOp = z.object({

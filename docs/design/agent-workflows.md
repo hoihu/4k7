@@ -177,6 +177,9 @@ plan, meet at milestones, decide what was left open.
   the agent goes on with the default, records it as an assumed spec item (§2), and the question waits in
   a queue. Answered differently later, the item changes, its status turns, and the ordinary loop
   repairs the design. A question with no sensible default still blocks.
+  *Built (part 1):* `ask_user` takes a `default`; the agent goes on with it, the default is an assumed spec item
+  that carries the question (`asked`), and the design state lists the open questions. Still open of A7: answering
+  a queued question in the app, the plan step for the in-app agent, the gates and their cards, Gates mode, the budget.
 - **A budget.** A run has a limit in time and tokens, shown as it is used; at the limit it stops at the
   next gate with what it has.
 

@@ -153,7 +153,9 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   `artwork`, `read_datasheet`, `get_schematic_image`. Only how a turn starts and ends differs: Claude Code gets
   `get_context` (design state + canvas selection + pending changeset), `propose` (hands the working copy to the user;
   **refused while errors are open**, or while a spec item is violated without `spec_open`, commits directly in Auto mode) and, from a terminal, `wait_for_review` (blocks until
-  the user accepts or rejects); the in-app agent gets the state with each message and asks with `ask_user`.
+  the user accepts or rejects); the in-app agent gets the state with each message and asks with `ask_user`. A question with a `default` (one of its options) does not
+  end the turn: the agent goes on with it, it is recorded as an assumed spec item carrying the question (`asked`), and the state lists it
+  under open questions until the user confirms or changes it ([agent workflows](agent-workflows.md) §5).
 - **Plan step** (opt-in per project, Settings → General → Plan step; `"planStep": true` in the project file beside the
   conversation, off when absent): from a terminal the agent also gets `propose_plan { steps: string[], summary? }`. The
   app shows the steps, numbered, as a card in the chat, read-only, with Accept / Reject and a comment box. `wait_for_review`
