@@ -143,6 +143,20 @@ export function askWithDefault(q: AskUser): null | { error: string } | { default
   };
 }
 
+/**
+ * The user answers a queued question (docs/design/agent-workflows.md §5): the assumed item that carries it becomes
+ * theirs, its text the chosen option, sent as the user's specify with its id (so it is undoable, the item's status
+ * is evaluated again, and the question is no longer open). The default closes the question too. Its verifiers stay.
+ */
+export function answerQuestion(item: Pick<SpecAnswer['items'][number], 'id' | 'assumed' | 'asked'>, answer: string): { error: string } | { summary: string; ops: Transaction['ops'] } {
+  const q = item.assumed ? item.asked : undefined;
+  if (!q) return { error: `${item.id} has no open question.` };
+  const want = answer.trim().toLowerCase();
+  const chosen = q.options.find((o) => o.trim().toLowerCase() === want);
+  if (chosen === undefined) return { error: `"${answer.trim()}" is not one of the options for "${q.question}": ${q.options.join(', ')}.` };
+  return { summary: `Spec: answered "${q.question}": ${chosen}`, ops: [{ op: 'specify', id: item.id, text: `${chosen} (answer to "${q.question}")` }] };
+}
+
 export const ProposeInput = z.object({
   summary: z.string().min(3).describe('One line describing the whole changeset, shown to the user'),
   message: z.string().optional().describe('Short note to the user: assumptions, warnings left, questions'),

@@ -56,6 +56,25 @@ describe('the Spec tab: an action to its op', () => {
   });
 });
 
+describe('the Spec tab: a queued question', () => {
+  const asked = { question: 'Which package for the decoupling caps?', options: ['0402', '0603'], default: '0603' };
+  const answer = (items: Partial<SpecAnswer['items'][number]>[]): SpecAnswer => ({
+    counts: { verified: 0, violated: 0, unverified: items.length, waived: 0, assumed: 1 },
+    items: items.map((x, i) => ({ id: `q_${i + 1}`, text: 't', source: { type: 'agent' }, assumed: true, status: 'unverified', verify: [], ...x })),
+  });
+
+  it('shows the question, its options and the default on an assumed item that carries one, and none elsewhere', () => {
+    const rows = specTab(answer([{ asked }, {}, { asked, assumed: false, source: { type: 'user' } }]))!.rows;
+    expect(rows.map((r) => r.question)).toEqual([asked, null, null]);
+  });
+
+  it('answers with specify by the item\'s id and the chosen option as its text; refuses another answer', () => {
+    const item = { id: 'q_1', assumed: true, asked };
+    expect(specEdit({ kind: 'answer', item, answer: '0402' })).toEqual({ summary: `Spec: answered "${asked.question}": 0402`, ops: [{ op: 'specify', id: 'q_1', text: `0402 (answer to "${asked.question}")` }] });
+    expect(specEdit({ kind: 'answer', item, answer: '1206' })).toEqual({ error: `"1206" is not one of the options for "${asked.question}": 0402, 0603.` });
+  });
+});
+
 describe('the Spec tab on a design of several boards', () => {
   const spec = (k: Kernel) => k.query({ op: 'get_spec' }) as SpecAnswer;
   /** As the app's userEdit sends it: the shown board added, applied as the user's, accepted. */

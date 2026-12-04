@@ -396,7 +396,7 @@
         <ul class="rows">
           {#each spec.rows as r (r.id)}
             <li>
-              <details class="row">
+              <details class="row" open={!!r.question}>
                 <summary class="r">
                   <span class="grow trunc">{r.text}</span>
                   {#each r.boards as b (b)}<span class="tag">{b}</span>{/each}
@@ -404,6 +404,10 @@
                   <button class="ib x" aria-label="Remove {r.text}" disabled={!!app.k?.proposal} onclick={(e) => { e.preventDefault(); void specAct({ kind: 'remove', id: r.id, was: r.text }); }}>✕</button>
                 </summary>
                 <div class="more">
+                  {#if r.question}
+                    <div class="spec-q">The agent asked: {r.question.question}</div>
+                    <div class="r spec-opts">{#each r.question.options as o (o)}<button class="btn" disabled={!!app.k?.proposal} title={o === r.question.default ? 'The default the agent went on with' : `Answer ${o}`} onclick={() => void specAct({ kind: 'answer', item: { id: r.id, assumed: r.assumed, asked: r.question! }, answer: o })}>{o}{o === r.question.default ? ' (default)' : ''}</button>{/each}</div>
+                  {/if}
                   <input class="spec-text" value={r.text} aria-label="Text of {r.id}" disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'edit', id: r.id, text: el.value, was: r.text }))) el.value = r.text; }} />
                   {#if r.assumed}<button class="btn" disabled={!!app.k?.proposal} onclick={() => void specAct({ kind: 'confirm', id: r.id, was: r.text, assumed: r.assumed })}>Confirm</button>{/if}
                   {#each r.how as v, i (i)}<div>{#if r.kinds[i] === 'manual'}<input type="checkbox" aria-label="Checked by hand: {r.text}" checked={v.result === 'holds'} disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'tick', id: r.id, was: r.text, verifier: 'manual', done: el.checked }))) el.checked = !el.checked; }} /> {/if}{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
@@ -609,6 +613,8 @@
 <style>
   .insp { height: 100%; }
   .spec-bad, .spec-fails { color: var(--err); }
+  .spec-q { margin-bottom: 4px; }
+  .spec-opts { gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
   .spec-text { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; height: 32px; padding: 0 4px; }
   .tabs button { border: 0; background: transparent; padding: 0 8px; font-size: 12px; color: var(--txt-3); border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 4px; }

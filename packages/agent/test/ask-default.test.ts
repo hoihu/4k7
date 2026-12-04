@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askWithDefault, type Design } from '@4k7/schema';
+import { answerQuestion, askWithDefault, type Design } from '@4k7/schema';
 import { Kernel } from '@4k7/kernel';
 import { Agent } from '../src/loop.ts';
 import { formatDesignContext } from '../src/prompt.ts';
@@ -117,5 +117,55 @@ describe('ask_user with a default in the evals', () => {
     expect(kernel.state().spec!.items).toHaveLength(1);
     const ctx = await call('get_context', {});
     expect((ctx.content[0] as { text: string }).text).toContain('open questions (1,');
+  });
+});
+
+describe('answering a queued question (the user, from the app)', () => {
+  /** A design of two boards with the question asked with default 0603, accepted. */
+  async function queued() {
+    const k = twoBoards();
+    await turn(k, [ask({ default: '0603' }), [{ type: 'text', text: 'ok' }]]);
+    k.accept(); // the user accepted the agent's changeset
+    const item = () => k.state().spec!.items.find((x) => x.asked)!;
+    return { k, item };
+  }
+  const ctx = (k: Kernel) => {
+    const s = k.state();
+    return formatDesignContext({ summary: s.summary, diagnostics: s.diagnostics, ledger: s.ledger, spec: s.spec, selection: [] });
+  };
+  const send = (k: Kernel, e: ReturnType<typeof answerQuestion>) => {
+    if ('error' in e) throw new Error(e.error);
+    const r = k.transact({ summary: e.summary, ops: e.ops }, 'user');
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    k.accept(undefined, 'user', e.summary);
+  };
+
+  it('another option changes the item, makes it the user\'s and closes the question; undo opens it again', async () => {
+    const { k, item } = await queued();
+    const before = item();
+    expect(ctx(k)).toContain('open questions (1,');
+    send(k, answerQuestion(before, '0402'));
+    expect(item()).toMatchObject({ id: before.id, text: `0402 (answer to "${Q}")`, assumed: false, source: { type: 'user' } });
+    expect(ctx(k)).not.toContain('open questions');
+    expect(k.state().spec!.counts.assumed).toBe(0);
+
+    k.undo();
+    expect(item()).toEqual(before);
+    expect(ctx(k)).toContain(`open questions (1, you went on with the default; the user has not answered):\n  ${before.id} "${Q}"`);
+  });
+
+  it('the default keeps the value and closes the question', async () => {
+    const { k, item } = await queued();
+    const before = item();
+    send(k, answerQuestion(before, ' 0603 '));
+    expect(item()).toMatchObject({ text: `0603 (answer to "${Q}")`, assumed: false, status: before.status, verify: before.verify });
+    expect(ctx(k)).not.toContain('open questions');
+  });
+
+  it('refuses an answer that is not an option, and an item with no open question', async () => {
+    const { item } = await queued();
+    expect(answerQuestion(item(), '0805')).toEqual({ error: `"0805" is not one of the options for "${Q}": 0402, 0603.` });
+    expect(answerQuestion({ ...item(), assumed: false }, '0402')).toEqual({ error: `${item().id} has no open question.` });
+    expect(answerQuestion({ id: 'q_9', assumed: true }, '0402')).toEqual({ error: 'q_9 has no open question.' });
   });
 });
