@@ -2,6 +2,7 @@
   import { app, type ChatItem } from '../app.svelte.ts';
   import ChangesetCard from './ChangesetCard.svelte';
   import PlanCard from './PlanCard.svelte';
+  import GateCard from './GateCard.svelte';
   import { markdown } from '../markdown.ts';
   import { USAGE_TITLE, usageLine } from '../usage.ts';
 
@@ -47,6 +48,8 @@
             {/each}
           </div>
         </div>
+      {:else if s.type === 'gate'}
+        <GateCard card={s.card} />
       {:else if s.type === 'error'}
         <div class="err">{s.text}</div>
       {:else if s.type === 'note'}

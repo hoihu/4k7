@@ -7,6 +7,7 @@ import { DraftPin, PackageInfo } from './ingest.ts';
 import { QueryOp, Transaction } from './ops.ts';
 import type { SpecAnswer } from './results.ts';
 import { ASSEMBLY_HOUSES, feeFreeTiers } from './sourcing.ts';
+import { ReachGateInput } from './gate.ts';
 
 export const CalcCall = z.object({
   fn: z
@@ -414,6 +415,7 @@ export const TOOL_NAMES = {
   waitForReview: 'wait_for_review',
   proposePlan: 'propose_plan',
   updatePlan: 'update_plan',
+  reachGate: 'reach_gate',
 } as const;
 
 /** The sourcing tool, shared by the in-app agent and the MCP server. */
@@ -588,6 +590,14 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
           input_schema: schemaOf(UpdatePlanInput),
         }]
       : []),
+    {
+      name: TOOL_NAMES.reachGate,
+      description:
+        "Call when a gate's work is done: architecture (blocks, power tree, main parts), schematic, placement, routing, files. " +
+        'Answers with the gate card the user sees (the scorecard, what changed since the last gate, each spec item\'s status, your ' +
+        'assumptions, the open questions, the open findings)' + (engine === 'app' ? ' and ends your turn: the user reviews the card and says how to go on.' : '; show it to the user and stop until they say how to go on.'),
+      input_schema: schemaOf(ReachGateInput),
+    },
     ...(engine === 'cli'
       ? [{
           name: TOOL_NAMES.proposePlan,

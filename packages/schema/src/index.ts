@@ -18,3 +18,4 @@ export * from './checks.ts';
 export * from './enclosure.ts';
 export * from './conversation.ts';
 export * from './font.ts';
+export * from './gate.ts';

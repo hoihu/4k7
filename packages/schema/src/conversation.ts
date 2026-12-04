@@ -6,6 +6,7 @@
  */
 import type { Design } from './model.ts';
 import type { TokenCount } from './server.ts';
+import type { GateCard } from './gate.ts';
 
 export type Segment =
   | { type: 'text'; text: string }
@@ -13,6 +14,8 @@ export type Segment =
   | { type: 'tool'; label: string; ok: boolean; detail: string }
   | { type: 'verify'; round: number; errors: number; message: string; /** A look over the drawing (new SCH.* warnings), not errors to fix. */ review?: boolean }
   | { type: 'question'; question: string; options: string[]; answered?: string }
+  /** The agent reached a gate (reach_gate): the card it posted, read-only. */
+  | { type: 'gate'; card: GateCard }
   | { type: 'error'; text: string }
   /** Something the server says about the run (e.g. a setting the model does not take). */
   | { type: 'note'; text: string };

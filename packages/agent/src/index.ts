@@ -1,5 +1,6 @@
 export * from './types.ts';
 export { Agent, type AgentOptions } from './loop.ts';
+export { Gates } from './gate.ts';
 export { runKernelTool, unknownTool, type ToolExecutor, type ToolImage, type ToolOutcome } from './tools.ts';
 export { runCalc, calcBoard, nearestE, CalcError } from './calc.ts';
 export { SYSTEM_PROMPT, formatDesignContext } from './prompt.ts';

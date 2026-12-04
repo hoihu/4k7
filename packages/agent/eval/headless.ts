@@ -14,6 +14,7 @@ import { LocalServer, type CallResult } from '../../../tools/server/src/server.t
 import { formatDesignContext } from '../src/prompt.ts';
 import { effectOf } from '../src/loop.ts';
 import { runKernelTool } from '../src/tools.ts';
+import { Gates } from '../src/gate.ts';
 import { answerer, countingKernel, scoreRun, type EvalTask, type RunReport, type Score } from './run.ts';
 
 export interface HeadlessServer {
@@ -38,6 +39,7 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
   const port = { ...k.port, query: async (q: unknown) => k.kernel.query(q, { guides: GUIDES }) };
   const answer = answerer(task.answers);
   const unanswered: string[] = [];
+  const gates = new Gates();
   const text = (t: string, isError = false): CallResult => ({ isError, content: [{ type: 'text', text: t }] });
 
   async function call(tool: string, input: unknown): Promise<CallResult> {
@@ -65,6 +67,10 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
       }
       case TOOL_NAMES.waitForReview:
         return text('Nothing is pending review.');
+      case TOOL_NAMES.reachGate: {
+        const o = await gates.reach(port, input);
+        return 'card' in o ? text(o.text) : text(o.error, true);
+      }
       case TOOL_NAMES.proposePlan:
         return text(`Refused: ${PLAN_STEP_OFF}`, true);
       case TOOL_NAMES.ask: {

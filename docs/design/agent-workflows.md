@@ -192,8 +192,17 @@ plan, meet at milestones, decide what was left open.
   and clearing the chat or opening another project forgets it. The changeset of a turn carries the step that was doing
   at its last design change (`changeset.step` on the chat item; the first doing step when several are). The chat
   shows the plan above the composer, read-only, and the changeset card names its step. Unlike the terminal's plan
-  it does not wait for the user's acceptance, and the project's Plan step setting does not apply to it. Still open
-  of A7: the gates and their cards, Gates mode, the budget.
+  it does not wait for the user's acceptance, and the project's Plan step setting does not apply to it.   *Built (part 4):* the gates and the gate card. The agent calls `reach_gate { gate }` (one of `architecture`,
+  `schematic`, `placement`, `routing`, `files`; another name is refused) when a gate's work is done. One builder,
+  `gateCard` in `packages/schema/src/gate.ts`, makes the card from the design state and `get_scorecard`, over all
+  boards: the scorecard, what changed since the last gate (parts, nets, track, vias, errors, warnings, spec items
+  verified and violated, before → now; none at the first gate), each spec item's status, the assumed items, the open
+  questions and the open findings. The last gate's numbers are run state (`Gates` in `packages/agent/src/gate.ts`),
+  forgotten with the conversation and shared by the in-app agent and terminal agents of the same chat. The in-app loop
+  posts the card into the chat (a read-only `gate` segment) and ends the run as a blocking question does; the card's
+  text reaches the model with the user's next message. Terminal agents (and the headless eval server) get the card as
+  text and are told to stop; the app posts it in the chat too. The eval runner goes on past a gate, as Auto would.
+  Still open of A7: Gates mode, the budget.
 - **A budget.** A run has a limit in time and tokens, shown as it is used; at the limit it stops at the
   next gate with what it has.
 

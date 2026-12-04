@@ -165,6 +165,7 @@ export async function runTask(design: Design | undefined, task: EvalTask, provid
   const run: RunReport = { done: { reason: 'none' }, counts, turns: 0, tokensIn: 0, tokensOut: 0 };
   const agent = new Agent({ provider, kernel: port, answer });
   let text: string | null = task.prompt;
+  let gates = 0;
   while (text !== null) {
     let question = '';
     await agent.run(text, { selection: [] }, (e) => {
@@ -175,7 +176,8 @@ export async function runTask(design: Design | undefined, task: EvalTask, provid
       } else if (e.type === 'question') question = e.question;
       else if (e.type === 'done') run.done = e;
     });
-    text = run.done.reason === 'question' ? answer(question) : null;
+    // past a gate the run goes on, as in Auto (at most five)
+    text = run.done.reason === 'question' ? answer(question) : run.done.reason === 'gate' && ++gates <= 5 ? 'Go on.' : null;
     if (run.done.reason === 'question' && text === null) run.done = { reason: 'question', message: `no answer for "${question}"` };
   }
   return scoreRun(kernel, task, run);
