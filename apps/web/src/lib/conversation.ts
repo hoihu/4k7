@@ -3,6 +3,7 @@
  * design when a file is read, put back after it when one is written.
  */
 import { CONVERSATION_FORMAT, type ChatItem, type Conversation, type ConversationSession, type Design, type ProjectFile } from '@4k7/schema';
+import { changesetState } from './plan.ts';
 
 /**
  * How large the conversation may make the file (characters of JSON). The server takes up to 64 MB
@@ -65,7 +66,7 @@ export function restoredSessions(c: Conversation | null): ConversationSession[] 
       items: s.items.map((it): ChatItem => ({
         ...it,
         status: 'done',
-        ...(it.changeset?.state === 'pending' ? { changeset: { state: 'unreviewed', note: 'Not reviewed: the project was closed with these changes pending.' } } : {}),
+        ...(it.changeset?.state === 'pending' ? { changeset: changesetState(it.changeset, 'unreviewed', 'Not reviewed: the project was closed with these changes pending.') } : {}),
         ...(it.plan?.state === 'pending' ? { plan: { ...it.plan, state: 'unreviewed' } } : {}),
       })),
     }));

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type ChatItem } from '../app.svelte.ts';
   import { specLine } from '../specdoc.ts';
+  import { stepLabel } from '../plan.ts';
 
   /** `readonly`: a message of an earlier conversation, never the live proposal. */
   let { item, readonly = false }: { item: ChatItem; readonly?: boolean } = $props();
@@ -9,6 +10,8 @@
   const delta = $derived(live ? { e: live.after.errors - live.before.errors, w: live.after.warnings - live.before.warnings } : null);
   // the spec of the design after the changeset (docs/design/spec.md §5); none: no line
   const spec = $derived(live ? specLine(app.k?.spec, app.specOpen[item.id]) : null);
+  // the plan step the in-app agent was doing when it made these changes (docs/design/agent-workflows.md §5)
+  const step = $derived(stepLabel(item.changeset?.step, readonly ? null : app.agentPlan));
   const sign = (n: number) => (n > 0 ? `+${n}` : String(n));
 </script>
 
@@ -21,6 +24,7 @@
         {#if delta && delta.w !== 0}<span class="n w" title="warnings">{sign(delta.w)}</span>{/if}
         <span class="muted mono">{live.after.errors}E {live.after.warnings}W</span>
       </div>
+      {#if step}<div class="stp">{step}</div>{/if}
       <ul class="rows">
         {#each live.hunks as h (h.id)}
           {@const off = !!app.hunkOff[h.id]}
@@ -55,6 +59,7 @@
       </div>
     {:else}
       <div class="cs-h"><span class="muted">{item.changeset.state === 'accepted' ? '✓' : item.changeset.state === 'rejected' ? '✕' : item.changeset.state === 'superseded' ? '↓' : '–'} {item.changeset.note ?? 'Still to review when this conversation ended.'}</span></div>
+      {#if step}<div class="stp last">{step}</div>{/if}
     {/if}
   </div>
 {/if}
@@ -74,5 +79,7 @@
   .spec.bad > div:first-child { color: var(--err); }
   .spec .v { color: var(--err); padding-left: 8px; }
   .spec .o { color: var(--txt-3); white-space: pre-wrap; }
+  .stp { padding: 3px 8px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--txt-2); }
+  .stp.last { border-bottom: 0; border-top: 1px solid var(--line); }
   .cs-f { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-top: 1px solid var(--line); }
 </style>

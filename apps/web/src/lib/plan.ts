@@ -3,7 +3,7 @@
  * task, the user accepts or rejects it with a comment in the chat, and wait_for_review gives the agent the decision.
  * See docs/design/ai-loop.md §6.
  */
-import type { ChatPlan } from '@4k7/schema';
+import type { ChatPlan, PlanStepStatus, TrackedPlan } from '@4k7/schema';
 
 /** What propose_plan answers when the project has the plan step off (shared with the eval server). */
 export { PLAN_STEP_OFF } from '@4k7/schema';
@@ -91,4 +91,22 @@ export class PlanReview {
     if (waiters.length) for (const w of waiters) w(result);
     else this.#unread = result;
   }
+}
+
+/** The in-app agent's plan as the chat panel lists it (read-only): each step with its status; none without a plan. */
+export function planRows(plan: TrackedPlan | null): { n: number; text: string; status: PlanStepStatus; mark: string }[] {
+  const mark = { todo: '○', doing: '▸', done: '✓' };
+  return (plan?.steps ?? []).map((text, i) => ({ n: i + 1, text, status: plan!.status[i] ?? 'todo', mark: mark[plan!.status[i] ?? 'todo'] }));
+}
+
+/** The plan step a changeset carries out, for its card; null when it carries out none. */
+export function stepLabel(step: number | undefined, plan: TrackedPlan | null): string | null {
+  if (!step) return null;
+  const text = plan?.steps[step - 1];
+  return text ? `Step ${step}: ${text}` : `Step ${step} of the plan`;
+}
+
+/** A changeset moved to another state (decided, superseded, unreviewed): it stays linked to the plan step it carried out. */
+export function changesetState<S extends string>(cs: { step?: number } | undefined, state: S, note: string): { state: S; note: string; step?: number } {
+  return { state, note, ...(cs?.step ? { step: cs.step } : {}) };
 }

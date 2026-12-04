@@ -2,6 +2,7 @@
   import { CHAT_FILE_TYPES, app } from '../app.svelte.ts';
   import { server } from '../server.svelte.ts';
   import ChatMessage from './ChatMessage.svelte';
+  import { planRows } from '../plan.ts';
   import ModelPicker from './ModelPicker.svelte';
   import { currentChoice, currentEffort, effortLevels, effortPatch } from '../models.ts';
 
@@ -127,6 +128,14 @@
       {/each}
     </div>
   </div>
+  {#if app.agentPlan}
+    <details class="plan" open aria-label="The agent's plan">
+      <summary>Plan{app.agentPlan.summary ? `: ${app.agentPlan.summary}` : ''} <span class="muted">{app.agentPlan.status.filter((s) => s === 'done').length}/{app.agentPlan.steps.length} done</span></summary>
+      <ol>
+        {#each planRows(app.agentPlan) as r (r.n)}<li class={r.status} title={r.status}><span class="mk">{r.mark}</span>{r.n}. {r.text}</li>{/each}
+      </ol>
+    </details>
+  {/if}
   <form class="composer" onsubmit={submit}>
     {#if app.selection.length}
       <div class="refs">
@@ -193,6 +202,13 @@
   .linkbtn { border: 0; background: none; padding: 0; color: inherit; text-decoration: underline; font-weight: 600; }
   .refs { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-bottom: 3px; }
   .rchip { font-family: var(--mono); font-size: 11px; background: var(--info-soft); color: var(--info); border-radius: 4px; padding: 0 5px; line-height: 18px; }
+  .plan { border-top: 1px solid var(--line); padding: 4px 8px; font-size: 12px; flex: none; max-height: 30%; overflow-y: auto; }
+  .plan summary { color: var(--txt-2); cursor: default; }
+  .plan ol { list-style: none; margin: 3px 0 0; padding: 0; }
+  .plan li { display: flex; gap: 5px; color: var(--txt-2); }
+  .plan li.doing { color: var(--txt); font-weight: 600; }
+  .plan li.done { color: var(--txt-3); }
+  .plan .mk { width: 1em; flex: none; text-align: center; }
   .composer { border-top: 1px solid var(--line); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 5px; flex: none; }
   .inp { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 8px; background: var(--canvas); padding: 2px 3px 3px 8px; }
   .inp:focus-within { border-color: var(--accent); }

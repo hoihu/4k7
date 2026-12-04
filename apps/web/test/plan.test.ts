@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProposePlanInput, type ChatPlan } from '@4k7/schema';
-import { PLAN_STEP_OFF, PlanReview } from '../src/lib/plan.ts';
+import { PLAN_STEP_OFF, PlanReview, changesetState, planRows, stepLabel } from '../src/lib/plan.ts';
 
 afterEach(() => vi.useRealTimers());
 
@@ -75,5 +75,41 @@ describe('the plan step', () => {
 
   it('tells the agent clearly when the project has the plan step off', () => {
     expect(PLAN_STEP_OFF).toMatch(/plan step is off for this project/);
+  });
+});
+
+describe("the in-app agent's plan in the chat panel", () => {
+  const plan = { steps, summary: 'Sensor board', status: ['done', 'doing', 'todo'] as const };
+
+  it('lists each step with its status', () => {
+    expect(planRows({ ...plan, status: [...plan.status] })).toEqual([
+      { n: 1, text: steps[0], status: 'done', mark: '✓' },
+      { n: 2, text: steps[1], status: 'doing', mark: '▸' },
+      { n: 3, text: steps[2], status: 'todo', mark: '○' },
+    ]);
+  });
+
+  it('shows nothing without a plan', () => {
+    expect(planRows(null)).toEqual([]);
+  });
+
+  it('names the step a changeset carries out', () => {
+    expect(stepLabel(2, { ...plan, status: [...plan.status] })).toBe(`Step 2: ${steps[1]}`);
+    expect(stepLabel(2, null)).toBe('Step 2 of the plan');
+    expect(stepLabel(undefined, null)).toBeNull();
+  });
+
+  it('keeps the step when the changeset is decided or superseded', () => {
+    const card = { state: 'pending' as const, step: 3 };
+    const accepted = changesetState(card, 'accepted', 'kept');
+    expect(accepted).toEqual({ state: 'accepted', note: 'kept', step: 3 });
+    expect(stepLabel(accepted.step, { ...plan, status: [...plan.status] })).toBe(`Step 3: ${steps[2]}`);
+    expect(stepLabel(accepted.step, null)).toBe('Step 3 of the plan');
+    expect(changesetState(card, 'rejected', 'no').step).toBe(3);
+    expect(changesetState(card, 'superseded', 'Continued below').step).toBe(3);
+    const plain = changesetState({ state: 'pending' }, 'accepted', 'kept');
+    expect(plain).toEqual({ state: 'accepted', note: 'kept' });
+    expect('step' in plain).toBe(false);
+    expect(changesetState(undefined, 'rejected', 'no')).toEqual({ state: 'rejected', note: 'no' });
   });
 });

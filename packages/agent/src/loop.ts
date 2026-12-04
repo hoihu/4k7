@@ -4,6 +4,8 @@
  * See docs/design/ai-loop.md.
  */
 import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
+import type { TrackedPlan } from '@4k7/schema';
+import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
 import type { AgentEvent, Block, KernelPort, Message, Provider } from './types.ts';
@@ -32,6 +34,10 @@ export class Agent {
   readonly messages: Message[] = [];
   private pending: PendingQuestion | null = null;
   private readonly tools = agentTools('app');
+  /** The plan the agent recorded (propose_plan) and tracks (update_plan); run state, forgotten with the conversation. */
+  plan: TrackedPlan | null = null;
+  /** The plan step that was doing at the last design change, which the proposal is linked to. */
+  proposalStep: number | undefined;
 
   constructor(private opts: AgentOptions) {}
 
@@ -47,6 +53,8 @@ export class Agent {
   reset(): void {
     this.messages.length = 0;
     this.pending = null;
+    this.plan = null;
+    this.proposalStep = undefined;
   }
 
   async run(userText: string, ctx: { selection: string[]; scope?: ScopeInfo | null; view?: ViewInfo | null; rules?: string; layoutRules?: string; enclosureRules?: string }, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
@@ -55,7 +63,7 @@ export class Agent {
     const fixBudget = this.opts.fixBudget ?? 5;
 
     const snap = await kernel.snapshot();
-    const context = formatDesignContext({ ...snap, selection: ctx.selection, scope: ctx.scope ?? null, view: ctx.view ?? null, rules: ctx.rules, layoutRules: ctx.layoutRules, enclosureRules: ctx.enclosureRules });
+    const context = formatDesignContext({ ...snap, selection: ctx.selection, scope: ctx.scope ?? null, view: ctx.view ?? null, rules: ctx.rules, layoutRules: ctx.layoutRules, enclosureRules: ctx.enclosureRules }) + (this.plan ? `\n${formatPlan(this.plan)}` : '');
     const content: Block[] = [];
     if (this.pending) {
       content.push(...this.pending.otherResults, { type: 'tool_result', tool_use_id: this.pending.askId, content: `The user answered: ${userText}` });
@@ -138,6 +146,16 @@ export class Agent {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: parsed.success ? 'Only one question per turn.' : `Invalid input: ${parsed.error.message}`, is_error: true });
             continue;
           }
+          if (u.name === TOOL_NAMES.proposePlan || u.name === TOOL_NAMES.updatePlan) {
+            const o = u.name === TOOL_NAMES.proposePlan ? recordPlan(u.input) : updatePlan(this.plan, u.input);
+            if ('plan' in o) {
+              this.plan = o.plan;
+              emit({ type: 'plan', plan: o.plan });
+            }
+            emit({ type: 'tool', id: u.id, name: u.name, label: 'plan' in o ? o.label : u.name, ok: 'plan' in o, detail: 'plan' in o ? o.text : o.error });
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: 'plan' in o ? o.text : o.error, ...('plan' in o ? {} : { is_error: true }) });
+            continue;
+          }
           const r = await this.execTool(u.name, u.input);
           emit({ type: 'tool', id: u.id, name: u.name, label: r.label, ok: !r.isError, detail: r.detail });
           results.push({ type: 'tool_result', tool_use_id: u.id, content: truncate(r.content), ...(r.images?.length ? { images: r.images } : {}), ...(r.isError ? { is_error: true } : {}) });
@@ -198,7 +216,9 @@ export class Agent {
   private async execTool(name: string, input: unknown): Promise<ToolOutcome> {
     const { exec, kernel } = this.opts;
     try {
-      return exec ? await exec(name, input) : ((await runKernelTool(kernel, name, input)) ?? unknownTool(name));
+      const r = exec ? await exec(name, input) : ((await runKernelTool(kernel, name, input)) ?? unknownTool(name));
+      if (name === TOOL_NAMES.edit && !r.isError) this.proposalStep = doingStep(this.plan);
+      return r;
     } catch (e) {
       const msg = errorMessage(e);
       return { content: `Tool failed: ${msg}`, isError: true, label: name, detail: msg };

@@ -47,7 +47,12 @@ export interface ChatItem {
    * This turn produced the proposal that is currently pending (or was decided). `unreviewed`: it
    * was still pending when the project was closed (a pending proposal is not saved).
    */
-  changeset?: { state: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'unreviewed'; note?: string };
+  changeset?: {
+    state: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'unreviewed';
+    note?: string;
+    /** The in-app agent's plan step (1 = the first) that was doing when it made the last of these changes. */
+    step?: number;
+  };
   /**
    * A plan an external agent proposed (propose_plan, the plan step): the steps as it wrote them, and the user's
    * decision with their comment. `unreviewed`: still pending when the conversation ended.

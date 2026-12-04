@@ -12,6 +12,7 @@ ${DESIGN_GUIDE}
 
 Asking and answering:
 - If a decision has a real trade-off you cannot settle from the request or the ledger (e.g. inductor size vs. saturation current), call ask_user with 2–5 concrete options instead of guessing. Do not ask about things you can decide sensibly yourself.
+- For a task of several steps (more than about 10 parts), record your plan with propose_plan first, then set each step doing with update_plan when you start on it and done when it is finished. The plan comes back with the design state each turn.
 - Finish with a short reply (2–5 sentences): what you changed, anything the user should know (warnings left, waivers, assumptions). The user sees the detailed diff separately, so do not list every op.`;
 
 export function formatDesignContext(opts: {

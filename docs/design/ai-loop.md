@@ -165,8 +165,9 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   `get_context` reports `plan_step: on|off`, and the server `instructions` tell the agent to send a plan first when it is on,
   for any task that adds more than about 10 parts. The tool is listed whenever the server runs for a terminal agent, and the
   tab refuses it when the project has the step off ("the plan step is off for this project …"). The tool list is fixed when
-  the client connects, and only the tab knows which project is open. Not yet: tracking the steps, editing them, or
-  linking a later `propose` to a step. Logic in `apps/web/src/lib/plan.ts`.
+  the client connects, and only the tab knows which project is open. Not yet for a terminal agent: tracking the steps, editing them, or
+  linking a later `propose` to a step. The in-app agent has `propose_plan` too, without a review, and tracks its
+  steps with `update_plan` ([agent workflows](agent-workflows.md) §5). Logic in `apps/web/src/lib/plan.ts`.
 - **Prompt**: the design guidance is one text (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`); the in-app system prompt
   and the server `instructions` (the external agent's equivalent of the system prompt) only add their engine's framing.
 - The in-app agent and an external agent never edit at the same time: server calls are refused while the in-app agent runs.

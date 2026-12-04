@@ -197,6 +197,22 @@ export const ProposePlanInput = z.object({
   summary: z.string().optional().describe('One line: what the plan builds, shown above the steps'),
 });
 
+/** A step's status as the in-app agent carries its plan out (update_plan). */
+export const PLAN_STEP_STATUSES = ['todo', 'doing', 'done'] as const;
+export type PlanStepStatus = (typeof PLAN_STEP_STATUSES)[number];
+
+/** The in-app agent's plan as it is carried out: propose_plan's steps and summary, each step with its status. */
+export interface TrackedPlan {
+  steps: string[];
+  summary?: string;
+  status: PlanStepStatus[];
+}
+
+export const UpdatePlanInput = z.object({
+  step: z.number().int().min(1).describe("The step's number in the plan (1 = the first)"),
+  status: z.enum(PLAN_STEP_STATUSES).describe('doing when you start on it, done when it is finished'),
+});
+
 /** What propose_plan answers when the project has the plan step off (the app, and the eval server). */
 export const PLAN_STEP_OFF =
   'The plan step is off for this project (Settings → General → Plan step), so no plan is shown. Go ahead with the task and propose the changes when they are done.';
@@ -397,6 +413,7 @@ export const TOOL_NAMES = {
   propose: 'propose',
   waitForReview: 'wait_for_review',
   proposePlan: 'propose_plan',
+  updatePlan: 'update_plan',
 } as const;
 
 /** The sourcing tool, shared by the in-app agent and the MCP server. */
@@ -555,6 +572,22 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
             'safe and cheap to undo; a question with no sensible default blocks.',
           input_schema: schemaOf(AskUser),
         }]),
+    ...(engine === 'app'
+      ? [{
+          name: TOOL_NAMES.proposePlan,
+          description:
+            'Record your plan before a task of several steps (more than about 10 parts): the steps in the order you will do them, ' +
+            'e.g. "U1 TPS54331 buck, 12 V → 3.3 V, parts per datasheet §8.2" or "USB-C connector on the left board edge". It does not ' +
+            'wait for the user: they see it in the chat beside the status of each step. A new plan replaces the old one.',
+          input_schema: schemaOf(ProposePlanInput),
+        }, {
+          name: TOOL_NAMES.updatePlan,
+          description:
+            "Set a step of your plan to doing when you start on it and to done when it is finished. The changes you make while a step " +
+            'is doing are linked to it in the changeset the user reviews.',
+          input_schema: schemaOf(UpdatePlanInput),
+        }]
+      : []),
     ...(engine === 'cli'
       ? [{
           name: TOOL_NAMES.proposePlan,
