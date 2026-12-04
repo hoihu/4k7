@@ -60,7 +60,7 @@ import {
 } from './persist.ts';
 import { disk, type ProjectEntry } from './disk.svelte.ts';
 import { fitConversation, projectJson, readProject, restoredSessions } from './conversation.ts';
-import { PLAN_STEP_OFF, PlanReview } from './plan.ts';
+import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 
@@ -1016,7 +1016,7 @@ class AppState {
 
   private markChangeset(state: 'accepted' | 'rejected', note: string) {
     const item = [...this.chat].reverse().find((c) => c.changeset?.state === 'pending');
-    if (item) item.changeset = { state, note };
+    if (item) item.changeset = changesetState(item.changeset, state, note);
     const waiters = this.reviewWaiters.splice(0);
     for (const w of waiters) w(state === 'accepted' ? `accepted: ${note}` : 'rejected by the user. Ask them what to change.');
   }
@@ -1849,7 +1849,7 @@ class AppState {
       // New instructions while a proposal is pending: the agent keeps building on the same
       // working copy and the next turn shows the combined changeset.
       const pending = [...this.chat].reverse().find((c) => c.changeset?.state === 'pending');
-      if (pending) pending.changeset = { state: 'superseded', note: 'Continued below; review the combined changeset there.' };
+      if (pending) pending.changeset = changesetState(pending.changeset, 'superseded', 'Continued below; review the combined changeset there.');
     }
     const refs = opts.scope ? [] : [...this.selection];
     this.turnView = opts.scope ? null : this.currentView();

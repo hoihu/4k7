@@ -105,3 +105,8 @@ export function stepLabel(step: number | undefined, plan: TrackedPlan | null): s
   const text = plan?.steps[step - 1];
   return text ? `Step ${step}: ${text}` : `Step ${step} of the plan`;
 }
+
+/** A changeset moved to another state (decided, superseded, unreviewed): it stays linked to the plan step it carried out. */
+export function changesetState<S extends string>(cs: { step?: number } | undefined, state: S, note: string): { state: S; note: string; step?: number } {
+  return { state, note, ...(cs?.step ? { step: cs.step } : {}) };
+}
