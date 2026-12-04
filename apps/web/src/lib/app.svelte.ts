@@ -21,7 +21,7 @@ import {
 } from '@4k7/agent';
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
-import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
+import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
 import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
@@ -165,6 +165,8 @@ class AppState {
   keepConversation = $state(false);
   /** External agents show a plan before a larger task (propose_plan), kept in the project file (Settings → General → Plan step). */
   planStep = $state(false);
+  /** The in-app agent's plan and its steps' status (propose_plan, update_plan), shown in the chat; forgotten with the conversation. */
+  agentPlan = $state<TrackedPlan | null>(null);
   /** Earlier conversations the project file keeps (before the chat was cleared or the project reopened); the agent does not see them. */
   chatArchive = $state.raw<ConversationSession[]>([]);
   running = $state(false);
@@ -411,6 +413,7 @@ class AppState {
     });
     if (!design) return false;
     this.agent.reset();
+    this.agentPlan = null;
     this.chat = [];
     this.hunkOff = {};
     this.specOpen = {};
@@ -1726,6 +1729,7 @@ class AppState {
       this.planStep = planStep;
     });
     this.agent.reset();
+    this.agentPlan = null;
     this.chat = [];
     this.hunkOff = {};
     await this.persist();
@@ -1875,7 +1879,8 @@ class AppState {
       this.abort = null;
       await this.refresh();
       if (this.k?.proposal) {
-        item.changeset = { state: 'pending' };
+        const step = viaAgent ? undefined : this.agent.proposalStep;
+        item.changeset = { state: 'pending', ...(step ? { step } : {}) };
         if (this.settings.mode === 'auto' && !this.k.diagnostics.some(mustFix)) await this.accept();
       }
       this.conversationChanged();
@@ -1994,6 +1999,9 @@ class AppState {
       case 'question':
         item.segments.push({ type: 'question', question: e.question, options: e.options });
         break;
+      case 'plan':
+        this.agentPlan = e.plan;
+        break;
       case 'usage':
         this.spend += costUsd(e.model ?? this.apiChoice.model, e.usage);
         if (e.model) this.lastModel = e.model;
@@ -2063,6 +2071,7 @@ class AppState {
     this.plans.drop();
     this.agentSession = null;
     this.agent.reset();
+    this.agentPlan = null;
     if (this.keepConversation && this.chat.length) this.chatArchive = [...this.chatArchive, { items: $state.snapshot(this.chat) as ChatItem[] }];
     this.chat = [];
     this.conversationChanged();

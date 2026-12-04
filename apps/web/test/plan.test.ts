@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProposePlanInput, type ChatPlan } from '@4k7/schema';
-import { PLAN_STEP_OFF, PlanReview } from '../src/lib/plan.ts';
+import { PLAN_STEP_OFF, PlanReview, planRows, stepLabel } from '../src/lib/plan.ts';
 
 afterEach(() => vi.useRealTimers());
 
@@ -75,5 +75,27 @@ describe('the plan step', () => {
 
   it('tells the agent clearly when the project has the plan step off', () => {
     expect(PLAN_STEP_OFF).toMatch(/plan step is off for this project/);
+  });
+});
+
+describe("the in-app agent's plan in the chat panel", () => {
+  const plan = { steps, summary: 'Sensor board', status: ['done', 'doing', 'todo'] as const };
+
+  it('lists each step with its status', () => {
+    expect(planRows({ ...plan, status: [...plan.status] })).toEqual([
+      { n: 1, text: steps[0], status: 'done', mark: '✓' },
+      { n: 2, text: steps[1], status: 'doing', mark: '▸' },
+      { n: 3, text: steps[2], status: 'todo', mark: '○' },
+    ]);
+  });
+
+  it('shows nothing without a plan', () => {
+    expect(planRows(null)).toEqual([]);
+  });
+
+  it('names the step a changeset carries out', () => {
+    expect(stepLabel(2, { ...plan, status: [...plan.status] })).toBe(`Step 2: ${steps[1]}`);
+    expect(stepLabel(2, null)).toBe('Step 2 of the plan');
+    expect(stepLabel(undefined, null)).toBeNull();
   });
 });

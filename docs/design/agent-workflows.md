@@ -184,8 +184,16 @@ plan, meet at milestones, decide what was left open.
   chosen option as its text (`answerQuestion` in `packages/schema/src/tools.ts`), so the item becomes the user's,
   its status is evaluated again, it is undoable, and the next turn no longer lists the question. The default
   closes the question too. An answer that is not an option is refused; the item's verifiers stay. No agent run
-  starts by itself. Still open of A7: the plan step for the in-app agent, the gates and their cards, Gates mode,
-  the budget.
+  starts by itself.
+  *Built (part 3):* the plan step for the in-app agent. It records its plan with the terminal agent's
+  `propose_plan { steps, summary? }` and sets a step `todo` / `doing` / `done` with `update_plan { step, status }`
+  (steps numbered from 1; a step the plan does not have is refused). The plan is run state of the loop
+  (`packages/agent/src/plan.ts`), not part of the design: it comes back with the design state each turn (`<plan>`),
+  and clearing the chat or opening another project forgets it. The changeset of a turn carries the step that was doing
+  at its last design change (`changeset.step` on the chat item; the first doing step when several are). The chat
+  shows the plan above the composer, read-only, and the changeset card names its step. Unlike the terminal's plan
+  it does not wait for the user's acceptance, and the project's Plan step setting does not apply to it. Still open
+  of A7: the gates and their cards, Gates mode, the budget.
 - **A budget.** A run has a limit in time and tokens, shown as it is used; at the limit it stops at the
   next gate with what it has.
 

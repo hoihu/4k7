@@ -1,4 +1,4 @@
-import type { DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
+import type { TrackedPlan, DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
 
 /** Provider-neutral conversation blocks. Assistant messages also keep the raw provider payload. */
 export type Block =
@@ -63,5 +63,6 @@ export type AgentEvent =
   | { type: 'tool'; id: string; name: string; label: string; ok: boolean; detail: string }
   | { type: 'verify'; round: number; errors: number; message: string; /** A look over the drawing (new SCH.* warnings), not errors to fix. */ review?: boolean }
   | { type: 'question'; question: string; options: string[] }
+  | { type: 'plan'; plan: TrackedPlan }
   | { type: 'usage'; usage: Usage; model?: string }
   | { type: 'done'; reason: 'complete' | 'question' | 'budget' | 'refusal' | 'max_tokens' | 'aborted' | 'error'; message?: string };
