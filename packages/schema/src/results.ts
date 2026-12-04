@@ -481,6 +481,8 @@ export interface SpecAnswer {
     assumed: boolean;
     status: SpecStatus;
     verify: SpecVerifierResult[];
+    /** The question the agent went on without an answer to (ask_user with a default). */
+    asked?: SpecItem['asked'];
   }[];
 }
 

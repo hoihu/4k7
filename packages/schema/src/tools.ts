@@ -110,8 +110,38 @@ export type SourcingInput = z.infer<typeof SourcingInput>;
 export const AskUser = z.object({
   question: z.string().min(5),
   options: z.array(z.string()).min(2).max(5).describe('Short, mutually exclusive choices'),
+  default: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'One of the options to go on with, only when going on with it is safe and cheap to undo. With it you do not wait: it is recorded as an ' +
+        'assumed spec item and the question waits for the user. Without it the question blocks: your turn ends until the user answers',
+    ),
 });
 export type AskUser = z.infer<typeof AskUser>;
+
+/**
+ * ask_user with a default does not wait (docs/design/agent-workflows.md §5): the agent goes on with the default, which is
+ * written down as an assumed spec item (specify without quote) carrying the question; the open questions are the assumed
+ * items that carry one. Shared by every place ask_user is answered. Null: no default, the question blocks.
+ */
+export function askWithDefault(q: AskUser): null | { error: string } | { default: string; tx: Transaction; answer(effect: string): string } {
+  if (q.default === undefined) return null;
+  const want = q.default.trim().toLowerCase();
+  const chosen = q.options.find((o) => o.trim().toLowerCase() === want);
+  if (chosen === undefined) return { error: `The default "${q.default}" is not one of the options (${q.options.join(', ')}): give one of them, or leave default out to wait for the user.` };
+  return {
+    default: chosen,
+    tx: {
+      summary: `Assume "${chosen}" until the user answers`,
+      ops: [{ op: 'specify', text: `${chosen} (assumed answer to "${q.question}")`, asked: { question: q.question, options: q.options, default: chosen } }],
+    },
+    answer: (effect) =>
+      `Not waiting for the user: go on with the default "${chosen}". It is recorded as an assumption (${effect}), and the question waits ` +
+      'among the open questions until the user answers.',
+  };
+}
 
 export const ProposeInput = z.object({
   summary: z.string().min(3).describe('One line describing the whole changeset, shown to the user'),
@@ -506,7 +536,9 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
           name: TOOL_NAMES.ask,
           description:
             'Ask the user one concrete question with 2–5 options when a decision has a real trade-off ' +
-            'you cannot settle from the request or the ledger. Ends your turn.',
+            'you cannot settle from the request or the ledger. Ends your turn, unless you give a default: then you go on with it at once, ' +
+            'it is recorded as an assumed spec item and the question waits for the user. Give a default only when going on with it is ' +
+            'safe and cheap to undo; a question with no sensible default blocks.',
           input_schema: schemaOf(AskUser),
         }]),
     ...(engine === 'cli'

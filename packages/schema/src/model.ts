@@ -427,6 +427,11 @@ export interface SpecItem {
   source: { type: 'user' | 'agent'; quote?: string };
   /** How it is verified. None: unverified. */
   verify: SpecVerifier[];
+  /**
+   * An assumption the agent went on with instead of waiting: the question it asked (ask_user with a default), its
+   * options and the default. Open while the item is the agent's (docs/design/agent-workflows.md §5).
+   */
+  asked?: { question: string; options: string[]; default: string };
 }
 
 /**

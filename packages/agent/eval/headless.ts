@@ -8,10 +8,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { AskUser, GuideTopic, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type Design, type ToolContent } from '@4k7/schema';
+import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type Design, type ToolContent } from '@4k7/schema';
 import { mcpHttpHandler, secretsMatch } from '../../../tools/server/src/mcp.ts';
 import { LocalServer, type CallResult } from '../../../tools/server/src/server.ts';
 import { formatDesignContext } from '../src/prompt.ts';
+import { effectOf } from '../src/loop.ts';
 import { runKernelTool } from '../src/tools.ts';
 import { answerer, countingKernel, scoreRun, type EvalTask, type RunReport, type Score } from './run.ts';
 
@@ -71,6 +72,12 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
         if (!args.success) return text(`Invalid input: ${args.error.message}`, true);
         const a = answer(args.data.question);
         if (a !== null) return text(`The user answered: ${a}`);
+        const d = askWithDefault(args.data);
+        if (d && 'error' in d) return text(d.error, true);
+        if (d) {
+          const r = (await runKernelTool(port, TOOL_NAMES.edit, d.tx))!;
+          return r.isError ? text(r.content, true) : text(d.answer(effectOf(r.content)));
+        }
         unanswered.push(args.data.question);
         return text('The user is not available to answer. End your turn here.', true);
       }

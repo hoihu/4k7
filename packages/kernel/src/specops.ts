@@ -130,7 +130,7 @@ export function specify(d: Design, op: SpecifyOp, by: 'user' | 'agent'): OpResul
     if (!theirs && list.some((v) => v.kind === 'manual' && v.done)) invalid(`Only the user ticks a manual verifier. ${ASK}`);
     const id = nextId(d, 'q');
     const source: SpecItem['source'] = by === 'user' ? { type: 'user', ...(op.quote ? { quote: op.quote } : {}) } : op.quote ? { type: 'user', quote: op.quote } : { type: 'agent' };
-    d.spec = { ...d.spec, [id]: { id, text: op.text.trim(), source, verify: list } };
+    d.spec = { ...d.spec, [id]: { id, text: op.text.trim(), source, verify: list, ...(op.asked ? { asked: structuredClone(op.asked) } : {}) } };
     return { op: op.op, effect: `added spec item ${id} "${op.text.trim()}"${source.type === 'agent' ? ' (assumed: yours until the user confirms it)' : ''}`, ids: [id] };
   }
   const old = d.spec?.[op.id];

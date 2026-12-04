@@ -306,7 +306,7 @@ export function evaluateSpec(spec: Record<string, SpecItem>, waivers: Record<str
     const assumed = it.source.type === 'agent';
     counts[status]++;
     if (assumed) counts.assumed++;
-    items.push({ id: it.id, text: it.text, source: { ...it.source }, assumed, status, verify: results.map(({ v, r }) => ({ ...shown(v, f), result: r.result, why: r.why })) });
+    items.push({ id: it.id, text: it.text, source: { ...it.source }, assumed, status, verify: results.map(({ v, r }) => ({ ...shown(v, f), result: r.result, why: r.why })), ...(it.asked ? { asked: structuredClone(it.asked) } : {}) });
     const mark = (code: string) => {
       const w = waiverOf(waivers, code, it.id);
       return w ? { waivedBy: w.id } : {};

@@ -3,7 +3,7 @@
  * finish a turn while the design has open errors (within a fix budget).
  * See docs/design/ai-loop.md.
  */
-import { AskUser, LAYOUT_SCH_RULES, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
+import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
 import type { AgentEvent, Block, KernelPort, Message, Provider } from './types.ts';
@@ -17,6 +17,8 @@ export interface AgentOptions {
   fixBudget?: number;
   /** Runs the tools (the app's executor, shared with the server). Default: the kernel tools only. */
   exec?: ToolExecutor;
+  /** Answers a question with a default before the agent goes on with it (the eval runner's scripted answers). */
+  answer?: (question: string) => string | null;
 }
 
 interface PendingQuestion {
@@ -116,6 +118,19 @@ export class Agent {
           }
           if (u.name === TOOL_NAMES.ask) {
             const parsed = AskUser.safeParse(u.input);
+            const scripted = parsed.success && parsed.data.default !== undefined ? (this.opts.answer?.(parsed.data.question) ?? null) : null;
+            if (scripted !== null) {
+              results.push({ type: 'tool_result', tool_use_id: u.id, content: `The user answered: ${scripted}` });
+              continue;
+            }
+            const d = parsed.success ? askWithDefault(parsed.data) : null;
+            if (d) {
+              const r = 'error' in d ? { content: d.error, isError: true, label: 'ask_user', detail: d.error } : await this.execTool(TOOL_NAMES.edit, d.tx);
+              const content = 'error' in d || r.isError ? r.content : d.answer(effectOf(r.content));
+              emit({ type: 'tool', id: u.id, name: u.name, label: 'ask_user · default', ok: !r.isError, detail: 'error' in d ? d.error : `${d.default}: ${parsed.data!.question}` });
+              results.push({ type: 'tool_result', tool_use_id: u.id, content, ...(r.isError ? { is_error: true } : {}) });
+              continue;
+            }
             if (parsed.success && !question) {
               question = { id: u.id, q: parsed.data };
               continue;
@@ -188,6 +203,15 @@ export class Agent {
       const msg = errorMessage(e);
       return { content: `Tool failed: ${msg}`, isError: true, label: name, detail: msg };
     }
+  }
+}
+
+/** The effect line of a design_edit result (compactTx's JSON), else the result as it is. */
+export function effectOf(content: string): string {
+  try {
+    return (JSON.parse(content) as { effects?: string[] }).effects?.join('; ') || content;
+  } catch {
+    return content;
   }
 }
 

@@ -95,7 +95,9 @@ the components it names (`a`, `b`), the arguments of its kind (`key`, `value`, `
 the design has none (it is never stored empty), so an older design and one without a spec look alike, and
 the format number did not change. A `SpecItem` has an `id` (`q_…`), a `text` (one statement that can be true
 or false), a `source` (`user` or `agent`, with the user's `quote`; an agent's item is an assumption until the
-user confirms it) and its verifiers `verify` (`SpecVerifier`: `part`, `measure`, `check`, `manual`). The
+user confirms it), its verifiers `verify` (`SpecVerifier`: `part`, `measure`, `check`, `manual`) and, optionally,
+`asked` (`{ question, options, default }`: the `ask_user` question with a default the agent went on with; open while
+the item is the agent's, see [agent workflows](agent-workflows.md) §5). The
 verifiers store nets, boards and parts by id, as the ledger stores components: `net` and `board` are ids, and a
 check's `entities` name a part by id (`c_5`, `c_5.EN`) and a net as `net:<id>`. The status of each item
 (verified, violated, unverified, waived) is worked out, never stored.

@@ -152,7 +152,7 @@ the agent loop against an in-process kernel, with no browser, and prints a score
 errors found without routing (pads that short), violated ledger constraints, ops applied and rejected,
 model calls and tokens (`npm run eval -- packages/agent/eval/tasks/decouple-led.json`). A task's `answers`
 reply to the agent's `ask_user` questions, in order or by `match` (a substring of the question); a question
-left without an answer ends the run not ok. `expect.values` checks a part's value (`"R1": ["240", "270"]`).
+left without an answer ends the run not ok, unless it carries a `default`: the run then goes on with it, as the app does. `expect.values` checks a part's value (`"R1": ["240", "270"]`).
 `expect.spec` is the brief's own spec items (`{ text, verify }`, as `specify` takes them), evaluated by the
 kernel's verifiers on the design the run left, whatever spec the agent wrote: each one not verified is in the
 score's `spec_failures` and `failures`. A design with a spec scores `spec_written` (`{ items, verified, assumed }`).

@@ -90,6 +90,10 @@ function formatSpec(spec: SpecAnswer): string[] {
     lines.push(`  ${it.id} ${it.status}${it.assumed ? ', assumed' : ''} "${it.text}"${why ? `: ${why}` : ''}`);
   }
   if (open.length > 15) lines.push(`  … ${open.length - 15} more (design_query get_spec)`);
+  // questions asked with a default that the user has not answered yet (docs/design/agent-workflows.md §5)
+  const asked = spec.items.filter((it) => it.asked && it.assumed);
+  if (asked.length) lines.push(`open questions (${asked.length}, you went on with the default; the user has not answered):`);
+  for (const it of asked) lines.push(`  ${it.id} "${it.asked!.question}" options: ${it.asked!.options.join(' | ')}; default: ${it.asked!.default}`);
   return lines;
 }
 
