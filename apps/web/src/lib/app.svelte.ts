@@ -1006,6 +1006,11 @@ class AppState {
     return this.kernel.query({ op: 'get_component', ref });
   }
 
+  /** Why a part is here (design_query explain): the Inspector's "Why" section. */
+  async queryExplain(ref: string): Promise<unknown> {
+    return this.kernel.query({ op: 'explain', ref });
+  }
+
   private markChangeset(state: 'accepted' | 'rejected', note: string) {
     const item = [...this.chat].reverse().find((c) => c.changeset?.state === 'pending');
     if (item) item.changeset = { state, note };
