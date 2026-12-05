@@ -52,17 +52,14 @@ dev work at real designs. `FOURK7_PROJECTS` / `projectsDir` in `~/.4k7/server.js
 
 - Feature and fix PRs add their entry under `## Unreleased` (top of the file) in the same change (e.g. 3f598ae,
   f5ab005). `Unreleased` is left out of the site page and the release notes.
-- Sections are `###` headings by area (Schematic, Sourcing, Fixes, Gerber viewer, ...), entries are `- ` bullets.
-- Each bullet starts with a **bold lead sentence** saying what changed for the user, then plain prose: what it was
+- An entry's bold lead says what changed for the user, then plain prose: what it was
   like before, what it does now, where to find it in the UI (e.g. "Settings → Appearance → Schematic colours").
   Concrete numbers help (a 2-board order estimated at $80 was billed $133). Bugs say what went wrong and since which
   version, and what the user should do (e.g. export files again).
 - No internals (function names, refactors, tests) except user-visible `code` such as check ids. Contributor-only
   changes (docs, CLAUDE.md, dev tooling, tests) get no entry.
-- Format is enforced by `scripts/changelog.mjs`: release heading `## 0.6.1 — 2026-11-06`, newest first, `Unreleased`
-  above all releases; only paragraphs, `###`, `- ` lists, **bold**, *italics*, `code`, links.
 - `node scripts/changelog.mjs` rewrites the release block of `site/changelog.html` (committed, "do not edit" markers);
-  `notes <version>` prints a release's notes. Don't hand-edit `site/changelog.html`.
+  `notes <version>` prints a release's notes.
 
 ## Release (docs/distribution.md, as done in "Version 0.6.1")
 
