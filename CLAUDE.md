@@ -38,8 +38,8 @@ dev work at real designs.
 
 `CHANGELOG.md` is user-facing and is read by users: it feeds 4k7.dev/changelog and the GitHub release notes.
 
-- Feature and fix PRs add their entry under `## Unreleased` (top of the file) in the same change (e.g. 3f598ae,
-  f5ab005).
+- Feature and fix PRs add their entry under `## Unreleased` (top of the file) in the same change, checked by
+  `npm run verify` (a change users cannot see says so in a commit message line `Changelog: none (<reason>)`).
 - An entry's bold lead says what changed for the user, then plain prose: what it was
   like before, what it does now, where to find it in the UI (e.g. "Settings → Appearance → Schematic colours").
   Concrete numbers help (a 2-board order estimated at $80 was billed $133). Bugs say what went wrong and since which
