@@ -472,6 +472,27 @@ export interface ExplainAnswer {
 }
 
 /**
+ * design_query explain for a part's values (packages/kernel/src/explain.ts, docs/design/agent-workflows.md §6):
+ * the part answer's kinds that apply to its values, each with its source; not_recorded says per kind where nothing does.
+ */
+export interface ExplainValueAnswer {
+  ref: string;
+  /** Its value as the schematic shows it ("10uF 25V"). */
+  value: string;
+  /** Only on a design of several boards: the board it is on. */
+  board?: string;
+  /** Its values now, by their set_param names, with the entry of the accepted changeset that last set each (null: before this session's history, or pending). */
+  params: { param: string; value: string; set_by: number | null }[];
+  /** The changesets that set its values (added; `what`: "resistance 31.6k") or changed them ("resistance 31.6k → 33k"), oldest first, then the pending change. */
+  history: ExplainAnswer['history'];
+  /** Spec items whose text names it (no verifier reads a part's value). */
+  spec: ExplainAnswer['spec'];
+  /** Ledger entries that fix one of its values (constrain param). */
+  ledger: ExplainAnswer['ledger'];
+  not_recorded: string[];
+}
+
+/**
  * design_query explain for a net (packages/kernel/src/explain.ts, docs/design/agent-workflows.md §6):
  * the part answer's kinds that apply to a net, each with its source; not_recorded says per kind where nothing does.
  */

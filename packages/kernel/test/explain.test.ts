@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, QueryError } from '@4k7/schema';
+import type { ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, ExplainValueAnswer, QueryError } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
@@ -314,6 +314,95 @@ describe('explain a constraint', () => {
     const id = ledgerId(k, 'R1.resistance');
     const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
     explainK(k, id);
+    expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
+  });
+});
+
+// design_query explain { value }: where a part's values come from.
+const explainV = (k: Kernel, ref: string) => k.query({ op: 'explain', value: ref }) as ExplainValueAnswer;
+
+describe('explain a value', () => {
+  it('names the changeset that set it with add_part', () => {
+    const a = explainV(buck(), 'C1');
+    expect(a.ref).toBe('C1');
+    expect(a.value).toBe('10uF 25V');
+    expect(a.params).toEqual([
+      { param: 'capacitance', value: '10uF', set_by: 1 },
+      { param: 'package', value: '1206', set_by: 1 },
+      { param: 'voltage', value: '25V', set_by: 1 },
+    ]);
+    expect(a.history).toEqual([expect.objectContaining({ entry: 1, change: 'added', summary: '12V to 3.3V buck converter', what: ['capacitance 10uF', 'package 1206', 'voltage 25V'] })]);
+  });
+
+  it('shows a value changed later after the one it replaced, in order, and who set it now', () => {
+    const k = buck();
+    ok(k, 'Lower the feedback divider', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }], 'user');
+    k.accept(undefined, 'user', 'Output to 3.4 V');
+    ok(k, 'R1 placed', [{ op: 'constrain', kind: 'layer', a: 'R1', value: 'bottom' }]);
+    k.accept();
+    ok(k, 'R1 back', [{ op: 'set_param', ref: 'R1', params: { resistance: '31.6k' } }]);
+    const a = explainV(k, 'R1');
+    // the layer changeset did not touch its value
+    expect(a.history.map((x) => [x.entry, x.change, x.summary, x.what])).toEqual([
+      [1, 'added', '12V to 3.3V buck converter', ['resistance 31.6k']],
+      [2, 'changed', 'Output to 3.4 V', ['resistance 31.6k → 33k']],
+      [null, 'pending', 'R1 back', ['resistance 33k → 31.6k']],
+    ]);
+    // the pending change sets nothing yet: the last accepted one is named
+    expect(a.params).toEqual([{ param: 'resistance', value: '31.6k', set_by: 2 }]);
+  });
+
+  it('lists the ledger entries and spec items that name its value', () => {
+    const k = buck();
+    ok(k, 'fix', [
+      { op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '31.6k', quote: 'keep 31.6k for 3.3 V' },
+      { op: 'constrain', kind: 'near', a: 'R1', b: 'U1', max_mm: 5 },
+      { op: 'specify', text: 'R1 with R2 sets 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: 'a 3.3 V rail' },
+    ], 'user');
+    const a = explainV(k, 'R1');
+    expect(a.ledger).toEqual([expect.objectContaining({ text: 'R1.resistance = 31.6k', quote: 'keep 31.6k for 3.3 V', by: 'user' })]);
+    expect(a.spec.map((x) => x.text)).toEqual(['R1 with R2 sets 3.3 V']);
+  });
+
+  it('says per kind what is not recorded, the calculator included, guessing nothing', () => {
+    const k = new Kernel();
+    ok(k, 'one part', [{ op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '10k' } }]);
+    const a = explainV(k, 'R1');
+    expect(a.params).toEqual([{ param: 'resistance', value: '10k', set_by: null }]);
+    expect(a).toMatchObject({ spec: [], ledger: [] });
+    expect(a).not.toHaveProperty('board');
+    expect(a.not_recorded).toEqual([
+      "no accepted changeset in this session's history set R1's values (the history starts when the project is opened)",
+      'no spec item names R1 (the design has no spec)',
+      'no ledger entry fixes a value of R1 (constrain param)',
+      'no calculator call is recorded behind R1\'s values (calc results are not kept with the design or its history)',
+    ]);
+    // a part that carries no value says so
+    expect(explainV(buck(), 'U1').not_recorded).toContain('U1 carries no value of its own (set_param); its value is its part card\'s');
+  });
+
+  it('refuses an unknown ref with the nearest refs, and two subjects', () => {
+    const a = buck().query({ op: 'explain', value: 'R9' }) as QueryError;
+    expect(a.code).toBe('REF_UNKNOWN');
+    expect(a.error).toContain('R9');
+    expect(a.candidates).toContain('R1');
+    const b = buck().query({ op: 'explain', ref: 'R1', value: 'R1' }) as QueryError;
+    expect(b.code).toBe('INVALID_OP');
+    expect(b.error).toContain('value');
+  });
+
+  it('names the board on a design of several boards', () => {
+    const k = twoBoards();
+    expect(explainV(k, 'R4')).toMatchObject({ ref: 'R4', board: 'LED board', params: [{ param: 'resistance', value: '1k' }] });
+    expect(explainV(k, 'R1').board).not.toBe('LED board');
+  });
+
+  it('changes nothing: neither the design nor the history', () => {
+    const k = buck();
+    ok(k, 'R1', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }]);
+    const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
+    explainV(k, 'R1');
     expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
   });
 });
