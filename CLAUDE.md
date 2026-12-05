@@ -52,7 +52,7 @@ dev work at real designs. `FOURK7_PROJECTS` / `projectsDir` in `~/.4k7/server.js
 ## Release (docs/distribution.md, as done in "Version 0.6.1")
 
 A release PR (branch like `t3/release-0-6-1`, commit `Version 0.6.1`): rename `Unreleased` to `## <version> — <date>`
-(with a short intro paragraph for the user), bump `version` in `package.json` and `package-lock.json`, run
+(with a short intro paragraph for the user), bump `version` in `package.json` (a test holds package-lock.json to it), run
 `node scripts/changelog.mjs` to regenerate `site/changelog.html`. Merge to `main`, then `git tag vX.Y.Z && git push
 origin vX.Y.Z`; `release.yml` checks the tag matches `package.json`, runs typecheck/tests, builds the five downloads
 and creates the GitHub release (notes = the changelog section + generated PR list). Also run `npm run check:codex`
