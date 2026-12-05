@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExplainAnswer, ExplainNetAnswer, QueryError } from '@4k7/schema';
+import type { ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, QueryError } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
@@ -200,6 +200,120 @@ describe('explain a net', () => {
     const k = buck();
     const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
     explainNet(k, '+3V3');
+    expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
+  });
+});
+
+// design_query explain { constraint }: where a ledger entry comes from and what it is about.
+const explainK = (k: Kernel, constraint: string) => k.query({ op: 'explain', constraint }) as ExplainConstraintAnswer;
+const ledgerId = (k: Kernel, text: string) => (k.query({ op: 'get_ledger' }) as { id: string; text: string }[]).find((x) => x.text.includes(text))!.id;
+
+describe('explain a constraint', () => {
+  it('names the changeset that added it, with its message and its source', () => {
+    const k = buck();
+    ok(k, 'Fix the input cap', [{ op: 'constrain', kind: 'param', a: 'C1', key: 'capacitance', value: '22u', strength: 'hard', quote: 'make C1 22 µF' }], 'user');
+    k.accept(undefined, 'user', 'Input cap to 22 µF');
+    const id = ledgerId(k, 'C1.capacitance');
+    const a = explainK(k, id);
+    expect(a).toMatchObject({ constraint: id, kind: 'param', text: 'C1.capacitance = 22u', strength: 'hard', domain: 'param', value: '22u', by: 'user', quote: 'make C1 22 µF' });
+    expect(a.history).toEqual([expect.objectContaining({ entry: 2, change: 'added', summary: 'Input cap to 22 µF', by: 'user' })]);
+    expect(a.parts).toEqual([{ ref: 'C1' }]);
+  });
+
+  it('shows the entry it replaced and the one that changed it, in order', () => {
+    const k = buck();
+    ok(k, 'Fix R1', [{ op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '31.6k' }]);
+    k.accept(undefined, 'agent', 'Fix R1');
+    ok(k, 'R1 to 33k', [{ op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '33k', quote: 'use 33k' }], 'user');
+    k.accept(undefined, 'user', 'R1 to 33k');
+    const old = (k.query({ op: 'get_ledger' }) as { id: string }[]).length; // one entry: the new one
+    expect(old).toBe(1);
+    const a = explainK(k, ledgerId(k, 'R1.resistance'));
+    expect(a.history.map((x) => [x.entry, x.change, x.summary])).toEqual([
+      [2, 'added', 'Fix R1'],
+      [3, 'changed', 'R1 to 33k'],
+    ]);
+    expect(a.history[1]!.what?.[0]).toMatch(/^replaces k_\w+: R1\.resistance = 31\.6k → R1\.resistance = 33k$/);
+  });
+
+  it('names the parts it is on and the nets its words name', () => {
+    const k = buck();
+    ok(k, 'cap close', [{ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', max_mm: 3, quote: 'keep C1 close to U1 on +12V' }], 'user');
+    const a = explainK(k, ledgerId(k, 'near('));
+    expect(a.parts).toEqual([{ ref: 'C1' }, { ref: 'U1' }]);
+    expect(a.nets).toEqual([{ name: '+12V' }]);
+    expect(a.max_mm).toBe(3);
+    // the net's own answer lists the same entry
+    expect((k.query({ op: 'explain', net: '+12V' }) as ExplainNetAnswer).ledger.map((x) => x.id)).toEqual([a.constraint]);
+  });
+
+  it('lists the findings, waivers and spec items that name it', () => {
+    const k = buck();
+    ok(k, 'fix', [{ op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '47k' }], 'user');
+    const id = ledgerId(k, 'R1.resistance');
+    ok(k, 'spec and waiver', [
+      { op: 'specify', text: `the ledger holds ${id}`, verify: [{ kind: 'check', code: 'LEDGER.PARAM', entities: [id] }] },
+      { op: 'add_waiver', code: 'LEDGER.PARAM', entities: ['R1', id], reason: 'checking later' },
+    ], 'user');
+    const a = explainK(k, id);
+    expect(a.findings).toEqual([expect.objectContaining({ code: 'LEDGER.PARAM', severity: 'warning', waived_by: a.waivers[0]!.id })]);
+    expect(a.waivers).toEqual([expect.objectContaining({ code: 'LEDGER.PARAM', reason: 'checking later' })]);
+    expect(a.spec).toEqual([expect.objectContaining({ in_text: true, verifiers: [expect.objectContaining({ kind: 'check', code: 'LEDGER.PARAM' })] })]);
+  });
+
+  it('says per kind what is not recorded, guessing nothing', () => {
+    const k = new Kernel();
+    ok(k, 'one part', [{ op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '10k' } }, { op: 'constrain', kind: 'layer', a: 'R1', value: 'bottom' }]);
+    const a = explainK(k, ledgerId(k, 'layer('));
+    expect(a.history).toEqual([{ entry: null, change: 'pending', summary: 'one part', by: null, time: null }]);
+    expect(a).toMatchObject({ parts: [{ ref: 'R1' }], pins: [], nets: [], spec: [], waivers: [], findings: [] });
+    expect(a).not.toHaveProperty('quote');
+    expect(a.not_recorded).toEqual([
+      `no accepted changeset in this session's history added ${a.constraint} (the history starts when the project is opened)`,
+      `no quote: the words ${a.constraint} comes from are not recorded`,
+      'no datasheet page or spec item is recorded as its source (a ledger entry records who set it and their words)',
+      `no net is named by ${a.constraint}`,
+      `no spec item names or verifies ${a.constraint} (the design has no spec)`,
+      `no waiver names ${a.constraint}`,
+      `no finding names ${a.constraint}`,
+    ]);
+  });
+
+  it('refuses an unknown id with the nearest ids', () => {
+    const k = buck();
+    ok(k, 'fix', [{ op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '47k' }]);
+    const id = ledgerId(k, 'R1.resistance');
+    const a = k.query({ op: 'explain', constraint: 'k_999' }) as QueryError;
+    expect(a.code).toBe('REF_UNKNOWN');
+    expect(a.error).toContain('k_999');
+    expect(a.candidates).toContain(id);
+  });
+
+  it('refuses a ref and a constraint together', () => {
+    const a = buck().query({ op: 'explain', ref: 'U1', constraint: 'k_1' }) as QueryError;
+    expect(a.code).toBe('INVALID_OP');
+    expect(a.error).toContain('constraint');
+  });
+
+  it('names the board of each part and net on a design of several boards', () => {
+    const k = twoBoards();
+    ok(k, 'close', [{ op: 'constrain', kind: 'near', a: 'R4', b: 'J3', max_mm: 5, quote: 'R4 next to J3, LED_A short' }], 'user');
+    const a = explainK(k, ledgerId(k, 'near('));
+    expect(a.parts).toEqual([{ ref: 'R4', board: 'LED board' }, { ref: 'J3', board: 'LED board' }]);
+    expect(a.nets).toEqual([{ name: 'LED_A', boards: ['LED board'] }]);
+    ok(k, 'side', [{ op: 'constrain', kind: 'layer', a: 'U1', value: 'bottom' }]);
+    const b = explainK(k, ledgerId(k, 'layer('));
+    expect(b.parts).toHaveLength(1);
+    expect(b.parts[0]!.board).toBeTruthy();
+    expect(b.parts[0]!.board).not.toBe('LED board');
+  });
+
+  it('changes nothing: neither the design nor the history', () => {
+    const k = buck();
+    ok(k, 'fix', [{ op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '47k' }]);
+    const id = ledgerId(k, 'R1.resistance');
+    const before = [k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()];
+    explainK(k, id);
     expect([k.exportDesign(), JSON.stringify(k.state().history), k.hasPending()]).toEqual(before);
   });
 });

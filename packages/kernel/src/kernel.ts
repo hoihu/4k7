@@ -71,7 +71,7 @@ import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
-import { explainNet, explainPart, type Commit } from './explain.ts';
+import { explainConstraint, explainNet, explainPart, type Commit } from './explain.ts';
 import { scorecard } from './scorecard.ts';
 import { bringUpPlan } from './bringup.ts';
 import type { RouteProgress } from './router.ts';
@@ -761,8 +761,14 @@ export class Kernel {
         };
       }
       case 'explain': {
-        if ((q.ref === undefined) === (q.net === undefined)) {
-          return queryError(`explain takes one subject: ref (a part, e.g. "U1") or net (a net, e.g. "+3V3"), ${q.ref === undefined ? 'got neither' : 'not both'}.`, 'INVALID_OP', []);
+        const given = [q.ref, q.net, q.constraint].filter((x) => x !== undefined).length;
+        if (given !== 1) {
+          return queryError(`explain takes one subject: ref (a part, e.g. "U1"), net (a net, e.g. "+3V3") or constraint (a ledger entry, e.g. "k_12"), ${given ? 'not several' : 'got none'}.`, 'INVALID_OP', []);
+        }
+        if (q.constraint !== undefined) {
+          const k = d.ledger[q.constraint];
+          if (!k) return queryError(`No constraint ${q.constraint}`, 'REF_UNKNOWN', closest(q.constraint, Object.keys(d.ledger).sort(natCmp)));
+          return explainConstraint(d, k, this.commits(), d.spec ? { answer: this.specOf(d)!.answer } : null, this.diagnostics());
         }
         if (q.net !== undefined) {
           const n = findNet(d, q.net);

@@ -494,6 +494,47 @@ export interface ExplainNetAnswer {
   not_recorded: string[];
 }
 
+/**
+ * design_query explain for a constraint, a ledger entry (packages/kernel/src/explain.ts,
+ * docs/design/agent-workflows.md §6): the entry, where it comes from and what it is about, as the
+ * design records them; not_recorded says per kind where nothing does.
+ */
+export interface ExplainConstraintAnswer {
+  constraint: string;
+  kind: string;
+  /** As get_ledger words it: "C1.capacitance = 22u". */
+  text: string;
+  strength: 'hard' | 'soft';
+  domain: string;
+  /** Its value (param, layer, arrangement, note) and distance (near), where it has them. */
+  value?: string;
+  max_mm?: number;
+  /** Its source: who set it (user, agent, drag, recipe) and their words. */
+  by: string;
+  quote?: string;
+  /**
+   * The changesets that added it or changed it, oldest first, then the pending change. An entry a
+   * changeset replaced with this one (constrain on the same subject) comes first with its own history;
+   * the replacing changeset is "changed", `what`: "replaces k_3: R1.resistance = 31.6k → R1.resistance = 33k".
+   */
+  history: ExplainAnswer['history'];
+  /** The parts it is on (a, b, and the part a position is relative to); on a design of several boards with their board. */
+  parts: { ref: string; board?: string }[];
+  /** The pin it names (belongs: "U1.VIN"). */
+  pins: string[];
+  /** Nets its text or quote names (as explain { net } matches ledger entries); on several boards with their boards. */
+  nets: { name: string; boards?: string[] }[];
+  /** The functional block it is about (room, sch_block) and the sheet (sch_block). */
+  block?: string;
+  sheet?: string;
+  /** Spec items whose text names its id or whose check verifiers name it. */
+  spec: ExplainAnswer['spec'];
+  waivers: ExplainAnswer['waivers'];
+  /** Open or waived findings naming it (LEDGER.PARAM, LEDGER.PLACEMENT). */
+  findings: { code: string; severity: Severity; message: string; waived_by?: string }[];
+  not_recorded: string[];
+}
+
 /** get_spec, and KernelState.spec: every item with its status and each verifier's result. */
 export interface SpecAnswer {
   counts: SpecCounts;
