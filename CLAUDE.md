@@ -2,7 +2,7 @@
 
 4k7 is an AI-first, browser-based PCB schematic and layout tool, run locally (`package.json`, README). It has no
 pencil, wire or trace tools: the user (or an AI they bring) states intent through a typed operation API, and a
-deterministic kernel turns it into geometry and checks every change. Alpha (0.x). Node >= 22.18 (`.node-version`: 22).
+deterministic kernel turns it into geometry and checks every change.
 
 ## Layout (npm workspaces: `packages/*`, `tools/*`, `apps/*`)
 
@@ -20,7 +20,7 @@ deterministic kernel turns it into geometry and checks every change. Alpha (0.x)
 | `site/` | 4k7.dev: plain HTML, no build step; deployed to Cloudflare Workers on push to `main` (`site/README.md`) |
 
 Every capability is defined once as an op in `packages/schema`; the UI, the agent and MCP all use that catalogue
-(`docs/ARCHITECTURE.md`). Tests live in each workspace's `test/` and run through the root `vitest.config.ts`.
+(`docs/ARCHITECTURE.md`).
 
 ## Commands
 
@@ -32,31 +32,27 @@ before committing. `npm run dev` runs the app from source (Vite on :5173 + serve
 A server run from a checkout (`npm run dev`) uses `~/Documents/4k7-dev` for projects and `~/.4k7-dev` for libraries
 (copied from `~/.4k7` the first time), with its own access key and a port other than 7777. The installed app / `npm start`
 use `~/Documents/4k7` and `~/.4k7`. Source: `tools/server/src/config.ts` (`inCheckout()`), `scripts/dev.sh`. Never point
-dev work at real designs. `FOURK7_PROJECTS` / `projectsDir` in `~/.4k7/server.json` override the projects dir.
+dev work at real designs.
 
 ## CHANGELOG
 
 `CHANGELOG.md` is user-facing and is read by users: it feeds 4k7.dev/changelog and the GitHub release notes.
 
 - Feature and fix PRs add their entry under `## Unreleased` (top of the file) in the same change (e.g. 3f598ae,
-  f5ab005). `Unreleased` is left out of the site page and the release notes.
+  f5ab005).
 - An entry's bold lead says what changed for the user, then plain prose: what it was
   like before, what it does now, where to find it in the UI (e.g. "Settings → Appearance → Schematic colours").
   Concrete numbers help (a 2-board order estimated at $80 was billed $133). Bugs say what went wrong and since which
   version, and what the user should do (e.g. export files again).
 - No internals (function names, refactors, tests) except user-visible `code` such as check ids. Contributor-only
   changes (docs, CLAUDE.md, dev tooling, tests) get no entry.
-- `node scripts/changelog.mjs` rewrites the release block of `site/changelog.html` (committed, "do not edit" markers);
-  `notes <version>` prints a release's notes.
 
 ## Release (docs/distribution.md, as done in "Version 0.6.1")
 
 A release PR (branch like `t3/release-0-6-1`, commit `Version 0.6.1`): rename `Unreleased` to `## <version> — <date>`
 (with a short intro paragraph for the user), bump `version` in `package.json` (a test holds package-lock.json to it), run
 `node scripts/changelog.mjs` to regenerate `site/changelog.html`. Merge to `main`, then `git tag vX.Y.Z && git push
-origin vX.Y.Z`; `release.yml` checks the tag matches `package.json`, runs typecheck/tests, builds the five downloads
-and creates the GitHub release (notes = the changelog section + generated PR list). Also run `npm run check:codex`
-with the newest Codex CLI first (not in CI). Not published to npm (`"private": true`).
+origin vX.Y.Z`. Also run `npm run check:codex` with the newest Codex CLI first (not in CI).
 
 ## Design docs: which doc describes what
 
@@ -89,8 +85,6 @@ Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `board
 
 ## Conventions
 
-- Branches: `t3/<topic>` (e.g. `t3/schematic-themes`, `t3/release-0-6-1`); PRs are merged with merge commits
-  ("Merge pull request #N from hoihu/t3/...").
 - Commit subject: `<Area>: <what changed>` in sentence case, no trailing period (`Sourcing: name JLCPCB's "Standard only" parts ...`,
   `Fab files: ...`, `Docs: ...`, `Dependencies: ...`, `Version 0.6.1`). A feature commit carries code, tests, the doc update and the
   CHANGELOG entry together.
