@@ -24,20 +24,8 @@ Every capability is defined once as an op in `packages/schema`; the UI, the agen
 
 ## Commands
 
-```sh
-npm install
-npm run dev            # scripts/dev.sh: Vite on :5173 + server from source
-npm run typecheck      # tsc -p tsconfig.json --noEmit && svelte-check in apps/web
-npm test               # vitest run
-npm run test:derived   # CHECK_DERIVED=1: every remembered result is recomputed and compared (packages/kernel/src/derive.ts)
-node scripts/changelog.mjs --check   # CHANGELOG.md has a section for package.json's version; site/changelog.html is up to date
-npm run build          # web app -> apps/web/dist
-npm run check:package  # pack the tarball, install it alone, start the app from it
-```
-
-CI (`.github/workflows/ci.yml`, on PRs and pushes to `main`): `npm ci`, typecheck, `npm test`, `npm run test:derived`,
-`changelog.mjs --check`, a check that `dist/` has no sourcemaps and starts (`--version`), `check:package`. Extra
-jobs run the tests and package on Windows and start the Windows download. Run typecheck + tests before pushing.
+`npm run verify` runs the code checks of CI's `check` job (`.github/workflows/ci.yml`) plus the seeded faults; run it
+before committing. `npm run dev` runs the app from source (Vite on :5173 + server). Other scripts are in `package.json`.
 
 ## Dev data is separate
 
