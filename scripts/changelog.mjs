@@ -1,7 +1,8 @@
 // CHANGELOG.md is where the releases are written up; this puts them on the site and in the GitHub release.
 //   node scripts/changelog.mjs              writes the releases into site/changelog.html (between its markers)
-//   node scripts/changelog.mjs --check      fails when site/changelog.html is behind CHANGELOG.md, or when
-//                                           CHANGELOG.md has no section for package.json's version (run by CI)
+//   node scripts/changelog.mjs --check      fails when site/changelog.html is behind CHANGELOG.md, when
+//                                           CHANGELOG.md has no section for package.json's version, or when
+//                                           `## Unreleased` is not in shape (see checkUnreleased; run by CI)
 //   node scripts/changelog.mjs notes 0.2.0  prints that release's notes, for `gh release create --notes-file`
 // Changes not yet released go under `## Unreleased` at the top; it is left out of the page and the notes.
 // A release is `## 0.2.0 — 2026-10-25`, then paragraphs, `### ` headings and `- ` lists with **bold**, *italics*,
@@ -10,7 +11,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+// CHANGELOG_ROOT points the script at a copy of the repository's files (for the tests).
+const root = process.env.CHANGELOG_ROOT ? `${process.env.CHANGELOG_ROOT}/` : fileURLToPath(new URL('..', import.meta.url));
 const PAGE = `${root}site/changelog.html`;
 const START = '<!-- releases: written by scripts/changelog.mjs from CHANGELOG.md, do not edit -->';
 const END = '<!-- /releases -->';
@@ -22,11 +24,14 @@ const fail = (msg) => {
   process.exit(1);
 };
 
+/** The lines under `## Unreleased`, with their line numbers, as releases() found them. */
+const unreleasedLines = [];
+
 /** The releases in CHANGELOG.md, newest first: version, date and the Markdown under the heading. */
 function releases(md) {
   const out = [];
   let unreleased = false;
-  for (const line of md.split('\n')) {
+  for (const [i, line] of md.split('\n').entries()) {
     if (/^## Unreleased\s*$/.test(line)) {
       if (out.length) fail('"## Unreleased" goes above the releases');
       unreleased = true;
@@ -38,6 +43,7 @@ function releases(md) {
     else if (/^## Unreleased\s*$/.test(line)) unreleased = true;
     else if (line.startsWith('## ')) fail(`a release heading is "## <version> — <yyyy-mm-dd>", not "${line}"`);
     else if (!unreleased) out.at(-1)?.lines.push(line);
+    else unreleasedLines.push({ n: i + 1, line });
     if (m) unreleased = false;
   }
   for (let i = 1; i < out.length; i++) {
@@ -59,6 +65,38 @@ function compareVersions(a, b) {
   if (x.pre === null) return 1;
   if (y.pre === null) return -1;
   return x.pre < y.pre ? -1 : 1;
+}
+
+/**
+ * `## Unreleased` is written as the releases will be: `### <Area>` headings, each area once, and under them
+ * `- **Bold lead sentence.** …` entries (an entry may go on over indented lines). Older releases are not checked.
+ */
+function checkUnreleased(lines) {
+  const at = (n, line) => `CHANGELOG.md:${n}: "${line.length > 80 ? `${line.slice(0, 77)}...` : line}"`;
+  const areas = new Map();
+  let area = null;
+  let inEntry = false;
+  const closeArea = () => {
+    if (area && !area.entries) fail(`${at(area.n, area.line)}: a "### " heading in ## Unreleased needs at least one "- " entry under it; add one or remove the heading`);
+  };
+  for (const { n, line } of lines) {
+    if (!line.trim()) inEntry = false;
+    else if (/^###(\s|$)/.test(line)) {
+      closeArea();
+      const name = line.slice(3).trim();
+      if (!name) fail(`${at(n, line)}: a heading in ## Unreleased names its area ("### Schematic", "### Fixes", ...)`);
+      if (areas.has(name)) fail(`${at(n, line)}: "### ${name}" is already a heading in ## Unreleased (line ${areas.get(name)}); move the entries under this one up there and remove it`);
+      areas.set(name, n);
+      area = { n, line, entries: 0 };
+      inEntry = false;
+    } else if (line.startsWith('- ')) {
+      if (!/^- \*\*[^*\s].*?\*\*/.test(line)) fail(`${at(n, line)}: an entry in ## Unreleased starts with a bold lead sentence saying what changed for the user: "- **…** …"`);
+      if (area) area.entries++;
+      inEntry = true;
+    } else if (inEntry && /^\s/.test(line)) continue;
+    else fail(`${at(n, line)}: ## Unreleased has only "### <Area>" headings and "- **…**" entries (an entry goes on over indented lines); make this line an entry or part of one`);
+  }
+  closeArea();
 }
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -137,6 +175,7 @@ if (cmd === 'notes') {
   if (!release?.body) fail(`CHANGELOG.md has no notes for ${arg ?? '(no version given)'}`);
   process.stdout.write(`${release.body}\n`);
 } else if (cmd === '--check') {
+  checkUnreleased(unreleasedLines);
   const { version } = JSON.parse(readFileSync(`${root}package.json`, 'utf8'));
   if (!version.includes('-') && !list.some((r) => r.version === version)) fail(`CHANGELOG.md has no section for ${version}, the version in package.json`);
   const page = readFileSync(PAGE, 'utf8');
