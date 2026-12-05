@@ -473,7 +473,8 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
       name: TOOL_NAMES.calc,
       description:
         'Deterministic engineering calculators. Use these instead of doing arithmetic yourself; ' +
-        'results snap to standard E-series values where relevant.',
+        'results snap to standard E-series values where relevant. ' +
+        'When you set a value from a result, pass this call as calc ({fn, args, result}) on that set_param or add_part, so explain { value } shows it.',
       input_schema: schemaOf(CalcCall),
     },
     {

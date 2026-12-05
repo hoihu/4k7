@@ -482,7 +482,13 @@ export interface ExplainValueAnswer {
   /** Only on a design of several boards: the board it is on. */
   board?: string;
   /** Its values now, by their set_param names, with the entry of the accepted changeset that last set each (null: before this session's history, or pending). */
-  params: { param: string; value: string; set_by: number | null }[];
+  params: {
+    param: string;
+    value: string;
+    set_by: number | null;
+    /** The calc call the op that set it gave (set_param/add_part calc), not re-run; matches: a value in its result is the value set. */
+    calc?: { fn: string; args: Record<string, number | string>; result: Record<string, number | string>; matches: boolean };
+  }[];
   /** The changesets that set its values (added; `what`: "resistance 31.6k") or changed them ("resistance 31.6k → 33k"), oldest first, then the pending change. */
   history: ExplainAnswer['history'];
   /** Spec items whose text names it (no verifier reads a part's value). */

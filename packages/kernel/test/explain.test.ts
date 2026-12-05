@@ -376,10 +376,71 @@ describe('explain a value', () => {
       "no accepted changeset in this session's history set R1's values (the history starts when the project is opened)",
       'no spec item names R1 (the design has no spec)',
       'no ledger entry fixes a value of R1 (constrain param)',
-      'no calculator call is recorded behind R1\'s values (calc results are not kept with the design or its history)',
+      "no calculator call is recorded behind R1's values (none was given with set_param or add_part calc)",
     ]);
     // a part that carries no value says so
     expect(explainV(buck(), 'U1').not_recorded).toContain('U1 carries no value of its own (set_param); its value is its part card\'s');
+  });
+
+  const divider = { fn: 'divider', args: { vout: 3.3, vref: 0.8 }, result: { r_top: '31.6k', r_bottom: '10k', vout_actual: 3.328 } };
+
+  it('lists the calculator call that set_param recorded behind a value, as the op gave it', () => {
+    const k = buck();
+    ok(k, 'Divider from calc', [{ op: 'set_param', ref: 'R1', params: { resistance: '31.6k' }, calc: divider }]);
+    k.accept();
+    const a = explainV(k, 'R1');
+    expect(a.params).toEqual([{ param: 'resistance', value: '31.6k', set_by: 2, calc: { ...divider, matches: true } }]);
+    expect(a.not_recorded.some((x) => x.includes('calculator'))).toBe(false);
+  });
+
+  it('records a calc given with add_part on the param it names; the others keep a per-param line', () => {
+    const k = new Kernel();
+    ok(k, 'LED', [{ op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '150', package: '0603' }, calc: { fn: 'led_resistor', args: { vsupply: 5, vf: 2, i: 0.02 }, result: { r: '150Ω', power: '60mW' }, param: 'resistance' } }]);
+    const a = explainV(k, 'R1');
+    expect(a.params).toEqual([
+      { param: 'package', value: '0603', set_by: null },
+      { param: 'resistance', value: '150', set_by: null, calc: { fn: 'led_resistor', args: { vsupply: 5, vf: 2, i: 0.02 }, result: { r: '150Ω', power: '60mW' }, matches: true } },
+    ]);
+    expect(a.not_recorded).toContain("no calculator call is recorded behind R1's package");
+  });
+
+  it('refuses a calc on a param the op does not set', () => {
+    const r = buck().transact({ summary: 'x', ops: [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' }, calc: { ...divider, param: 'package' } }] }, 'agent');
+    expect(r.status).toBe('rejected');
+  });
+
+  it('clears the calc when the value is set later without one', () => {
+    const k = buck();
+    ok(k, 'calc', [{ op: 'set_param', ref: 'R1', params: { resistance: '31.6k' }, calc: divider }]);
+    ok(k, 'by hand', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }]);
+    const a = explainV(k, 'R1');
+    expect(a.params[0]).not.toHaveProperty('calc');
+    expect(a.not_recorded).toContain("no calculator call is recorded behind R1's values (none was given with set_param or add_part calc)");
+  });
+
+  it('flags a calc whose result is not the value set, and keeps it', () => {
+    const k = buck();
+    ok(k, 'rounded', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' }, calc: divider }]);
+    expect(explainV(k, 'R1').params[0]).toMatchObject({ value: '33k', calc: { fn: 'divider', matches: false } });
+  });
+
+  it('keeps the calc through save and load; a design saved without one loads and explains as before', () => {
+    const k = buck();
+    const old = k.exportDesign();
+    ok(k, 'calc', [{ op: 'set_param', ref: 'R1', params: { resistance: '31.6k' }, calc: divider }]);
+    k.accept();
+    const b = new Kernel(JSON.parse(k.exportDesign()));
+    expect(explainV(b, 'R1').params[0]).toMatchObject({ calc: { ...divider, matches: true } });
+    const c = new Kernel(JSON.parse(old));
+    expect(explainV(c, 'R1').params[0]).not.toHaveProperty('calc');
+    expect(explainV(c, 'R1').not_recorded).toContain("no calculator call is recorded behind R1's values (none was given with set_param or add_part calc)");
+  });
+
+  it('shows a calc on a part of the second board, with that board', () => {
+    const k = twoBoards();
+    const led = { fn: 'led_resistor', args: { vsupply: 3.3, vf: 2, i: 0.0013 }, result: { r: '1kΩ' } };
+    ok(k, 'LED current', [{ op: 'set_param', ref: 'R4', params: { resistance: '1k' }, calc: led }]);
+    expect(explainV(k, 'R4')).toMatchObject({ board: 'LED board', params: [{ param: 'resistance', value: '1k', calc: { ...led, matches: true } }] });
   });
 
   it('refuses an unknown ref with the nearest refs, and two subjects', () => {
