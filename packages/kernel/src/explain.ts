@@ -1,9 +1,9 @@
 /**
- * design_query explain for a part: why it is here and why this value, from what the design records
+ * design_query explain for a part, a net or a constraint: why it is here and why this value, from what the design records
  * and nothing else (docs/design/agent-workflows.md §6). Read-only: it reads the design, the commits
  * the kernel keeps for undo and the spec's evaluation, and changes none of them.
  */
-import type { Component, Design, ExplainAnswer, ExplainNetAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
+import type { Component, Constraint, Design, Diagnostic, ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
 import { describeConstraint } from './netops.ts';
 import { cardOf, netMembers, valueOf } from './doc.ts';
@@ -216,6 +216,123 @@ export function explainPart(d: Design, c: Component, commits: Commit[], spec: { 
     ledger,
     waivers,
     card: card ? { provenance: card.provenance, ...(card.datasheet ? { datasheet: card.datasheet } : {}) } : null,
+    not_recorded: notRecorded,
+  };
+}
+
+/**
+ * The subject a constraint is about, as constrain replaces an older entry on it (netops.ts): two
+ * entries with the same subject cannot stand side by side. null: a note, which replaces nothing.
+ */
+function subjectOf(k: Constraint): string | null {
+  const pair = [k.a, k.b].sort().join(',');
+  switch (k.kind) {
+    case 'left_of': case 'right_of': return `h|${pair}`;
+    case 'above': case 'below': return `v|${pair}`;
+    case 'near': return `near|${pair}`;
+    case 'param': return `param|${k.a}|${k.key}`;
+    case 'arrangement': return `arrangement|${k.a}|${k.value === 'mirrored' || k.value === 'unmirrored'}`;
+    case 'room': case 'sch_block': return `${k.kind}|${k.key}|${k.sheet ?? ''}`;
+    case 'sch_position': return `sch_position|${k.a}|${k.aUnit ?? ''}`;
+    case 'note': return null;
+    default: return `${k.kind}|${k.a}`;
+  }
+}
+
+/** Constraint `id`'s history: what each commit did to it, after that of the entries it replaced. */
+function constraintHistory(id: string, commits: Commit[], seen = new Set<string>()): ExplainAnswer['history'] {
+  seen.add(id);
+  const born = commits.find((x) => x.after.ledger[id] && !x.before.ledger[id]);
+  const k = born?.after.ledger[id];
+  const subject = k && subjectOf(k);
+  // entries the commit that added it removed, on the same subject: replaced by it
+  const replaced = subject ? Object.values(born!.before.ledger).filter((o) => !born!.after.ledger[o.id] && subjectOf(o) === subject && !seen.has(o.id)) : [];
+  const earlier = replaced.flatMap((o) => constraintHistory(o.id, commits, seen));
+  const own = historyOf(commits, (x) => {
+    const b = x.after.ledger[id];
+    if (!b) return null;
+    const a = x.before.ledger[id];
+    if (!a) {
+      return replaced.length && x === born
+        ? { change: 'changed', what: replaced.map((o) => `replaces ${o.id}: ${describeConstraint(x.before, o)} → ${describeConstraint(x.after, b)}`) }
+        : { change: 'added' };
+    }
+    const ta = describeConstraint(x.before, a);
+    const tb = describeConstraint(x.after, b);
+    const what = [...(ta !== tb ? [`${ta} → ${tb}`] : []), ...(a.strength !== b.strength ? [`${a.strength} → ${b.strength}`] : [])];
+    return what.length ? { change: 'changed', what } : null;
+  });
+  return [...earlier, ...own];
+}
+
+/**
+ * design_query explain { constraint }: the ledger entry, its source, the changesets that added or
+ * changed it (and the entries it replaced), what it is about, and the spec items, waivers and
+ * findings naming it. `diagnostics`: the design's findings now. Arguments otherwise as explainNet's.
+ */
+export function explainConstraint(d: Design, k: Constraint, commits: Commit[], spec: { answer: SpecAnswer } | null, diagnostics: Diagnostic[]): ExplainConstraintAnswer {
+  const id = k.id;
+  const text = describeConstraint(d, k);
+  const multi = multiBoard(d);
+  const boardName = (b: string) => boardList(d).find((x) => x.id === b)?.name ?? b;
+  const history = constraintHistory(id, commits);
+  const parts = [...new Set([k.a, k.b, k.rel].filter((x): x is string => !!x))]
+    .map((c) => d.components[c])
+    .filter((c): c is Component => !!c)
+    .map((c) => ({ ref: c.refdes, ...(multi ? { board: boardName(boardOf(d, c)) } : {}) }));
+  const pins = k.kind === 'belongs' && k.b && k.key ? [pinText(d, k.b, k.key)] : [];
+  // the nets its words name, as explainNet finds the ledger entries naming a net
+  const members = netMembers(d);
+  const nets = Object.values(d.nets)
+    .filter((n) => wordOf(n.name).test(text) || (k.source.quote !== undefined && wordOf(n.name).test(k.source.quote)))
+    .map((n) => ({ name: n.name, ...(multi ? { boards: boardList(d).filter((b) => (members.get(n.id) ?? []).some((m) => boardOf(d, m.comp) === b.id)).map((b) => b.name) } : {}) }));
+  const word = wordOf(id);
+  const items: ExplainAnswer['spec'] = [];
+  for (const it of spec?.answer.items ?? []) {
+    const stored = d.spec?.[it.id];
+    if (!stored) continue;
+    const verifiers = it.verify.filter((_, i) => {
+      const v = stored.verify[i]!;
+      return v.kind === 'check' && (v.entities ?? []).includes(id);
+    });
+    const inText = word.test(it.text);
+    if (inText || verifiers.length) items.push({ id: it.id, text: it.text, status: it.status, assumed: it.assumed, in_text: inText, verifiers });
+  }
+  const waivers = Object.values(d.waivers)
+    .filter((w) => w.entities.includes(id))
+    .map((w) => ({ id: w.id, code: w.code, reason: w.reason, by: w.by }));
+  const findings = diagnostics
+    .filter((x) => x.entities.includes(id))
+    .map((x) => ({ code: x.code, severity: x.severity, message: x.message, ...(x.waivedBy ? { waived_by: x.waivedBy } : {}) }));
+  const notRecorded = [
+    !history.some((h) => h.change === 'added') && `no accepted changeset in this session's history added ${id} (the history starts when the project is opened)`,
+    k.source.quote === undefined && `no quote: the words ${id} comes from are not recorded`,
+    'no datasheet page or spec item is recorded as its source (a ledger entry records who set it and their words)',
+    !parts.length && `${id} is on no part`,
+    !nets.length && `no net is named by ${id}`,
+    !items.length && `no spec item names or verifies ${id}${d.spec ? '' : ' (the design has no spec)'}`,
+    !waivers.length && `no waiver names ${id}`,
+    !findings.length && `no finding names ${id}`,
+  ].filter((x): x is string => !!x);
+  return {
+    constraint: id,
+    kind: k.kind,
+    text,
+    strength: k.strength,
+    domain: k.domain,
+    ...(k.value !== undefined ? { value: k.value } : {}),
+    ...(k.maxMm !== undefined ? { max_mm: k.maxMm } : {}),
+    by: k.source.type,
+    ...(k.source.quote !== undefined ? { quote: k.source.quote } : {}),
+    history,
+    parts,
+    pins,
+    nets,
+    ...(k.key !== undefined && (k.kind === 'room' || k.kind === 'sch_block') ? { block: k.key } : {}),
+    ...(k.sheet !== undefined ? { sheet: d.sheets[k.sheet]?.name ?? k.sheet } : {}),
+    spec: items,
+    waivers,
+    findings,
     not_recorded: notRecorded,
   };
 }
