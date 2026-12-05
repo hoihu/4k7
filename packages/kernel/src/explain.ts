@@ -1,9 +1,9 @@
 /**
- * design_query explain for a part, a net or a constraint: why it is here and why this value, from what the design records
+ * design_query explain for a part, a part's values, a net or a constraint: why it is here and why this value, from what the design records
  * and nothing else (docs/design/agent-workflows.md §6). Read-only: it reads the design, the commits
  * the kernel keeps for undo and the spec's evaluation, and changes none of them.
  */
-import type { Component, Constraint, Design, Diagnostic, ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
+import type { Component, Constraint, Design, Diagnostic, ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, ExplainValueAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
 import { describeConstraint } from './netops.ts';
 import { cardOf, netMembers, valueOf } from './doc.ts';
@@ -216,6 +216,56 @@ export function explainPart(d: Design, c: Component, commits: Commit[], spec: { 
     ledger,
     waivers,
     card: card ? { provenance: card.provenance, ...(card.datasheet ? { datasheet: card.datasheet } : {}) } : null,
+    not_recorded: notRecorded,
+  };
+}
+
+/** What a commit did to the values (params) of component `id`: set them when it added it, changed them, or nothing. */
+function valueChangeOf(id: string, x: Commit): Pick<ExplainAnswer['history'][number], 'change' | 'what'> | null {
+  const a = x.before.components[id];
+  const b = x.after.components[id];
+  if (!b) return null;
+  const keys = [...new Set([...Object.keys(a?.params ?? {}), ...Object.keys(b.params)])].sort();
+  if (!a) return { change: 'added', ...(keys.length ? { what: keys.map((k) => `${k} ${b.params[k]}`) } : {}) };
+  const what = keys.filter((k) => a.params[k] !== b.params[k]).map((k) => `${k} ${a.params[k] ?? '(none)'} → ${b.params[k] ?? '(none)'}`);
+  return what.length ? { change: 'changed', what } : null;
+}
+
+/**
+ * design_query explain { value }: a part's values (its params, by their set_param names) with the
+ * accepted changeset that last set each, the changesets that set and changed them, and the ledger
+ * entries (param) and spec items (by their text) that name them, from explainPart's matching.
+ * Arguments as explainPart's. No calculator call is recorded anywhere the kernel reads, and the answer says so.
+ */
+export function explainValue(d: Design, c: Component, commits: Commit[], spec: { answer: SpecAnswer; facts: SpecFacts } | null): ExplainValueAnswer {
+  const ref = c.refdes;
+  const part = explainPart(d, c, commits, spec);
+  const history = historyOf(commits, (x) => valueChangeOf(c.id, x));
+  // per param: the last accepted commit that set it (a pending change sets nothing yet)
+  const setBy = new Map<string, number>();
+  for (const x of commits) {
+    if (!x.entry) continue;
+    const a = x.before.components[c.id]?.params ?? {};
+    for (const [k, v] of Object.entries(x.after.components[c.id]?.params ?? {})) if (a[k] !== v) setBy.set(k, x.entry.id);
+  }
+  const params = Object.keys(c.params).sort().map((param) => ({ param, value: c.params[param]!, set_by: setBy.get(param) ?? null }));
+  const items = part.spec.filter((x) => x.in_text);
+  const ledger = part.ledger.filter((x) => d.ledger[x.id]?.kind === 'param');
+  const notRecorded = [
+    !params.length && `${ref} carries no value of its own (set_param); its value is its part card's`,
+    params.length && !history.some((h) => h.entry !== null) && `no accepted changeset in this session's history set ${ref}'s values (the history starts when the project is opened)`,
+    !items.length && `no spec item names ${ref}${d.spec ? '' : ' (the design has no spec)'}`,
+    !ledger.length && `no ledger entry fixes a value of ${ref} (constrain param)`,
+    `no calculator call is recorded behind ${ref}'s values (calc results are not kept with the design or its history)`,
+  ].filter((x): x is string => !!x);
+  return {
+    ref,
+    value: part.value,
+    ...(part.board !== undefined ? { board: part.board } : {}),
+    params,
+    history,
+    spec: items,
+    ledger,
     not_recorded: notRecorded,
   };
 }

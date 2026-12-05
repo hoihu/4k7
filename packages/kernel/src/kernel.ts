@@ -71,7 +71,7 @@ import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
-import { explainConstraint, explainNet, explainPart, type Commit } from './explain.ts';
+import { explainConstraint, explainNet, explainPart, explainValue, type Commit } from './explain.ts';
 import { scorecard } from './scorecard.ts';
 import { bringUpPlan } from './bringup.ts';
 import type { RouteProgress } from './router.ts';
@@ -761,9 +761,9 @@ export class Kernel {
         };
       }
       case 'explain': {
-        const given = [q.ref, q.net, q.constraint].filter((x) => x !== undefined).length;
+        const given = [q.ref, q.net, q.constraint, q.value].filter((x) => x !== undefined).length;
         if (given !== 1) {
-          return queryError(`explain takes one subject: ref (a part, e.g. "U1"), net (a net, e.g. "+3V3") or constraint (a ledger entry, e.g. "k_12"), ${given ? 'not several' : 'got none'}.`, 'INVALID_OP', []);
+          return queryError(`explain takes one subject: ref (a part, e.g. "U1"), value (a part's values, e.g. "R1"), net (a net, e.g. "+3V3") or constraint (a ledger entry, e.g. "k_12"), ${given ? 'not several' : 'got none'}.`, 'INVALID_OP', []);
         }
         if (q.constraint !== undefined) {
           const k = d.ledger[q.constraint];
@@ -775,8 +775,10 @@ export class Kernel {
           if (!n) return queryError(`No net ${q.net}`, 'NET_UNKNOWN', closest(q.net, Object.values(d.nets).map((x) => x.name).sort(natCmp)));
           return explainNet(d, n, this.commits(), d.spec ? { answer: this.specOf(d)!.answer } : null);
         }
-        const c = findComponent(d, q.ref!);
-        if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref!, Object.values(d.components).map((x) => x.refdes)));
+        const ref = (q.ref ?? q.value)!;
+        const c = findComponent(d, ref);
+        if (!c) return queryError(`No component ${ref}`, 'REF_UNKNOWN', closest(ref, Object.values(d.components).map((x) => x.refdes)));
+        if (q.value !== undefined) return explainValue(d, c, this.commits(), d.spec ? { answer: this.specOf(d)!.answer, facts: this.specFactsOf(d, d.spec) } : null);
         return explainPart(d, c, this.commits(), d.spec ? { answer: this.specOf(d)!.answer, facts: this.specFactsOf(d, d.spec) } : null);
       }
       case 'get_net': {
