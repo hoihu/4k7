@@ -127,7 +127,7 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
     case 'remove':
       return remove(d, op.ref);
     case 'set_param':
-      return setParam(d, op.ref, op.params);
+      return setParam(d, op.ref, op.params, op.calc);
     case 'set_dnp':
       return setDnp(d, op.refs, op.dnp);
     case 'rename':

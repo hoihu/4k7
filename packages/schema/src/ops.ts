@@ -46,12 +46,24 @@ export const rot90 = z.union([z.literal(0), z.literal(90), z.literal(180), z.lit
 
 /* ------------------------------- edit ops --------------------------------- */
 
+/** The calc tool call a value came from, as the tool took and returned it: kept with the param (explain { value }); the kernel does not run it. */
+const calcValue = z.union([z.number(), z.string()]);
+export const CalcGiven = z.object({
+  fn: z.string().min(1).describe('The calc fn, e.g. "divider"'),
+  args: z.record(z.string(), calcValue).describe('Its args as given to calc'),
+  result: z.record(z.string(), calcValue).describe('What calc returned (its note may be left out)'),
+  param: z.string().min(1).optional().describe('The param it chose; absent: every param this op sets'),
+}).describe('When a value came from the calc tool: that call, kept with the value so explain { value } shows it. Setting the param later without calc drops it.');
+
+export type CalcGiven = z.infer<typeof CalcGiven>;
+
 export const AddPartOp = z.object({
   op: z.literal('add_part'),
   part: z.string().describe('Part Card id from search_parts, e.g. "generic:C" or "ti:TPS54331DR"'),
   refdes: z.string().regex(/^[A-Z]+[0-9]+$/).optional().describe('Reference designator; auto-assigned if omitted. Give one when later ops in the same transaction refer to the part.'),
   params: z.record(z.string(), z.string()).optional().describe('Engineering parameters, e.g. {"capacitance":"100nF","voltage":"25V","package":"0402"}'),
   sheet: sheetRef.optional().describe('Sheet name; defaults to the first sheet'),
+  calc: CalcGiven.optional(),
 });
 
 export const RemoveOp = z.object({
@@ -63,6 +75,7 @@ export const SetParamOp = z.object({
   op: z.literal('set_param'),
   ref: componentRef,
   params: z.record(z.string(), z.string().nullable()).describe('Parameters to set; null removes a parameter'),
+  calc: CalcGiven.optional(),
 });
 
 export const SetDnpOp = z.object({
@@ -1141,7 +1154,7 @@ export const QueryOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('get_component'), ref: componentRef }),
   z
     .object({ op: z.literal('explain'), ref: componentRef.optional().describe('A part: explain it'), net: netName.optional().describe('A net: explain it (instead of ref)'), constraint: z.string().min(1).optional().describe('A ledger entry by its id ("k_12", as get_ledger and get_component show it): explain it (instead of ref or net)'), value: componentRef.optional().describe("A part's values: explain them (instead of ref, net or constraint)") })
-    .describe("Why a part, a part's values, a net or a constraint is here, from what the design records; give one of ref, value, net, constraint. A part: the accepted changesets of this session that added and changed it (their summaries, who, when; then any pending change), the spec items that name or count it with their status, its ledger entries and waivers, its functional block, sheet and board, and its part card's provenance. A net: the changesets that created, renamed it or changed its attributes, each attribute (set_net names) with the changeset that last set it, the spec items that name or verify it, ledger entries and waivers that name it, its boards and the mates that carry it. A constraint (a ledger entry): its kind, text, value, strength and source (who, their words), the changesets that added it, changed it or replaced an earlier entry on the same subject with it, the parts (with their boards), pin, block and sheet it is about and the nets its words name, the spec items, waivers and findings that name it. A part's values (value: R1): each param with the changeset that last set it, the changesets that set and changed them (earlier values first), the param ledger entries and the spec items naming the part, its board. not_recorded says per kind what nothing records; nothing is guessed"),
+    .describe("Why a part, a part's values, a net or a constraint is here, from what the design records; give one of ref, value, net, constraint. A part: the accepted changesets of this session that added and changed it (their summaries, who, when; then any pending change), the spec items that name or count it with their status, its ledger entries and waivers, its functional block, sheet and board, and its part card's provenance. A net: the changesets that created, renamed it or changed its attributes, each attribute (set_net names) with the changeset that last set it, the spec items that name or verify it, ledger entries and waivers that name it, its boards and the mates that carry it. A constraint (a ledger entry): its kind, text, value, strength and source (who, their words), the changesets that added it, changed it or replaced an earlier entry on the same subject with it, the parts (with their boards), pin, block and sheet it is about and the nets its words name, the spec items, waivers and findings that name it. A part's values (value: R1): each param with the changeset that last set it and the calc call that op gave (not re-run; matches: false when its result is not the value), the changesets that set and changed them (earlier values first), the param ledger entries and the spec items naming the part, its board. not_recorded says per kind what nothing records; nothing is guessed"),
   z.object({ op: z.literal('get_net'), net: netName }),
   z.object({
     op: z.literal('get_diagnostics'),

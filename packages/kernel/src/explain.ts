@@ -5,7 +5,7 @@
  */
 import type { Component, Constraint, Design, Diagnostic, ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, ExplainValueAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
-import { describeConstraint } from './netops.ts';
+import { describeConstraint, sameValue } from './netops.ts';
 import { cardOf, netMembers, valueOf } from './doc.ts';
 import { matePairs, pinLabel } from './mates.ts';
 import { entityTarget, partsCounted, type SpecFacts } from './spec.ts';
@@ -235,20 +235,33 @@ function valueChangeOf(id: string, x: Commit): Pick<ExplainAnswer['history'][num
  * design_query explain { value }: a part's values (its params, by their set_param names) with the
  * accepted changeset that last set each, the changesets that set and changed them, and the ledger
  * entries (param) and spec items (by their text) that name them, from explainPart's matching.
- * Arguments as explainPart's. No calculator call is recorded anywhere the kernel reads, and the answer says so.
+ * Arguments as explainPart's. A param set with a calc call (set_param/add_part calc) lists it as the op gave it;
+ * the kernel did not run it, and says whether its result holds the value set.
  */
 export function explainValue(d: Design, c: Component, commits: Commit[], spec: { answer: SpecAnswer; facts: SpecFacts } | null): ExplainValueAnswer {
   const ref = c.refdes;
   const part = explainPart(d, c, commits, spec);
   const history = historyOf(commits, (x) => valueChangeOf(c.id, x));
-  // per param: the last accepted commit that set it (a pending change sets nothing yet)
+  // per param: the last accepted commit that set it or the calc call behind it (a pending change sets nothing yet)
   const setBy = new Map<string, number>();
   for (const x of commits) {
     if (!x.entry) continue;
-    const a = x.before.components[c.id]?.params ?? {};
-    for (const [k, v] of Object.entries(x.after.components[c.id]?.params ?? {})) if (a[k] !== v) setBy.set(k, x.entry.id);
+    const a = x.before.components[c.id];
+    const b = x.after.components[c.id];
+    for (const [k, v] of Object.entries(b?.params ?? {})) {
+      if (a?.params[k] !== v || JSON.stringify(a?.calc?.[k]) !== JSON.stringify(b?.calc?.[k])) setBy.set(k, x.entry.id);
+    }
   }
-  const params = Object.keys(c.params).sort().map((param) => ({ param, value: c.params[param]!, set_by: setBy.get(param) ?? null }));
+  // the calc call the op gave, as given: matches says whether its result holds the value set (33k from a calc that said 31.6k: false)
+  const params = Object.keys(c.params).sort().map((param) => {
+    const value = c.params[param]!;
+    const calc = c.calc?.[param];
+    return {
+      param, value, set_by: setBy.get(param) ?? null,
+      ...(calc ? { calc: { ...calc, matches: Object.values(calc.result).some((r) => sameValue(String(r), value)) } } : {}),
+    };
+  });
+  const noCalc = params.filter((p) => !p.calc).map((p) => p.param);
   const items = part.spec.filter((x) => x.in_text);
   const ledger = part.ledger.filter((x) => d.ledger[x.id]?.kind === 'param');
   const notRecorded = [
@@ -256,7 +269,7 @@ export function explainValue(d: Design, c: Component, commits: Commit[], spec: {
     params.length && !history.some((h) => h.entry !== null) && `no accepted changeset in this session's history set ${ref}'s values (the history starts when the project is opened)`,
     !items.length && `no spec item names ${ref}${d.spec ? '' : ' (the design has no spec)'}`,
     !ledger.length && `no ledger entry fixes a value of ${ref} (constrain param)`,
-    `no calculator call is recorded behind ${ref}'s values (calc results are not kept with the design or its history)`,
+    noCalc.length && `no calculator call is recorded behind ${ref}'s ${noCalc.length === params.length ? 'values (none was given with set_param or add_part calc)' : noCalc.join(', ')}`,
   ].filter((x): x is string => !!x);
   return {
     ref,

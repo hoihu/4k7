@@ -186,6 +186,8 @@ export interface Component {
   dnp?: boolean;
   /** The board it is on when that is not its sheet's (assign_board refs); absent: its sheet's. */
   board?: string;
+  /** By param: the calc call its value came from, as the op that set it gave it (set_param/add_part calc). */
+  calc?: Record<string, { fn: string; args: Record<string, number | string>; result: Record<string, number | string> }>;
 }
 
 export interface NetAttrs {

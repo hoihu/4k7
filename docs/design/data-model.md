@@ -42,7 +42,7 @@ erDiagram
 ### Logical
 | Entity | Key fields |
 |---|---|
-| `Component` | id, refdes, part (Part Card id), sheet, params (value, package, voltage … as entered), pins (pin number → net id), noConnect, dnp, board (when not its sheet's) |
+| `Component` | id, refdes, part (Part Card id), sheet, params (value, package, voltage … as entered), pins (pin number → net id), noConnect, dnp, board (when not its sheet's), calc (by param: the calc tool call its value came from, as `set_param`/`add_part` gave it; absent in older files) |
 | `Net` | id, name, attrs (`NetAttrs`: voltage, external, power, maxCurrent, trackWidth, drawAs, routeFirst, layer, loads, needs). `NetAttrs.loads` (`set_net loads`): what its pins draw, `{ componentId, pins (numbers on the net), amps }`; a load whose part or pin left the net is ignored, not removed. `NetAttrs.needs` (`set_net needs`): the MCU pin functions the net uses (`["GPIO"]`, `["SCL"]`, `["ADC*"]`), checked by `swap_pins` |
 | `Sheet` | id, name, order, board (the board its parts are on; absent: the first) |
 | `PartCard` | id, mpn, category, refPrefix, package, pins (with electrical types), params, requirements, notes, datasheet, provenance, swap groups; embedded in `Design.parts` so the project is self-contained (`packages/schema/src/part.ts`) |

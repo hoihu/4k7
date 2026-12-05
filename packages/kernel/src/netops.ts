@@ -2,7 +2,7 @@
  * The ops on the circuit: parts, connections, nets, sheets and the constraints of the ledger.
  */
 import { closestPackages, isBoxSymbol, isTwoPin, packageChoice, packageOf, packageOptions, searchParts, standardPackage } from '@4k7/parts';
-import { approxEqual, ASSEMBLY_HOUSES, type BoardSettings, type Component, type Constraint, DEFAULT_BOARD, FIRST_BOARD, type Design, type EditOp, type OpResult, parseQuantity, type PartCard, type PlaneArea, type SwapGroup } from '@4k7/schema';
+import { approxEqual, ASSEMBLY_HOUSES, type BoardSettings, type Component, type CalcGiven, type Constraint, DEFAULT_BOARD, FIRST_BOARD, type Design, type EditOp, type OpResult, parseQuantity, type PartCard, type PlaneArea, type SwapGroup } from '@4k7/schema';
 import { keepPlacement } from './board.ts';
 import { boardList, boardOf, multiBoard, onBoard, resolveBoard, settingsOf } from './boards.ts';
 import { allocRefdes, cardOf, closest, createNet, findComponent, findNet, isAutoNet, mergeNet, natCmp, nextId, paramsOf, type PinHandle, pinLabel, reject, requireCard, resolveComponent, resolvePins, resolveUnitRef } from './doc.ts';
@@ -102,6 +102,7 @@ export function addPart(d: Design, op: Extract<EditOp, { op: 'add_part' }>): OpR
   const id = nextId(d, 'c');
   if (!d.parts[card.id]) d.parts[card.id] = structuredClone(card);
   const comp: Component = { id, refdes, part: card.id, sheet, params: { ...params }, pins: {}, noConnect: [] };
+  recordCalc(comp, params, op.calc);
   d.components[id] = comp;
   return { op: 'add_part', effect: `added ${refdes} (${card.id})`, ids: [id] };
 }
@@ -123,7 +124,7 @@ export function remove(d: Design, ref: string): OpResult {
   };
 }
 
-export function setParam(d: Design, ref: string, params: Record<string, string | null>): OpResult {
+export function setParam(d: Design, ref: string, params: Record<string, string | null>, calc?: CalcGiven): OpResult {
   const c = resolveComponent(d, ref);
   const card = requireCard(d, c);
   validateParams(card, params, c.refdes);
@@ -141,6 +142,7 @@ export function setParam(d: Design, ref: string, params: Record<string, string |
     if (value === null) delete c.params[key];
     else c.params[key] = value;
   }
+  recordCalc(c, params, calc);
   // a value that sizes the part up (or back down) changes its footprint: say so, the board's land changes with it
   const pkgAfter = packageOf(card, c.params, d.packageDefaults)?.name;
   let moved = '';
@@ -160,6 +162,23 @@ export function setDnp(d: Design, refs: string[], dnp: boolean): OpResult {
     else delete c.dnp;
   }
   return { op: 'set_dnp', effect: `${comps.map((c) => c.refdes).join(', ')}: ${dnp ? 'do not populate' : 'fitted'}`, ids: comps.map((c) => c.id) };
+}
+
+/**
+ * Keep the calc call an op gave with the params it set (explain { value }, docs/design/ops-api.md), as given:
+ * a param this op sets without one drops the one it had, so a stale call never explains a new value.
+ */
+function recordCalc(c: Component, params: Record<string, string | null>, calc: CalcGiven | undefined): void {
+  if (calc?.param !== undefined && typeof params[calc.param] !== 'string') {
+    reject({ code: 'PARAM_INVALID', message: `calc.param ${calc.param} is not a value this op sets on ${c.refdes} (${Object.keys(params).join(', ') || 'none'}).` });
+  }
+  const by = { ...c.calc };
+  for (const [k, v] of Object.entries(params)) {
+    delete by[k];
+    if (calc && v !== null && (calc.param ?? k) === k) by[k] = { fn: calc.fn, args: calc.args, result: calc.result };
+  }
+  if (Object.keys(by).length) c.calc = by;
+  else delete c.calc;
 }
 
 function hardParamConstraints(d: Design, compId: string, key: string): Constraint[] {

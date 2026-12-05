@@ -353,6 +353,8 @@ function componentChanges(base: Design, draft: Design, a: Component, b: Componen
   if ((a.board ?? '') !== (b.board ?? '')) out.push(`board ${boardNameOf(base, a.board ?? base.sheets[a.sheet]?.board)} → ${boardNameOf(draft, b.board ?? draft.sheets[b.sheet]?.board)}`);
   for (const k of [...new Set([...Object.keys(a.params), ...Object.keys(b.params)])].sort()) {
     if (a.params[k] !== b.params[k]) out.push(`${k} ${a.params[k] ?? '∅'} → ${b.params[k] ?? '∅'}`);
+    // the calc call behind a value (set_param calc) is part of the change, also when the value stays
+    else if (JSON.stringify(a.calc?.[k]) !== JSON.stringify(b.calc?.[k])) out.push(`${k}: ${b.calc?.[k] ? `from calc ${b.calc[k].fn}` : 'calc dropped'}`);
   }
   for (const pin of [...new Set([...Object.keys(a.pins), ...Object.keys(b.pins)])].sort(natCmp)) {
     const na = netName(base, a.pins[pin]);
