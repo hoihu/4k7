@@ -85,7 +85,6 @@ Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `board
 
 ## Conventions
 
-- Commit subject: `<Area>: <what changed>` in sentence case, no trailing period (`Sourcing: name JLCPCB's "Standard only" parts ...`,
-  `Fab files: ...`, `Docs: ...`, `Dependencies: ...`, `Version 0.6.1`). A feature commit carries code, tests, the doc update and the
-  CHANGELOG entry together.
+- Commit subject: `<Area>: <what changed>`, sentence case (checked by `npm run verify` except the casing); a release is
+  `Version 0.6.1`. A feature commit carries code, tests, the doc update and the CHANGELOG entry together.
 - Source comments are plain prose and point at the design doc (`See docs/design/ai-loop.md`).
