@@ -1,6 +1,6 @@
 # Reviewer runs
 
-> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; A3a (§8) is built.
+> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; A3a and A3b (§8) are built.
 > The idea is in [agent-workflows](agent-workflows.md) §3; this is what to build first. Where the two differ,
 > this doc holds.
 
@@ -78,7 +78,7 @@ A finding is refused when:
 - the message is empty or too long, or the same entities and message were reported already in this run.
 
 The check is one pure function in the kernel, `checkFinding` (`packages/kernel/src/review.ts`), given the
-design, the scope as its parts' ids (A3b works them out), what the run saw and the findings it reported. A net
+design, the scope (an entry of `reviewScopes`, §4, or any list of part ids), what the run saw and the findings it reported. A net
 is in the scope when a part of the scope has a pin on it. Queries and calcs are matched against what the run
 ran rather than run again: the calculator lives in `packages/agent`, which the kernel does not depend on. The
 refusals are `INVALID_OP` (does not parse: severity, message, no entity or evidence), `REF_UNKNOWN`,
@@ -99,8 +99,8 @@ reviews?: Record<string, ReviewRecord>;
 
 export interface ReviewRecord {
   kind: 'schematic';
-  /** What was reviewed: a block by title, a mate by id, or the whole design (§4). */
-  scope: { block: string } | { mate: string } | { design: true };
+  /** What was reviewed: a block by title, a mate by id, the loose parts, or the whole design (§4). */
+  scope: { block: string } | { mate: string } | { loose: true } | { design: true };
   /** The scope's fingerprint when the run started. */
   fingerprint: string;
   findings: ReviewFinding[];
@@ -139,11 +139,12 @@ brings back a block and its findings together. Freshness is worked out through `
 The schematic reviewer reads the circuit, so a scope's fingerprint is made of the circuit only, in canonical
 form (sorted), hashed with FNV-1a to 8 hex digits as `boardFingerprint` does (`packages/fab/src/gerber.ts`):
 
-- each part of the block: its id, its card's id and a hash of the card, its params, `dnp`, its board;
+- each part of the block: its id, its card's id and a hash of the card, its params, `dnp`, its no-connect marks, its board;
 - each pin of those parts: the net it is on;
 - each of those nets: its name and attributes (`NetAttrs`), and, for a net that leaves the
   block, the other parts' pins on it by ref and pin name, not their values;
-- the spec items whose verifiers name the block's parts or nets.
+- the spec items whose verifiers name the block's parts or nets;
+- for a mate: its kind, `cable` and `map`.
 
 Moving a symbol or a footprint, redrawing a sheet or changing another block's values does not change it.
 Renaming a block changes its key (the title), so it counts as not reviewed. A layout reviewer (later) needs a fingerprint that takes in placement and copper;
@@ -155,14 +156,16 @@ the record's `kind` keeps the two apart.
 |---|---|---|
 | Block | A functional block: the parts `blockAssignment` (`packages/kernel/src/layout.ts`) puts in it, the guessed ones included, from `Design.description.blocks` | `schematic:block:<title>` |
 | Mate | On a design of several boards, each mate: its two connectors and the nets that cross | `schematic:mate:<id>` |
+| Loose parts | The parts in no block and not guessed into one, on a design with blocks | `schematic:loose` |
 | Design | Everything, for a design with no blocks, and for later reviewers that read the whole (the brief) | `schematic:design` |
 
 A design with blocks is reviewed block by block; parts in no block and not guessed into one form one more
-scope, "Loose parts". A design without `description.blocks` is reviewed as one design scope until the agent
+scope, "Loose parts". A block that spans sheets is one scope (by title). A design without `description.blocks` is reviewed as one design scope until the agent
 describes blocks (the schematic guide already asks it to).
 
-A new query, `get_review_scopes`, lists each scope with its key, its parts, its fingerprint, and whether its
-record is fresh, stale or missing. The app and the runners use it to decide what to review; it is also how a
+A new query, `get_review_scopes`, lists each scope with its key, its parts, its boards on a design of several, and its
+fingerprint; whether its record is fresh, stale or missing comes with the records (A3c). It is `reviewScopes`
+(`packages/kernel/src/review.ts`), and `checkFinding` takes its entries as the scope. The app and the runners use it to decide what to review; it is also how a
 reviewer is told its scope.
 
 **Several boards** ([multi-board](multi-board.md)). One design, one netlist, so a block is reviewed once,

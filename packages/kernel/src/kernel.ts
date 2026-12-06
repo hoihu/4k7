@@ -67,6 +67,7 @@ import { specify } from './specops.ts';
 import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
+import { reviewScopesAnswer } from './review.ts';
 import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
@@ -867,6 +868,8 @@ export class Kernel {
       }
       case 'get_power_tree':
         return powerTreeAnswer(d);
+      case 'get_review_scopes':
+        return reviewScopesAnswer(d);
       case 'get_pinmap':
         return pinMapAnswer(d, q.ref, q.format);
       case 'get_fab_profiles': {

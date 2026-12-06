@@ -4,13 +4,89 @@
  * See docs/design/reviewers.md §2.
  */
 import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QUERY_EXCLUDED, type Design, type Evidence, type Rejection, type ReviewFinding } from '@4k7/schema';
-import { canonicalJson } from './canonical.ts';
-import { cardOf, closest, findComponent, findNet, pinLabel, RejectError, resolvePins } from './doc.ts';
+import { hash } from './board.ts';
+import { boardNameOf, boardOf, multiBoard } from './boards.ts';
+import { canonicalJson, stableJson } from './canonical.ts';
+import { cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, RejectError, resolvePins } from './doc.ts';
 import { formatZod } from './kernel.ts';
+import { blockAssignment } from './layout.ts';
 
 /** What the run reviews: the ids of its parts (a block's, a mate's connectors, or every part). */
 export interface ReviewScope {
   parts: string[];
+}
+
+/** A scope as reviewScopes lists it: its record key ("schematic:block:Power in"), what it is, its boards and its fingerprint. */
+export interface ReviewScopeEntry extends ReviewScope {
+  key: string;
+  scope: { block: string } | { mate: string } | { loose: true } | { design: true };
+  /** The ids of its parts' boards, in the order of its parts. */
+  boards: string[];
+  fingerprint: string;
+}
+
+/**
+ * The design's review scopes (docs/design/reviewers.md §4): a scope per functional block (with the
+ * parts the layout guesses into it), one for the parts in no block, one per mate; a design without
+ * blocks is one design scope. Each part is in one block or loose scope, whatever its board.
+ */
+export function reviewScopes(d: Design): ReviewScopeEntry[] {
+  const inBlock = new Map<string, string[]>();
+  for (const s of Object.values(d.sheets).sort((a, b) => a.order - b.order)) {
+    for (const b of blockAssignment(d, s.id)?.blocks ?? []) inBlock.set(b.title, [...(inBlock.get(b.title) ?? []), ...b.ids]);
+  }
+  const placed = new Set([...inBlock.values()].flat());
+  const rest = Object.keys(d.components).filter((id) => !placed.has(id)).sort((a, b) => natCmp(d.components[a]!.refdes, d.components[b]!.refdes));
+  const scopes: Omit<ReviewScopeEntry, 'boards' | 'fingerprint'>[] = inBlock.size
+    ? [...[...inBlock].map(([title, parts]) => ({ key: `schematic:block:${title}`, scope: { block: title }, parts })), ...(rest.length ? [{ key: 'schematic:loose', scope: { loose: true as const }, parts: rest }] : [])]
+    : [{ key: 'schematic:design', scope: { design: true }, parts: rest }];
+  for (const m of Object.values(d.mates ?? {})) scopes.push({ key: `schematic:mate:${m.id}`, scope: { mate: m.id }, parts: [m.a, m.b].filter((id) => d.components[id]) });
+  return scopes.map((s) => {
+    const mate = 'mate' in s.scope ? d.mates![s.scope.mate]! : undefined;
+    const extra = mate ? { kind: mate.kind, cable: mate.cable ?? null, map: mate.map ?? null } : null;
+    return { ...s, boards: [...new Set(s.parts.map((id) => boardOf(d, d.components[id]!)))], fingerprint: fingerprint(d, s.parts, extra) };
+  });
+}
+
+/**
+ * A scope's fingerprint: its circuit only, canonical, hashed (FNV-1a, 8 hex digits). Its parts (card
+ * and its hash, params, dnp, no-connect marks, board), the net of each pin, each net's name and
+ * attributes and the other parts' pins on it, the spec items naming its parts or nets. Where things
+ * stand on a sheet or a board is not in it. See docs/design/reviewers.md §3.
+ */
+function fingerprint(d: Design, parts: string[], extra: unknown): string {
+  const ids = new Set(parts);
+  const members = netMembers(d);
+  const nets = new Set(parts.flatMap((id) => Object.values(d.components[id]!.pins)));
+  const name = (id: string) => d.nets[id]?.name ?? id;
+  const comps = parts.map((id) => {
+    const c = d.components[id]!;
+    return { id, part: c.part, card: hash(stableJson(cardOf(d, c.part) ?? null)), params: c.params, dnp: !!c.dnp, nc: [...c.noConnect].sort(), board: boardOf(d, c), pins: Object.fromEntries(Object.entries(c.pins).map(([p, n]) => [p, name(n)])) };
+  });
+  const netList = [...nets].map((id) => ({
+    name: name(id),
+    attrs: d.nets[id]?.attrs ?? {},
+    outside: (members.get(id) ?? []).filter((m) => !ids.has(m.comp.id)).map((m) => `${m.comp.refdes}.${m.pin.name}`).sort(),
+  }));
+  const names = (e: string) => ids.has(e.split('.')[0]!) || (e.startsWith('net:') && nets.has(e.slice(4)));
+  const spec = Object.values(d.spec ?? {}).filter((q) => q.verify.some((v) => (v.kind === 'measure' && !!v.net && nets.has(v.net)) || (v.kind === 'check' && !!v.entities?.some(names))));
+  const by = <T>(k: (x: T) => string) => (a: T, b: T) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0);
+  return hash(stableJson({ comps: comps.sort(by((c) => c.id)), nets: netList.sort(by((n) => n.name)), spec: spec.sort(by((q) => q.id)), extra }));
+}
+
+/** get_review_scopes: each scope with its parts by refdes and, on several boards, its boards by name. */
+export function reviewScopesAnswer(d: Design) {
+  const multi = multiBoard(d);
+  return {
+    scopes: reviewScopes(d).map((s) => ({
+      key: s.key,
+      ...s.scope,
+      parts: s.parts.map((id) => d.components[id]!.refdes).sort(natCmp),
+      ...(multi ? { boards: s.boards.map((b) => boardNameOf(d, b)) } : {}),
+      fingerprint: s.fingerprint,
+    })),
+    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand.",
+  };
 }
 
 /** What the run read, ran and was shown; the run keeps only calls that answered without an error. */
