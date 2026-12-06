@@ -1,0 +1,277 @@
+# Reviewer runs
+
+> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; nothing here is built.
+> The idea is in [agent-workflows](agent-workflows.md) §3; this is what to build first. Where the two differ,
+> this doc holds.
+
+## 1. Why
+
+The author checks its own work. The model that misread a datasheet reads it the same way when it looks
+again, and the kernel's checks only know what the design's data says. A reviewer is a second run with a fresh
+context and a narrow task. It cannot edit; it can only report findings, and every finding must point at
+something the user can open and check.
+
+A3 is done when Q6 shows faults found that no check finds, at a known cost in tokens. Today every seeded
+fault is found by a check ([seeded-faults](seeded-faults.md): 20 of 20), so A3 also brings faults that no
+check finds (§6).
+
+## 2. A reviewer run
+
+A run is one model conversation with:
+
+- **A fresh context.** No conversation of the author's. The prompt is the reviewer's task text (an agent guide,
+  like [schematic](schematic.md)), the scope (§4) and the open findings in the scope, so it does not repeat
+  what a check already says.
+- **Read-only tools**, all of which exist:
+  - `design_query`, without `try_placements`, `suggest_moves` and `list_blocks` (they compute a lot or read
+    other projects). The ops are in `QueryOp` (`packages/schema/src/ops.ts`); the tool already says
+    "Read-only" (`QUERY_DESCRIPTION` in `packages/schema/src/tools.ts`).
+  - `calc` (`CalcCall`), `read_datasheet` (`DatasheetInput`), `get_schematic_image`, `get_board_image`.
+  - Not: `design_edit`, `propose`, `ask_user`, `import_part`, `pending_import`, `artwork`, `sourcing`,
+    the plan and gate tools. The list is one function beside `agentTools(engine)`, so every engine gets the
+    same set.
+- **One tool to report with**, `report_finding`, and nothing to end with: the run ends when the model stops.
+
+### The finding
+
+```ts
+// packages/schema, new
+export interface ReviewFinding {
+  /** REV.<KIND>: the reviewer's kind, REV.SCHEMATIC first (§6). Set by the run, not by the model. */
+  code: string;
+  /** A reviewer reports warning or info, never error (§9, question 2). */
+  severity: 'warning' | 'info';
+  /** One to three sentences: what is wrong and what follows from it. At most 400 characters. */
+  message: string;
+  /** What it is about, as a Diagnostic names it: "U1", "U1.GPIO9", "net:LED". At least one. */
+  entities: string[];
+  /** Why it is so. At least one. */
+  evidence: Evidence[];
+}
+
+export type Evidence =
+  | { kind: 'datasheet'; part: string; page: number }       // a page of a fitted part's datasheet
+  | { kind: 'query'; query: QueryOp }                       // a design_query the app can run again
+  | { kind: 'calc'; call: CalcCall; result?: object }        // a calculator call, run again on report
+  | { kind: 'picture'; tool: 'get_schematic_image' | 'get_board_image'; input: object };
+```
+
+The model calls `report_finding` with `message`, `entities`, `evidence` and `severity`. The tool answers
+`recorded` or a refusal that says what to fix, as `design_edit` does.
+
+### Checked at the boundary
+
+A finding is refused when:
+
+- an entity is not in the design: an unknown part, pin or net (a waiver's entities are not checked today;
+  these are);
+- none of its entities is in the run's scope (§4): a reviewer of the supply block reports on the supply, but
+  may name the MCU pin the supply feeds;
+- it has no evidence, or one item does not resolve:
+  - `datasheet`: the part is not a component of the design or its card has no `datasheet`, or the run did
+    not read that page with `read_datasheet` (the run keeps the pages it read);
+  - `query`: it does not parse as a `QueryOp`, is one the reviewer may not use, or answers with an error;
+  - `calc`: it does not parse, or fails when run again; the result stored is the one it gives now;
+  - `picture`: the run was not shown that picture (same tool and input).
+- the message is empty or too long, or the same entities and message were reported already in this run.
+
+The check is one pure function in the kernel, given the design, the scope and what the run saw. It does not
+judge whether the finding is right: that is the user's job, and the eval's (§7).
+
+`fix_hints` from the sketch in agent-workflows §3 are left out of the first build (§9, question 7).
+
+## 3. Where findings live
+
+**In the design file**, so a finding travels with the project and an unchanged block is not paid for again
+after the project is reopened. One new optional field, beside `spec`, `ledger` and `waivers`
+(`Design` in `packages/schema/src/model.ts`):
+
+```ts
+/** Reviewer runs, by scope key ("schematic:block:Power in", "schematic:mate:m_1a"). Absent: none. */
+reviews?: Record<string, ReviewRecord>;
+
+export interface ReviewRecord {
+  kind: 'schematic';
+  /** What was reviewed: a block by title, a mate by id, or the whole design (§4). */
+  scope: { block: string } | { mate: string } | { design: true };
+  /** The scope's fingerprint when the run started. */
+  fingerprint: string;
+  findings: ReviewFinding[];
+  /** What the run cost. */
+  cost: { tokens: TokenCount; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
+  /** Same model as the author's run, when known. */
+  model?: string;
+}
+```
+
+As with `spec` ([spec](spec.md) §2): no new format number, never stored empty, and an older build keeps the
+field when it saves (the server writes the design as it gets it, `tools/server/src/storage.ts`).
+[data-model](data-model.md) gets the field in the same pull request.
+
+**Recorded by an op.** The run never edits. When it ends, whoever started it applies one op,
+`record_review { scope, fingerprint, findings, cost, model? }`, as its own transaction. It replaces the record
+of the same scope key and drops records whose scope no longer exists. It is undoable and in the history like
+any transaction, but it changes no circuit, so it is committed without a changeset to accept (§9, question 3).
+A run with no findings is recorded too: "reviewed, nothing found" is worth keeping.
+
+**Shown in the one list.** A record whose fingerprint matches the scope's fingerprint now is *fresh*; its
+findings are added to `Kernel.diagnostics()` (`packages/kernel/src/kernel.ts`) as `Diagnostic`s. So they appear where every finding does: `get_diagnostics`, the Issues tab, the scorecard
+(a `REV` family), the gate card's open findings, a transaction's `introduced` and `resolved`. Waivers work
+unchanged (`add_waiver` with the code and entities; marked as in `packages/kernel/src/doc.ts`). `mustFix`
+(`packages/schema/src/rules.ts`) leaves `REV.*` out as it leaves out `SPEC.*`: a wrong finding must not stop
+the author's turn. The evidence goes with the finding (a new optional `evidence` on `Diagnostic`), so the
+Issues tab can open the datasheet page, run the query again or show the picture.
+
+**Stale.** A record whose fingerprint does not match is stale: its findings are not listed, and the scope is
+listed as "not reviewed since it changed". It stays in the file until its scope is reviewed again, so undo
+brings back a block and its findings together. Freshness is worked out through `derive.ts`
+(`packages/kernel/src/derive.ts`), so `npm run test:derived` covers it.
+
+### The fingerprint
+
+The schematic reviewer reads the circuit, so a scope's fingerprint is made of the circuit only, in canonical
+form (sorted), hashed with FNV-1a to 8 hex digits as `boardFingerprint` does (`packages/fab/src/gerber.ts`):
+
+- each part of the block: its id, its card's id and a hash of the card, its params, `dnp`, its board;
+- each pin of those parts: the net it is on;
+- each of those nets: its name and attributes (`NetAttrs`), and, for a net that leaves the
+  block, the other parts' pins on it by ref and pin name, not their values;
+- the spec items whose verifiers name the block's parts or nets.
+
+Moving a symbol or a footprint, redrawing a sheet or changing another block's values does not change it.
+Renaming a block changes its key (the title), so it counts as not reviewed. A layout reviewer (later) needs a fingerprint that takes in placement and copper;
+the record's `kind` keeps the two apart.
+
+## 4. Scope
+
+| Scope | What it is | Key |
+|---|---|---|
+| Block | A functional block: the parts `blockAssignment` (`packages/kernel/src/layout.ts`) puts in it, the guessed ones included, from `Design.description.blocks` | `schematic:block:<title>` |
+| Mate | On a design of several boards, each mate: its two connectors and the nets that cross | `schematic:mate:<id>` |
+| Design | Everything, for a design with no blocks, and for later reviewers that read the whole (the brief) | `schematic:design` |
+
+A design with blocks is reviewed block by block; parts in no block and not guessed into one form one more
+scope, "Loose parts". A design without `description.blocks` is reviewed as one design scope until the agent
+describes blocks (the schematic guide already asks it to).
+
+A new query, `get_review_scopes`, lists each scope with its key, its parts, its fingerprint, and whether its
+record is fresh, stale or missing. The app and the runners use it to decide what to review; it is also how a
+reviewer is told its scope.
+
+**Several boards** ([multi-board](multi-board.md)). One design, one netlist, so a block is reviewed once,
+whatever boards its parts are on; its scope lists each part's board (`boardOf` in
+`packages/kernel/src/boards.ts`), and the reviewer is told when a block spans boards. Each mate is a scope of
+its own, because what goes wrong between boards (a socket wired end for end, a signal that no header pin
+carries) is in neither board's blocks. A finding is reported on the design, not on a board, as the design's
+other findings are; the Issues tab shows it under each board its parts are on, a mate's finding under both.
+The record key does not name a board, so assigning a block to another board changes its fingerprint (the
+board is in it) and the block is reviewed again.
+
+## 5. Who starts it, when, and what it costs
+
+Three engines, one task text, one tool set, one `report_finding`:
+
+- **A coding agent behind the local server.** `ChatRunner` (`tools/server/src/chat.ts`) starts a fresh
+  headless run (`session: null`) with the harness the chat uses (`tools/server/src/harness/`). A new
+  `McpMode`, `review` (`tools/server/src/mcp.ts`), gives that run's token only the reviewer's tools. Token
+  counts come back through `RunSink.count` as they do for the chat.
+- **The in-app agent on an API key.** A second, small loop in `packages/agent` beside `Agent`
+  (`packages/agent/src/loop.ts`), with the same `Provider` and `ToolExecutor` and the reviewer's tools. It
+  counts tokens as the run budget does (`packages/agent/src/budget.ts`).
+- **An external agent over MCP** (`cli` mode). A `review` tool returns the task text and the scopes to
+  review; the agent runs them, as a subagent if it has them, and reports with `report_finding`, which the cli
+  mode then lists too. The server keeps what each scope's run read, for the boundary check. Cost is what the
+  agent says, or unknown (§9, question 6).
+
+**When** (ROADMAP D5): on request, and at gates. Not after every change.
+
+- *On request:* a "Review" button in the Issues tab reviews the scopes that are stale or missing; one scope
+  can be reviewed again from its line. The agent can be asked in the chat ("review the supply"); it calls
+  `review` with the scope.
+- *At a gate:* when the agent reaches the `schematic` gate (`reach_gate`, `packages/agent/src/gate.ts`), the
+  scopes that are stale or missing are reviewed before the gate card is made, and the card lists their
+  findings with the open ones. Later gates review again only what changed.
+- Scopes are reviewed one after another, so the user sees each come in and can stop the rest.
+
+**Cost.** Each record keeps its tokens (in, cache, out), time and engine. The Issues tab shows it on each
+scope ("Power in: reviewed, 2 findings, 14.2k tokens, 38 s"); the gate card shows the reviews' total since the
+last gate. A review started by an in-app run at a gate counts towards that run's budget.
+
+## 6. The first reviewer: schematic
+
+`REV.SCHEMATIC`: one block's circuit read against the datasheets of its ICs and the nets it shares with the
+rest. It asks what an engineer asks in a schematic review: is every pin used as its datasheet allows, does
+the circuit follow the typical application and where not, why; are values, ratings and polarities right; what
+happens at reset and power-up; does the interface match what sits on the other end of the net.
+
+Why this one first, and not the brief reviewer that ROADMAP A3 names (§9, question 1):
+
+- Q6's faults are circuit faults in one block; the brief reviewer reads the conversation, which the seeded
+  faults do not have and the design file does not store.
+- A1 already holds much of the brief against the design: spec items with `part` and `measure` verifiers.
+- It is the general case of the datasheet reviewer (A4): A4 then narrows the task to one IC and adds
+  layout advice as constraints, on the same run, finding and record.
+
+**Faults for it to find.** A3 adds seeded faults that no check finds, each `missed` with its `why`, for
+example: the SWD header mirrored odd for even (seeded-faults.md says it would be missed), a feedback divider
+that sets 3.0 V on a 3.3 V rail whose voltage is not stated, a crystal's load capacitors sized for another
+crystal, two sensors on one I²C bus at the same address, an op-amp's gain resistors swapped. Each is planted
+by ops on an existing golden base, as now.
+
+## 7. Scoring against Q6
+
+`FaultScore.reviewer` (`packages/agent/eval/faults.ts`) becomes `'found' | 'missed' | 'not run'`:
+
+1. Solve the base, as now. Review every scope of the clean original and record it. Its findings are the
+   **wrong findings on the clean original**, counted per base beside the check findings already printed.
+2. Plant the fault. Review only the scopes whose fingerprint changed, as the app would.
+3. **Found by a reviewer** when a new `REV.*` finding names an entity in `at` (or a pin of a part in `at`),
+   the same rule as for checks. Else **missed**. The other new findings are printed, not scored.
+4. Print tokens and time per fault and in total.
+
+**In `npm test`, deterministic.** A scripted reviewer: a `ScriptedProvider`
+(`packages/agent/src/providers/scripted.ts`) per fault replays the `report_finding` calls a reviewer would
+make, with their tool calls for evidence. It tests the plumbing, not a model: the boundary refusals, the
+fingerprints (only changed scopes reviewed again), the record, the score, the count of wrong findings.
+`packages/agent/test/faults.test.ts` keeps asserting each fault's check result; a new `expect.reviewer`
+(`found` or `missed` with the scripted reviewer) is asserted beside it.
+
+**Real models by hand only.** `npm run eval:faults -- --reviewer claude [claude options]` runs each review
+through the headless eval server (`startHeadless`, `packages/agent/eval/headless.ts`) in `review` mode, as
+`npm run eval:mcp` does (`packages/agent/eval/mcp-cli.ts`). It spends on the user's model, so CI never runs it.
+Its table, with the model and date, goes into seeded-faults.md; that table is A3's done-when.
+
+## 8. Pull requests
+
+Each with its tests and doc update; a CHANGELOG entry only where users can see it.
+
+| Id | Size | What | Done when |
+|---|---|---|---|
+| A3a | S | `ReviewFinding` and `Evidence` in the schema; the boundary check as a pure kernel function, given design, scope and what was seen | Tests: each refusal of §2 with its message; a finding that passes; entities on a second board |
+| A3b | S | Scopes and fingerprints; `get_review_scopes` in `QueryOp`, [ops-api](ops-api.md) | Tests: the fingerprint is the same after moving a symbol, a part, redrawing; changes with a value, a net, a card, a board; mates are scopes; loose parts; a design without blocks; ops-doc test |
+| A3c | M | `Design.reviews`, `record_review`, fresh findings in `diagnostics()`, stale ones out, waivers, `mustFix`, scorecard family; [data-model](data-model.md) | Tests: record, change the block, gone, undo, back; another block's change leaves it; save and load; a design without reviews unchanged; `test:derived` |
+| A3d | M | The run in `packages/agent`: task text, tool set, `report_finding`, cost; the scripted reviewer; the reviewer column in `eval:faults`; the new `missed` faults | `npm run eval:faults` prints the column and the wrong findings; `faults.test.ts` asserts the scripted results |
+| A3e | M | Starting it: the Issues tab button and per-scope line with cost, the tab loop, `McpMode` `review`, the `review` tool for external agents; [ai-loop](ai-loop.md), [ui](ui.md); CHANGELOG | A test per engine with a scripted model: a review recorded and shown with its cost |
+| A3f | S | At the `schematic` gate: stale scopes reviewed before the card; findings and cost on the card; budget | `golden-gates.test.ts` shows findings on the card from a scripted reviewer |
+| A3g | S | Measured by hand with a real model; the table in seeded-faults.md; ROADMAP A3 done | Q6's table shows faults found by a reviewer that no check finds, with tokens per fault |
+
+A3a and A3b touch no file format and no UI, and can go in either order.
+
+## 9. Open questions for the owner
+
+1. **First reviewer.** ROADMAP A3 says "First reviewer: the brief against the design". *Proposed:* the
+   schematic reviewer first (§6); the brief reviewer after A3g, as A3h, once the conversation can be given to
+   it. The ROADMAP line is changed in a pull request of its own if agreed.
+2. **May a reviewer report an error?** *Proposed:* no, warning or info only. Errors are the kernel's; a
+   model's opinion should not count as an error on the scorecard or in the eval's `erc_errors`.
+3. **Is `record_review` a changeset to accept?** *Proposed:* no; it changes no circuit, so it is committed
+   directly, undoable, and visible in the history. The findings are what the user reviews.
+4. **Stale records.** *Proposed:* kept until the scope is reviewed again, one per scope key, so undo brings
+   them back; dropped when their scope is gone.
+5. **Which model reviews.** agent-workflows §3: "the reviewer should not be the author's". *Proposed:* the
+   author's model with a fresh context in the first build; a separate reviewer model in settings later.
+6. **External agents.** Is a subagent in the user's own agent independent enough, and what of its cost?
+   *Proposed:* accepted; the record says the engine was `cli` and the cost is unknown unless reported.
+7. **Fix hints.** *Proposed:* left out until A4; a reviewer says what is wrong, the author decides the fix.
+8. **Re-review on request of a fresh scope.** *Proposed:* allowed from the scope's line (the user may want a
+   second opinion), never automatic.

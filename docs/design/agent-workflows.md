@@ -79,6 +79,8 @@ own opinion.
 
 ## 3. Reviewers: a second pair of eyes (A3–A5)
 
+> Worked out for A3 in [reviewers](reviewers.md), which is what gets built first. Where the two differ, reviewers.md holds.
+
 A reviewer is a second run of an agent: a fresh context, a narrow task, read-only tools, and one tool to
 report with. It does not edit. What it reports are findings in the same list as the kernel's.
 
