@@ -684,6 +684,43 @@ export const PlaceOp = z.object({
   quote: z.string().optional().describe("The user's words when they asked for this placement: it is then their choice, not yours"),
 });
 
+const arrangeAt = (what: string) => z.object({ x_mm: z.number(), y_mm: z.number() }).describe(`${what}, mm on the board from its top-left corner`);
+const arrangeRot = rot90.optional().describe('Clockwise rotation of every part (omit it to keep each one\'s)');
+
+export const ArrangeOp = z.object({
+  op: z.literal('arrange'),
+  board: boardRef,
+  parts: z.array(componentRef).min(1).describe('The parts in order along the pattern, all on one board, e.g. ["D1", …, "D24"]'),
+  pattern: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('ring'),
+      center: arrangeAt('The centre of the circle'),
+      radius_mm: z.number().positive(),
+      start_deg: z.number().optional().describe('Angle of the first part, clockwise from the right (+x, y down; default 0: right of the centre, 90: below it)'),
+      sweep_deg: z.number().min(-360).max(360).optional().describe('The arc they spread over (default 360: evenly round the whole circle, the last one step before the first; otherwise the first and last at its ends; negative: anticlockwise)'),
+      rotate: z.enum(['radial', 'tangent', 'none']).optional().describe('radial (default): each part turned by its angle (its +x side facing out); tangent: by its angle + 90 (along the circle); none: not turned by the pattern'),
+      rot: z.number().optional().describe('Degrees added to each part\'s turn (with none: the turn of every part)'),
+    }),
+    z.object({
+      kind: z.literal('grid'),
+      origin: arrangeAt('The first part\'s centre (top left; the parts fill the rows left to right, then the next row down)'),
+      columns: z.number().int().min(1),
+      pitch_x_mm: z.number().positive(),
+      pitch_y_mm: z.number().positive().optional().describe('Row pitch (default pitch_x_mm)'),
+      rot: arrangeRot,
+    }),
+    z.object({
+      kind: z.literal('line'),
+      start: arrangeAt('The first part\'s centre'),
+      pitch_mm: z.number().positive(),
+      angle_deg: z.number().optional().describe('Direction of the line, clockwise from the right (default 0: to the right; 90: down)'),
+      rot: arrangeRot,
+    }),
+  ]),
+  side: PlaceOp.shape.side,
+  quote: PlaceOp.shape.quote,
+}).describe('Place parts in a regular pattern in one step (a ring of LEDs, a grid of buttons, a row of connectors): each part is placed as place places it, at its spot in the pattern. The board turns parts by quarter turns only, so a ring\'s turns are rounded to the nearest 90° (the effect says so); the positions are exact. The placement checks then apply as after place.');
+
 export const AttachOp = z.object({
   op: z.literal('attach'),
   board: boardRef,
@@ -1080,6 +1117,7 @@ export const EditOp = z.discriminatedUnion('op', [
   SetImpedanceOp,
   RemoveImpedanceOp,
   PlaceOp,
+  ArrangeOp,
   AttachOp,
   AddTestPointsOp,
   PlaceSymbolOp,

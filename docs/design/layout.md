@@ -1165,3 +1165,17 @@ room whose block the description no longer has (renamed or removed).
 **Not done**: the congestion estimate (§11.2), `refine_placement`, `suggest_moves` and the
 `try_placements` explore step do not know about rooms (a refined part may step out by a millimetre;
 DRC.ROOM says so). No polygons, no rooms in the 2D view yet.
+
+## 16. Patterns: arrange (2026-12-06)
+
+A ring of 24 LEDs took 24 `place` ops with coordinates the agent worked out. `arrange { parts, pattern }`
+places parts in order on a `ring` (centre, `radius_mm`, `start_deg`, `sweep_deg`: 360 spreads n parts
+evenly without doubling the last onto the first, an arc takes both ends; `rotate` radial, tangent or
+none, plus a `rot` offset), a `grid` (`origin` = the first part, `columns`, filled row by row at
+`pitch_x_mm`/`pitch_y_mm`) or a `line` (`start`, `pitch_mm`, `angle_deg`). Angles run clockwise from +x
+(y down), as `rot` does. Each part is placed by `place` itself (same ledger entry, side, quote, undo), so
+the usual checks apply; the placement is stored once all stand, so none is nudged by a neighbour still at
+its old spot. It is a board op: on several boards its parts must be on one (BOARD_AMBIGUOUS, or
+BOARD_INVALID with a board named). The board turns parts by quarter turns only, so a ring's turns are
+rounded to the nearest 90° (the effect says so); true radial turns need any-angle rotation in the
+footprint, courtyard and DRC code, which is not done.

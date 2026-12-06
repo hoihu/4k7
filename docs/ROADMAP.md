@@ -171,7 +171,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 | S2 | **Fine-pitch escape.** A fan-out stage for BGAs down to 0.65 mm with through vias; tented, plugged and capped vias as options of the fab profile and the fab notes | A 0.8 mm BGA of 100 balls escapes on 4 layers | L | S1 | open |
 | S3 | **Dense boards.** Decided on Q4's numbers: push-and-shove in the present router, or a second engine behind the same `route` op | Routed connections on the benchmark rise to the reference's | L | Q4 | open |
 | S4 | **Replicated blocks.** `replicate` a block n times with the same placement and copper (what `import_board` carries over, inside one design) | Eight identical channels are laid out once | M | | open |
-| S5 | **Patterns.** `arrange` parts on a ring, grid or line | A ring of 24 LEDs is one op | S | | open |
+| S5 | **Patterns.** `arrange` parts on a ring, grid or line | A ring of 24 LEDs is one op | S | | done: the `arrange` op (turns rounded to quarter turns) |
 | S6 | **300 to 500 parts.** Benches at that size; fix what they show (ARCHITECTURE.md §4 names SVG and TypeScript as what to revisit) | An edit stays under a second at 500 parts | M | | open |
 
 ### L. Life after the files

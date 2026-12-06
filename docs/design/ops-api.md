@@ -135,6 +135,7 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 ### Placement
 
 - `place`: put a component at a position, rotation and side on the board, optionally locked.
+- `arrange`: place parts on a ring, grid or line in one op, each as `place` places it (a ring's turns rounded to quarter turns).
 - `attach`: say which part a small part belongs with on the board.
 - `add_test_points`: a test point pad on each named net (or every supply rail), at the part that drives it, labelled TP_<net>.
 - `propose_placement`: place the board afresh, with the main parts where given.

@@ -945,6 +945,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   set_board: 'follow',
   set_fab_profile: 'follow',
   place: 'follow',
+  arrange: 'follow',
   attach: 'follow',
   add_test_points: 'follow',
   place_symbol: null,
