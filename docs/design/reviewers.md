@@ -1,6 +1,6 @@
 # Reviewer runs
 
-> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; nothing here is built.
+> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; A3a (§8) is built.
 > The idea is in [agent-workflows](agent-workflows.md) §3; this is what to build first. Where the two differ,
 > this doc holds.
 
@@ -35,7 +35,7 @@ A run is one model conversation with:
 ### The finding
 
 ```ts
-// packages/schema, new
+// packages/schema/src/review.ts (zod, as FindingInput and ReviewFinding)
 export interface ReviewFinding {
   /** REV.<KIND>: the reviewer's kind, REV.SCHEMATIC first (§6). Set by the run, not by the model. */
   code: string;
@@ -70,13 +70,20 @@ A finding is refused when:
 - it has no evidence, or one item does not resolve:
   - `datasheet`: the part is not a component of the design or its card has no `datasheet`, or the run did
     not read that page with `read_datasheet` (the run keeps the pages it read);
-  - `query`: it does not parse as a `QueryOp`, is one the reviewer may not use, or answers with an error;
-  - `calc`: it does not parse, or fails when run again; the result stored is the one it gives now;
+  - `query`: it does not parse as a `QueryOp`, is one the reviewer may not use, or the run did not run it
+    (the run keeps the queries that answered without an error);
+  - `calc`: it does not parse, or the run did not make that call (the run keeps the calls that did not
+    fail, with their results); the result stored is the one the run got;
   - `picture`: the run was not shown that picture (same tool and input).
 - the message is empty or too long, or the same entities and message were reported already in this run.
 
-The check is one pure function in the kernel, given the design, the scope and what the run saw. It does not
-judge whether the finding is right: that is the user's job, and the eval's (§7).
+The check is one pure function in the kernel, `checkFinding` (`packages/kernel/src/review.ts`), given the
+design, the scope as its parts' ids (A3b works them out), what the run saw and the findings it reported. A net
+is in the scope when a part of the scope has a pin on it. Queries and calcs are matched against what the run
+ran rather than run again: the calculator lives in `packages/agent`, which the kernel does not depend on. The
+refusals are `INVALID_OP` (does not parse: severity, message, no entity or evidence), `REF_UNKNOWN`,
+`PIN_UNKNOWN`, `NET_UNKNOWN` (with the closest names), `OUT_OF_SCOPE`, `EVIDENCE_UNRESOLVED` and
+`FINDING_REPEATED`. It does not judge whether the finding is right: that is the user's job, and the eval's (§7).
 
 `fix_hints` from the sketch in agent-workflows §3 are left out of the first build (§9, question 7).
 

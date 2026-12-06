@@ -1190,7 +1190,7 @@ export class Kernel {
 
 type Issue = { path: PropertyKey[]; message: string };
 
-function formatZod(issues: Issue[]): string {
+export function formatZod(issues: Issue[]): string {
   return issues
     .slice(0, 5)
     .map((i) => `${i.path.map(String).join('.') || '(root)'}: ${i.message}`)

@@ -103,7 +103,11 @@ export type RejectionCode =
   | 'PROJECT_UNKNOWN'
   | 'BLOCK_UNKNOWN'
   /** import_block: a boundary net of the block that is not mapped to a net of this design. */
-  | 'NET_UNMAPPED';
+  | 'NET_UNMAPPED'
+  /** A reviewer's evidence that does not resolve or that the run did not see (docs/design/reviewers.md §2). */
+  | 'EVIDENCE_UNRESOLVED'
+  /** A reviewer's finding with the same entities and message as one it reported already. */
+  | 'FINDING_REPEATED';
 
 /**
  * A query that cannot answer (design_query): the `error` in words, the `code` of an edit's rejection where
