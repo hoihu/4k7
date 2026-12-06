@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { ExplainAnswer } from '@4k7/schema';
+import type { ExplainAnswer, ExplainNetAnswer } from '@4k7/schema';
 import type { Kernel } from '@4k7/kernel';
-import { whySection } from '../src/lib/whydoc.ts';
+import { whyNetSection, whySection } from '../src/lib/whydoc.ts';
 import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
 // The Inspector's "Why" section for one part, from the kernel's explain answer (docs/design/agent-workflows.md §6).
 
 const explain = (k: Kernel, ref: string) => k.query({ op: 'explain', ref }) as ExplainAnswer;
+const explainNet = (k: Kernel, net: string) => k.query({ op: 'explain', net }) as ExplainNetAnswer;
 const ok = (k: Kernel, summary: string, ops: unknown[], by: 'user' | 'agent' = 'agent') => {
   const r = k.transact({ summary, ops } as never, by);
   if (r.status !== 'ok') throw new Error(JSON.stringify(r.rejection));
@@ -79,5 +80,63 @@ describe('whySection', () => {
     const w = whySection(explain(k, 'C1'));
     expect(w.ledger).toEqual([expect.objectContaining({ quote: 'keep the input cap close' })]);
     expect(w.where).toContain('block 3.3 V buck');
+  });
+});
+
+describe('whyNetSection', () => {
+  it('lists the changeset that created the net, then the one that set its voltage, in order', () => {
+    const k = buck();
+    ok(k, 'Output to 3.4 V', [{ op: 'set_net', net: '+3V3', voltage: 3.4 }], 'user');
+    k.accept(undefined, 'user', 'Output to 3.4 V');
+    ok(k, 'Rename', [{ op: 'set_net', net: '+3V3', rename: 'VOUT' }]);
+    const w = whyNetSection(explainNet(k, 'VOUT'));
+    expect(w.history.map((h) => [h.text, h.tag, h.what])).toEqual([
+      ['#1 added · 12V to 3.3V buck converter', 'agent', []],
+      ['#2 changed · Output to 3.4 V', 'you', ['voltage 3.3 → 3.4']],
+      ['pending · Rename', 'pending', ['renamed +3V3 → VOUT']],
+    ]);
+  });
+
+  it('shows each attribute with the changeset that last set it', () => {
+    const k = buck();
+    ok(k, 'Output to 3.4 V', [{ op: 'set_net', net: '+3V3', voltage: 3.4 }], 'user');
+    k.accept(undefined, 'user', 'Output to 3.4 V');
+    ok(k, 'More current', [{ op: 'set_net', net: '+3V3', max_current: 3 }]);
+    expect(whyNetSection(explainNet(k, '+3V3')).attrs).toEqual([
+      { text: 'voltage 3.4', set_by: 'set by #2' },
+      { text: 'max_current 3', set_by: 'not accepted yet' },
+    ]);
+  });
+
+  it('shows the spec items that name or measure it with their status', () => {
+    const k = buck();
+    ok(k, 'spec', [
+      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: '+3V3 carries 2 A' },
+    ], 'user');
+    expect(whyNetSection(explainNet(k, '+3V3')).spec).toEqual([
+      { text: 'the rail holds 3.3 V', status: 'verified', bad: false },
+      { text: '+3V3 carries 2 A', status: 'unverified', bad: false },
+    ]);
+  });
+
+  it('shows the not-recorded lines as they are, and no card', () => {
+    const a = explainNet(buck(), 'SW');
+    expect(whyNetSection(a).notRecorded).toEqual(a.not_recorded);
+    expect(whyNetSection(a).notRecorded).toContain('no ledger entry names SW');
+    expect(whyNetSection(a).card).toBeNull();
+    expect(whyNetSection(a).where).toBe('');
+  });
+
+  it('names both boards and the mate of a net that crosses to the second board', () => {
+    const k = twoBoards();
+    ok(k, 'join', [{ op: 'mate', a: 'J2', b: 'J3', kind: 'cable' }]);
+    const a = explainNet(k, '+3V3');
+    const w = whyNetSection(a);
+    expect(w.where).toBe(`boards ${a.boards!.join(', ')}`);
+    expect(a.boards).toHaveLength(2);
+    expect(w.where).toContain('LED board');
+    expect(w.mates).toEqual(['J2 ↔ J3 (cable): J2.1↔J3.1']);
+    expect(w.notRecorded).not.toContain('no mate carries +3V3');
   });
 });
