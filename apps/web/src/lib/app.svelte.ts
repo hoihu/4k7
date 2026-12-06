@@ -1015,9 +1015,9 @@ class AppState {
     return this.kernel.query({ op: 'get_component', ref });
   }
 
-  /** Why a part is here (design_query explain): the Inspector's "Why" section. */
-  async queryExplain(ref: string): Promise<unknown> {
-    return this.kernel.query({ op: 'explain', ref });
+  /** Why a part is here, or where a net comes from (design_query explain): the Inspector's "Why" section. */
+  async queryExplain(ref: string, subject: 'ref' | 'net' = 'ref'): Promise<unknown> {
+    return this.kernel.query({ op: 'explain', [subject]: ref });
   }
 
   private markChangeset(state: 'accepted' | 'rejected', note: string) {
