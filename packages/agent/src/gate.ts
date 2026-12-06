@@ -12,6 +12,8 @@ export class Gates {
   async reach(kernel: KernelPort, input: unknown): Promise<{ card: GateCard; text: string } | { error: string }> {
     const p = ReachGateInput.safeParse(input);
     if (!p.success) return { error: `Invalid input: ${p.error.issues.map((i) => i.message).join('; ')}` };
+    // the routing a route op asked for, so the card does not say "not routed" while it runs
+    await kernel.settle?.();
     const snap = await kernel.snapshot();
     const scorecard = (await kernel.query({ op: 'get_scorecard' })) as Scorecard;
     const card = gateCard({ ...snap, scorecard }, p.data.gate, this.last);
