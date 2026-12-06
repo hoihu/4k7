@@ -225,6 +225,9 @@ plan, meet at milestones, decide what was left open.
   (`BUDGET_HARD`), with reason `budget`, checked before each model call. Review and Gates stop at every gate
   as before (reason `gate`); only the hard stop is new for them. Terminal agents and the eval runner have no
   budget. With this every item of A7 is built.
+  *Shown:* A7's done-when is shown by `packages/agent/test/golden-gates.test.ts`: the `usbc-led` and `two-board-stack`
+  briefs run in Gates mode from the request through placement and routing to production files made and read back
+  clean, five runs each ending only at its gate, the user's only words between them "Go on.".
 
 With this a board can be started in the evening and stand at the placement gate in the morning, with three
 questions and a comparison waiting, instead of a finished board built on a wrong guess.
