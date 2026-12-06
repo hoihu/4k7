@@ -259,7 +259,7 @@ function pointInPolygon(p: number[], x: number, y: number): boolean {
 }
 
 /** FNV-1a, as 8 hex digits. */
-function hash(s: string): string {
+export function hash(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
