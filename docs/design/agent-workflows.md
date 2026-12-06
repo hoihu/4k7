@@ -195,7 +195,8 @@ plan, meet at milestones, decide what was left open.
   it does not wait for the user's acceptance, and the project's Plan step setting does not apply to it.   *Built (part 4):* the gates and the gate card. The agent calls `reach_gate { gate }` (one of `architecture`,
   `schematic`, `placement`, `routing`, `files`; another name is refused) when a gate's work is done. One builder,
   `gateCard` in `packages/schema/src/gate.ts`, makes the card from the design state and `get_scorecard`, over all
-  boards: the scorecard, what changed since the last gate (parts, nets, track, vias, errors, warnings, spec items
+  boards (in the app, a board whose routing a `route` op asked for is first routed in the board worker and its
+  copper kept, as the scorecard routes nothing: `KernelPort.settle`): the scorecard, what changed since the last gate (parts, nets, track, vias, errors, warnings, spec items
   verified and violated, before → now; none at the first gate), each spec item's status, the assumed items, the open
   questions and the open findings. The last gate's numbers are run state (`Gates` in `packages/agent/src/gate.ts`),
   forgotten with the conversation and shared by the in-app agent and terminal agents of the same chat. The in-app loop

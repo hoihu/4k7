@@ -56,6 +56,11 @@ export interface KernelPort {
   query(q: unknown): Promise<unknown>;
   /** The design state each turn starts from; spec is the kernel's state().spec (absent or null without a spec). */
   snapshot(): Promise<{ summary: DesignSummary; diagnostics: Diagnostic[]; counts: DiagnosticCounts; ledger: { id: string; text: string; strength: string }[]; spec?: SpecAnswer | null }>;
+  /**
+   * Routing asked for (a route op) and not yet kept with the design is finished and its copper kept, on
+   * every board: where routing runs after the op returns (the app's board worker). A gate's card waits for it.
+   */
+  settle?(): Promise<void>;
 }
 
 export type AgentEvent =

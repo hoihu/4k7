@@ -296,7 +296,7 @@ class AppState {
   async init() {
     this.settings = await loadSettings();
     this.apiKey = await loadApiKey(this.settings.api);
-    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.kernel.port, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }) });
+    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.gatePort, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }) });
     this.settingsChannel?.addEventListener('message', (e: MessageEvent<{ type: string; accessKey?: string }>) => {
       if (e.data?.type === 'server-held' && e.data.accessKey) server.heldElsewhere(e.data.accessKey);
       else void this.reloadSettings();
@@ -702,6 +702,24 @@ class AppState {
       const b = await next;
       if (this.shownBoard === want || tries >= 2) return this.shownBoard === want ? b : null;
     }
+  }
+
+  /** The kernel as the agent's gates read it: routing asked for is finished first (routeAsked). */
+  private gatePort: KernelPort = { ...this.kernel.port, settle: () => this.routeAsked() };
+
+  /**
+   * Each board whose routing a route op asked for and whose copper is not kept yet, routed in the
+   * board worker and its copper kept (the kernel's scorecard routes nothing), then the board shown
+   * before is shown again: a gate's card counts the boards as routed. See docs/design/agent-workflows.md §5.
+   */
+  private async routeAsked(): Promise<void> {
+    const was = this.shownBoard;
+    const card = (await this.kernel.query({ op: 'get_scorecard' })) as Scorecard;
+    for (const b of card.boards) {
+      if (b.routing === 'done' || (await this.kernel.boardPlacement(b.id)).routing !== 'done') continue;
+      if (!(await this.showBoard(b.id))) await this.routedBoard();
+    }
+    await this.showBoard(was);
   }
 
   /**
@@ -1615,7 +1633,7 @@ class AppState {
       }
       case 'reach_gate': {
         // the conversation's gates, shared with the in-app agent (docs/design/agent-workflows.md §5)
-        const o = await this.agent.gates.reach(this.kernel.port, input);
+        const o = await this.agent.gates.reach(this.gatePort, input);
         if ('error' in o) return text(o.error, true);
         item().segments.push({ type: 'gate', card: o.card });
         this.conversationChanged();
