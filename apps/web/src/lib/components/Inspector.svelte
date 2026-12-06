@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ASSEMBLY_HOUSES, currencySymbol, type ExplainAnswer, type ExplainNetAnswer, drawingFinding, feeFreeTiers, whose, type ParamSpec, type SupplierPart } from '@4k7/schema';
+  import { ASSEMBLY_HOUSES, currencySymbol, type ExplainAnswer, type ExplainNetAnswer, type ExplainValueAnswer, drawingFinding, feeFreeTiers, whose, type ParamSpec, type SupplierPart } from '@4k7/schema';
   import { canPackage, describePart, lifecycleWarning, samePackage, sourcingMismatch, stockState } from '@4k7/parts';
   import { app, type InspectorTab } from '../app.svelte.ts';
   import { catalogueOf } from '../sourcing.ts';
@@ -63,10 +63,11 @@
     void app.k; // refresh when the design changes
     why = null;
     if (!ref) return;
-    app
-      .queryExplain(ref)
-      .then((r) => {
-        if (app.selection.length === 1 && app.selection[0] === ref) why = r && typeof r === 'object' && 'not_recorded' in r ? whySection(r as ExplainAnswer) : null;
+    // the part's answer and its values' (with the calc call behind each), together
+    Promise.all([app.queryExplain(ref), app.queryExplain(ref, 'value').catch(() => null)])
+      .then(([r, v]) => {
+        const ok = (x: unknown) => !!x && typeof x === 'object' && 'not_recorded' in x;
+        if (app.selection.length === 1 && app.selection[0] === ref) why = ok(r) ? whySection(r as ExplainAnswer, ok(v) ? (v as ExplainValueAnswer) : undefined) : null;
       })
       .catch(() => {}); // no section rather than an error: the part's own section says if it cannot be read
   });
@@ -349,6 +350,9 @@
     {/each}
     {#each why.attrs as x, i (i)}
       <li class="r"><span class="grow mono">{x.text}</span><span class="muted">{x.set_by}</span></li>
+    {/each}
+    {#each why.values as x, i (i)}
+      <li class="r"><span class="grow"><span class="mono">{x.text}</span>{#if x.calc}<span class="mono" class:muted={!x.bad} class:spec-bad={x.bad}> · {x.calc}</span>{/if}</span><span class="muted">{x.set_by}</span></li>
     {/each}
     {#each why.spec as s, i (i)}
       <li class="r"><span class="grow">Spec: {s.text}</span><span class="tag" class:spec-bad={s.bad}>{s.status}</span></li>

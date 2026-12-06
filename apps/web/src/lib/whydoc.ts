@@ -3,7 +3,7 @@
  * its attributes come from), in rows of plain text built from the kernel's explain answer (design_query
  * explain). Read-only; where nothing is recorded it says so. See docs/design/agent-workflows.md §6.
  */
-import type { ExplainAnswer, ExplainNetAnswer, Provenance } from '@4k7/schema';
+import type { ExplainAnswer, ExplainNetAnswer, ExplainValueAnswer, Provenance } from '@4k7/schema';
 
 export interface WhySection {
   /** A part: sheet, board (a design of several boards) and functional block, in one line. A net: its boards on a design of several, else empty. */
@@ -12,6 +12,8 @@ export interface WhySection {
   history: { text: string; tag: 'you' | 'agent' | 'pending'; time: string | null; what: string[] }[];
   /** A net's attributes now (set_net names), with the changeset that last set each; empty for a part. */
   attrs: { text: string; set_by: string }[];
+  /** A part's values (set_param names) with who set each and the calc call behind it; `bad`: its result is not the value. Empty for a net. */
+  values: { text: string; set_by: string; calc?: string; bad: boolean }[];
   /** Spec items that name or count it; `status` with "· assumed" where the user has not confirmed it. */
   spec: { text: string; status: string; bad: boolean }[];
   ledger: ExplainAnswer['ledger'];
@@ -33,6 +35,15 @@ function provenanceText(p: Provenance): string {
   return `part card from ${doc}${p.page ? `, page ${p.page}` : ''}${note}`;
 }
 
+/** Who set an attribute or value: the last accepted changeset, a pending change to it, or before this session. */
+function setByText(history: ExplainAnswer['history'], name: string, value: string, setBy: number | null): string {
+  // set_by names the last accepted changeset; a pending change to it comes after it
+  const pending = history.some((h) => h.change === 'pending' && h.what?.some((w) => w === `${name} ${value}` || (w.startsWith(`${name} `) && w.endsWith(` → ${value}`))));
+  return pending ? 'not accepted yet' : setBy !== null ? `set by #${setBy}` : 'set before this session';
+}
+
+const kv = (o: Record<string, number | string>) => Object.entries(o).map(([k, v]) => `${k}=${v}`).join(', ');
+
 /** The rows a part and a net have alike: history, spec items, ledger entries, waivers, not recorded. */
 function common(a: Pick<ExplainAnswer, 'history' | 'spec' | 'ledger' | 'waivers' | 'not_recorded'>) {
   return {
@@ -49,9 +60,18 @@ function common(a: Pick<ExplainAnswer, 'history' | 'spec' | 'ledger' | 'waivers'
   };
 }
 
-export function whySection(a: ExplainAnswer): WhySection {
+/** The Why section of a part; with its value answer (explain { value }) also its values and the calc call behind each. */
+export function whySection(a: ExplainAnswer, v?: ExplainValueAnswer): WhySection {
+  const c = common(a);
   return {
-    ...common(a),
+    ...c,
+    values: (v?.params ?? []).map((p) => ({
+      text: `${p.param} ${p.value}`,
+      set_by: setByText(v!.history, p.param, p.value, p.set_by),
+      ...(p.calc ? { calc: `from calc ${p.calc.fn}(${kv(p.calc.args)}) → ${kv(p.calc.result)}${p.calc.matches ? '' : ' · result does not match the value'}` } : {}),
+      bad: p.calc?.matches === false,
+    })),
+    notRecorded: [...c.notRecorded, ...(v?.not_recorded ?? []).filter((n) => !c.notRecorded.includes(n))],
     where: [`sheet ${a.sheet}`, a.board !== undefined && `board ${a.board}`, a.block && `block ${a.block}`].filter(Boolean).join(' · '),
     attrs: [],
     mates: [],
@@ -64,11 +84,8 @@ export function whyNetSection(a: ExplainNetAnswer): WhySection {
   return {
     ...common(a),
     where: a.boards ? `${a.boards.length === 1 ? 'board' : 'boards'} ${a.boards.join(', ')}` : '',
-    // set_by names the last accepted changeset; a pending change to the attribute comes after it
-    attrs: a.attrs.map((x) => ({
-      text: `${x.attr} ${x.value}`,
-      set_by: a.history.some((h) => h.change === 'pending' && h.what?.some((w) => w.startsWith(`${x.attr} `) && w.endsWith(` → ${x.value}`))) ? 'not accepted yet' : x.set_by !== null ? `set by #${x.set_by}` : 'set before this session',
-    })),
+    attrs: a.attrs.map((x) => ({ text: `${x.attr} ${x.value}`, set_by: setByText(a.history, x.attr, x.value, x.set_by) })),
+    values: [],
     mates: a.mates.map((m) => `${m.a} ↔ ${m.b} (${m.kind}): ${m.pins.join(', ')}`),
     card: null,
   };

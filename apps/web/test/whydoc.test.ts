@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExplainAnswer, ExplainNetAnswer } from '@4k7/schema';
+import type { ExplainAnswer, ExplainNetAnswer, ExplainValueAnswer } from '@4k7/schema';
 import type { Kernel } from '@4k7/kernel';
 import { whyNetSection, whySection } from '../src/lib/whydoc.ts';
 import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
@@ -7,6 +7,7 @@ import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 // The Inspector's "Why" section for one part, from the kernel's explain answer (docs/design/agent-workflows.md §6).
 
 const explain = (k: Kernel, ref: string) => k.query({ op: 'explain', ref }) as ExplainAnswer;
+const explainV = (k: Kernel, ref: string) => k.query({ op: 'explain', value: ref }) as ExplainValueAnswer;
 const explainNet = (k: Kernel, net: string) => k.query({ op: 'explain', net }) as ExplainNetAnswer;
 const ok = (k: Kernel, summary: string, ops: unknown[], by: 'user' | 'agent' = 'agent') => {
   const r = k.transact({ summary, ops } as never, by);
@@ -80,6 +81,57 @@ describe('whySection', () => {
     const w = whySection(explain(k, 'C1'));
     expect(w.ledger).toEqual([expect.objectContaining({ quote: 'keep the input cap close' })]);
     expect(w.where).toContain('block 3.3 V buck');
+  });
+});
+
+describe('whySection with the part\'s values', () => {
+  const divider = { fn: 'divider', args: { vout: 3.3, vref: 0.8 }, result: { r_top: '31.6k', r_bottom: '10k' } };
+  const both = (k: Kernel, ref: string) => whySection(explain(k, ref), explainV(k, ref));
+
+  it('lists a param set with a calc call with its fn, args and result', () => {
+    const k = buck();
+    ok(k, 'Divider from calc', [{ op: 'set_param', ref: 'R1', params: { resistance: '31.6k' }, calc: divider }]);
+    k.accept();
+    expect(both(k, 'R1').values).toEqual([
+      { text: 'resistance 31.6k', set_by: 'set by #2', calc: 'from calc divider(vout=3.3, vref=0.8) → r_top=31.6k, r_bottom=10k', bad: false },
+    ]);
+  });
+
+  it('flags a calc whose result does not match the value', () => {
+    const k = buck();
+    ok(k, 'rounded', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' }, calc: divider }]);
+    const [v] = both(k, 'R1').values;
+    expect(v).toMatchObject({ text: 'resistance 33k', set_by: 'not accepted yet', bad: true });
+    expect(v!.calc).toContain('result does not match the value');
+  });
+
+  it('shows only the value and who set it for a param with no calc', () => {
+    expect(both(buck(), 'R1').values).toEqual([{ text: 'resistance 31.6k', set_by: 'set by #1', bad: false }]);
+  });
+
+  it('shows no value rows for a part with no params, nor without the value answer', () => {
+    expect(both(buck(), 'U1').values).toEqual([]);
+    expect(whySection(explain(buck(), 'R1')).values).toEqual([]);
+  });
+
+  it('adds only the value answer\'s not-recorded lines the part\'s list does not have', () => {
+    const k = buck();
+    const w = both(k, 'R1');
+    expect(new Set(w.notRecorded).size).toBe(w.notRecorded.length);
+    expect(w.notRecorded).toEqual(expect.arrayContaining([...explain(k, 'R1').not_recorded, ...explainV(k, 'R1').not_recorded]));
+  });
+
+  it('shows the calc of a part on the second board', () => {
+    const k = twoBoards();
+    ok(k, 'LED resistor', [{ op: 'set_param', ref: 'R4', params: { resistance: '150' }, calc: { fn: 'led_resistor', args: { vsupply: 5, vf: 2, i: 0.02 }, result: { r: '150Ω' } } }]);
+    k.accept();
+    const w = both(k, 'R4');
+    expect(w.where).toContain('board LED board');
+    expect(w.values).toEqual([{ text: 'resistance 150', set_by: expect.stringMatching(/^set by #\d+$/), calc: 'from calc led_resistor(vsupply=5, vf=2, i=0.02) → r=150Ω', bad: false }]);
+  });
+
+  it('a net has no value rows', () => {
+    expect(whyNetSection(explainNet(buck(), 'SW')).values).toEqual([]);
   });
 });
 
