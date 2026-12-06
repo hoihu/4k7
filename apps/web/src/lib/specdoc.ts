@@ -4,7 +4,7 @@
  * verifier's check or measure with its result and why). Unverified and assumed items are printed as
  * such, never as passing. The spec comes from the kernel (get_spec); see docs/design/spec.md §7.
  */
-import type { SpecAnswer, SpecStatus, SpecVerifierResult } from '@4k7/schema';
+import type { Hunk, SpecAnswer, SpecStatus, SpecVerifierResult } from '@4k7/schema';
 
 const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
@@ -84,6 +84,15 @@ export function specLine(spec: SpecAnswer | null | undefined, specOpen: string |
     violated: spec.items.filter((it) => it.status === 'violated').map((it) => it.text),
     open: specOpen?.trim() || null,
   };
+}
+
+/**
+ * The lines the changeset card shows under a hunk's row: for a spec item, its verifiers in words, then the user's
+ * quote or "assumed" (the kernel's details); other hunks keep their details for the row's tooltip. See
+ * docs/design/spec.md §4.
+ */
+export function hunkLines(h: Hunk): string[] {
+  return h.kind === 'spec' ? h.details : [];
 }
 
 /** The Spec tab's text when the design has no spec. */

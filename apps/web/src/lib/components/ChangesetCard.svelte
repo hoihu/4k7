@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, type ChatItem } from '../app.svelte.ts';
-  import { specLine } from '../specdoc.ts';
+  import { hunkLines, specLine } from '../specdoc.ts';
   import { stepLabel } from '../plan.ts';
 
   /** `readonly`: a message of an earlier conversation, never the live proposal. */
@@ -42,6 +42,7 @@
               <button class="n" aria-pressed={off} aria-label="Reject {h.title}" onclick={() => (app.hunkOff[h.id] = true)}>✕</button>
             </span>
           </li>
+          {#each hunkLines(h) as l, i (i)}<li class="hl" class:rej={off}>{l}</li>{/each}
         {/each}
       </ul>
       {#if spec}
@@ -71,6 +72,9 @@
   .cs .r { min-height: 24px; padding: 0 6px 0 8px; font-size: 12px; cursor: default; }
   .r .d { color: var(--txt-3); font-size: 11px; }
   .r.rej .grow { text-decoration: line-through; color: var(--txt-3); }
+  .cs .r:has(+ .hl), .cs .hl:has(+ .hl) { border-bottom: 0; }
+  .hl { padding: 0 8px 2px 24px; font-size: 11px; color: var(--txt-3); }
+  .hl.rej { text-decoration: line-through; }
   .yn { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; flex: none; }
   .yn button { border: 0; background: transparent; padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--txt-3); }
   .yn button[aria-pressed="true"].y { background: var(--ok-soft); color: var(--ok); }

@@ -204,7 +204,9 @@ export const RemoveSpecOp = z.object({
 - A changeset shows spec items as hunks of a new kind `spec` (`HunkKind` in `results.ts`), titled "spec:
   USB-C connector" with the change (add, change, remove) beside it as for every hunk, the verifiers in
   words as details, then the user's quote or "assumed". The user accepts or rejects them one by one as
-  any hunk.
+  any hunk. Built: the kernel's details (`diff.ts`), shown on the card under the hunk's row
+  (`hunkLines` in `apps/web/src/lib/specdoc.ts`; other hunks keep their details for the row's tooltip), and
+  struck through with the row when the user rejects it.
 
 ```ts
 // design_query get_spec
