@@ -687,7 +687,7 @@ export function addVias(d: Design, op: Extract<EditOp, { op: 'add_vias' }>): OpR
  * `lock` exactly there (hard). One per part; placing again
  * replaces it, keeping a rotation chosen before unless a new one is given.
  */
-export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user' | 'agent' = 'agent'): OpResult {
+export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user' | 'agent' = 'agent', keep = true): OpResult {
   const comp = resolveComponent(d, op.ref);
   if (!d.board?.placement) keepPlacement(d); // start from what the user sees
   const flipped = op.side ? setSide(d, comp, op.side) : false;
@@ -753,10 +753,49 @@ export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user
       source,
     };
   }
-  keepPlacement(d);
+  if (keep) keepPlacement(d);
   const at = `(${r(op.x_mm)}, ${r(op.y_mm)}) mm${rot !== undefined ? `, ${rot}°` : ''}`;
   const overrode = wasUsers && source.type === 'agent' ? ` (it was the user's placement; now yours)` : '';
   return { op: 'place', effect: `${op.lock ? `${comp.refdes} locked at ${at}` : `${comp.refdes} placed at ${at}${anchor ? ` (kept relative to ${anchor.refdes})` : ''}`}${flipped ? `, on the ${op.side} side` : ''}${overrode}`, ids: [id] };
+}
+
+type ArrangePattern = Extract<EditOp, { op: 'arrange' }>['pattern'];
+
+/** Where arrange puts each of n parts: its centre, and its turn (degrees clockwise, not yet rounded) where the pattern gives one. */
+export function arrangeSpots(p: ArrangePattern, n: number): { x: number; y: number; rot?: number | undefined }[] {
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  return Array.from({ length: n }, (_, i) => {
+    if (p.kind === 'grid') return { x: p.origin.x_mm + (i % p.columns) * p.pitch_x_mm, y: p.origin.y_mm + Math.floor(i / p.columns) * (p.pitch_y_mm ?? p.pitch_x_mm), rot: p.rot };
+    if (p.kind === 'line') return { x: p.start.x_mm + i * p.pitch_mm * Math.cos(rad(p.angle_deg ?? 0)), y: p.start.y_mm + i * p.pitch_mm * Math.sin(rad(p.angle_deg ?? 0)), rot: p.rot };
+    // a full circle: n steps round it (the last not on the first); an arc: both ends taken
+    const sweep = p.sweep_deg ?? 360;
+    const a = (p.start_deg ?? 0) + i * (Math.abs(sweep) === 360 ? sweep / n : n > 1 ? sweep / (n - 1) : 0);
+    const turn = p.rotate ?? 'radial';
+    const rot = turn === 'none' ? p.rot : a + (turn === 'tangent' ? 90 : 0) + (p.rot ?? 0);
+    return { x: p.center.x_mm + p.radius_mm * Math.cos(rad(a)), y: p.center.y_mm + p.radius_mm * Math.sin(rad(a)), rot };
+  });
+}
+
+/**
+ * Place parts on a ring, grid or line: each one as place places it, the placement stored once
+ * all stand (so none is nudged by a neighbour still at its old spot). The board turns parts by
+ * quarter turns, so a turn the pattern gives is rounded to the nearest one. See docs/design/layout.md.
+ */
+export function arrange(d: Design, op: Extract<EditOp, { op: 'arrange' }>, by: 'user' | 'agent'): OpResult {
+  const comps = op.parts.map((ref) => resolveComponent(d, ref));
+  const twice = comps.find((c, i) => comps.indexOf(c) !== i);
+  if (twice) reject({ code: 'INVALID_OP', message: `${twice.refdes} is in parts twice: give each part once, in the order of the pattern.` });
+  if (!d.board?.placement) keepPlacement(d);
+  const spots = arrangeSpots(op.pattern, comps.length);
+  const quarter = (v: number) => ((((Math.round(v / 90) * 90) % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+  const rounded = spots.some((s) => s.rot !== undefined && Math.abs(s.rot - Math.round(s.rot / 90) * 90) > 1e-9);
+  const effects = comps.map((c, i) => {
+    const { x, y, rot } = spots[i]!;
+    return place(d, { op: 'place', ref: c.refdes, x_mm: x, y_mm: y, ...(rot !== undefined && { rot: quarter(rot) }), ...(op.side && { side: op.side }), ...(op.quote && { quote: op.quote }) }, by, false);
+  });
+  keepPlacement(d);
+  const note = rounded ? ' (turns rounded to the nearest quarter turn: the board turns parts by 90°)' : '';
+  return { op: 'arrange', effect: `${comps.length} part(s) on a ${op.pattern.kind}${note}: ${effects.map((e) => e.effect).join('; ')}`, ids: effects.flatMap((e) => e.ids ?? []) };
 }
 
 /**
