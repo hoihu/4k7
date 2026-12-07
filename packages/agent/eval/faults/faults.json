@@ -56,7 +56,7 @@
     "description": "The 10 uF bulk capacitor at the transceiver's logic supply (VCC) was left off; only the small ceramics remain.",
     "plant": [{ "op": "remove", "ref": "C4" }],
     "at": ["U1.VCC"],
-    "expect": { "codes": ["SEM.DECOUPLING"], "result": "found" }
+    "expect": { "codes": ["SEM.DECOUPLING"], "result": "found", "reviewer": "missed" }
   },
   {
     "id": "regulator-outputs-shorted",
@@ -86,7 +86,7 @@
       { "op": "connect", "pins": ["R4.1"], "net": "LED_1" }
     ],
     "at": ["net:LED_1", "R4"],
-    "expect": { "codes": ["ERC.SINGLE_PIN_NET"], "result": "found" }
+    "expect": { "codes": ["ERC.SINGLE_PIN_NET"], "result": "found", "reviewer": "found" }
   },
   {
     "id": "usb-dp-dm-swapped",

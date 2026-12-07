@@ -77,21 +77,27 @@ export function answerer(answers: EvalAnswer[] = []): (question: string) => stri
   };
 }
 
+/** An in-process kernel behind a KernelPort. */
+export const kernelPort = (kernel: Kernel): KernelPort => ({
+  transact: async (tx) => kernel.transact(tx as Parameters<Kernel['transact']>[0]),
+  query: async (q) => kernel.query(q as Parameters<Kernel['query']>[0]),
+  snapshot: async () => {
+    const s = kernel.state();
+    return { summary: s.summary, diagnostics: s.diagnostics, counts: s.counts, ledger: s.ledger, spec: s.spec };
+  },
+});
+
 /** An in-process kernel behind a KernelPort that counts the ops applied and the transactions rejected. */
 export function countingKernel(design: Design | undefined) {
   const kernel = new Kernel(design);
   const counts = { applied: 0, rejected: 0 };
   const port: KernelPort = {
+    ...kernelPort(kernel),
     transact: async (tx) => {
       const r: TransactionResult = kernel.transact(tx as Parameters<Kernel['transact']>[0]);
       if (r.status === 'rejected') counts.rejected++;
       else if (!r.dryRun) counts.applied += r.results.length;
       return r;
-    },
-    query: async (q) => kernel.query(q as Parameters<Kernel['query']>[0]),
-    snapshot: async () => {
-      const s = kernel.state();
-      return { summary: s.summary, diagnostics: s.diagnostics, counts: s.counts, ledger: s.ledger, spec: s.spec };
     },
   };
   return { kernel, port, counts };
