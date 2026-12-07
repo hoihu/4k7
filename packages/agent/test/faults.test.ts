@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFindings, faultTable, loadFaults, scoreFault } from '../eval/faults.ts';
+import { cleanFindings, faultTable, loadFaults, reviewFaults, scoreFault, type Reviewer } from '../eval/faults.ts';
+import { ScriptedProvider, type Block, type Provider } from '../src/index.ts';
+
+// A scripted reviewer (docs/design/reviewers.md §7): per review, keyed `<fault id, or clean:base>|<scope>`, the
+// read calls and the report_finding calls it replays. A review not scripted reports nothing. Each call is
+// 1000 tokens in and 100 out; every review started is kept in `runs`.
+const use = (name: string, input: unknown): Block => ({ type: 'tool_use', id: '', name, input });
+const ask = (query: object, finding: object): Block[][] => [[use('design_query', query)], [use('report_finding', { severity: 'warning', ...finding, evidence: [{ kind: 'query', query }] })]];
+const SCRIPT: Record<string, Block[][]> = {
+  // the clean original of rs485-isolated: a wrong finding, counted, not scored
+  'clean:rs485-isolated.json|schematic:block:Bus side': ask({ op: 'get_component', ref: 'R2' }, { message: 'R2 terminates the bus at 120 ohm on a stub; it may belong at the far end only.', entities: ['R2'] }),
+  // missed: a finding, but not about the planted entity (U1.VCC); printed, not scored
+  'decoupling-missing|schematic:block:UART in and isolated transceiver': ask({ op: 'get_component', ref: 'U1' }, { message: 'U1 has no note of its isolation rating against the bus side.', entities: ['U1'] }),
+  // found, on a design of two boards: names the split net and R4's pin
+  'led-net-typo|schematic:block:LEDs and button': ask({ op: 'get_net', net: 'LED_1' }, { message: 'LED_1 carries only R4.1: a typo of LED1, so D1 never lights.', entities: ['net:LED_1', 'R4.1'] }),
+};
+function scripted() {
+  const runs: string[] = [];
+  const reviewer: Reviewer = ({ base, fault, scope }): Provider => {
+    const key = `${fault ?? `clean:${base}`}|${scope}`;
+    runs.push(key);
+    const s = new ScriptedProvider([{ name: key, match: /./, steps: SCRIPT[key] ?? [] }]);
+    return { id: 'scripted', label: 'scripted', step: async (r) => ({ ...(await s.step(r)), usage: { input: 1000, cacheRead: 0, cacheWrite: 0, output: 100 } }) };
+  };
+  return { reviewer, runs };
+}
 
 describe('seeded faults (docs/design/seeded-faults.md)', () => {
   const faults = loadFaults();
@@ -16,10 +41,10 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
   });
 
   for (const fault of faults) {
-    it(`${fault.id}: ${fault.expect.result} by a check`, () => {
-      const score = scoreFault(fault);
+    it(`${fault.id}: ${fault.expect.result} by a check${fault.expect.reviewer ? `, ${fault.expect.reviewer} by the scripted reviewer` : ''}`, async () => {
+      const score = fault.expect.reviewer ? (await reviewFaults([fault], scripted().reviewer)).scores[0]! : scoreFault(fault);
       expect(score.check).toBe(fault.expect.result);
-      expect(score.reviewer).toBe('not run');
+      expect(score.reviewer).toBe(fault.expect.reviewer ?? 'not run');
       if (fault.expect.result === 'missed') expect(fault.expect.why).toBeTruthy();
     });
   }
@@ -35,5 +60,32 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
       'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
     ]);
     expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 20; by a reviewer: not run; missed: 0/);
+  });
+
+  it('reviews each clean original once and, after planting, only the scopes whose fingerprint changed', async () => {
+    const { reviewer, runs } = scripted();
+    const picked = faults.filter((f) => f.expect.reviewer);
+    expect(picked.map((f) => f.id)).toEqual(['decoupling-missing', 'led-net-typo']);
+    const { scores, clean } = await reviewFaults(picked, reviewer);
+    expect(runs).toEqual([
+      'clean:rs485-isolated.json|schematic:block:UART in and isolated transceiver', 'clean:rs485-isolated.json|schematic:block:Bus side',
+      'decoupling-missing|schematic:block:UART in and isolated transceiver',
+      'clean:two-board-stack.json|schematic:block:USB-C 5 V in and 3.3 V', 'clean:two-board-stack.json|schematic:block:MCU and stack header', 'clean:two-board-stack.json|schematic:block:LEDs and button', 'clean:two-board-stack.json|schematic:mate:m_v',
+      // the 5 V block is on neither side of the typo: its record stays fresh
+      'led-net-typo|schematic:block:MCU and stack header', 'led-net-typo|schematic:block:LEDs and button', 'led-net-typo|schematic:mate:m_v',
+    ]);
+    expect(clean).toMatchObject([{ base: 'rs485-isolated.json', findings: ['REV.SCHEMATIC R2'], scopes: 2, tokens: 4400 }, { base: 'two-board-stack.json', findings: [], scopes: 4, tokens: 4400 }]);
+    expect(scores.map((s) => [s.id, s.check, s.reviewer])).toEqual([['decoupling-missing', 'found', 'missed'], ['led-net-typo', 'found', 'found']]);
+    expect(scores[0]!.review).toMatchObject({ scopes: 1, findings: ['REV.SCHEMATIC U1'], tokens: 3300 });
+    expect(scores[1]!.review).toMatchObject({ scopes: 3, findings: ['REV.SCHEMATIC net:LED_1,R4.1'], tokens: 5500 });
+    expect(scores[1]!.new_codes).not.toContain('REV.SCHEMATIC'); // the check column counts checks only
+
+    const table = faultTable(scores, cleanFindings(picked), clean);
+    expect(table).toMatch(/^decoupling-missing\s+SEM.DECOUPLING\s+found\s+missed/m);
+    expect(table).toMatch(/found by a check: 2 of 2; by a reviewer: 1 of 2; missed: 0/);
+    expect(table).toContain('reviewer findings on the clean originals: 1');
+    expect(table).toContain('rs485-isolated.json: REV.SCHEMATIC R2');
+    expect(table).toMatch(/led-net-typo: 3 scopes, 5\.5k tokens, [\d.]+ s: REV.SCHEMATIC net:LED_1,R4.1/);
+    expect(table).toMatch(/reviews: 10 scopes, 17\.6k tokens, [\d.]+ s in total/);
   });
 });

@@ -1,7 +1,7 @@
 # Seeded faults
 
 ROADMAP Q6: golden designs with one fault planted in each, scored per release on who finds it: a check,
-a reviewer (ROADMAP A3, not built yet), or nobody. And how many findings the clean originals already have,
+a reviewer (ROADMAP A3, [reviewers](reviewers.md) §7), or nobody. And how many findings the clean originals already have,
 which a correct design should not.
 
 ## Format
@@ -18,13 +18,17 @@ which a correct design should not.
 | `at` | The parts, pins or nets planted (`U3.SDA`, `C1`, `net:QSPI_SS`); a part also covers its pins |
 | `expect.codes` | The finding codes that should catch it |
 | `expect.result` | `found` or `missed` today; a `missed` fault says in `expect.why` what no check knows |
+| `expect.reviewer` | Optional: `found` or `missed` with the scripted reviewer of `packages/agent/test/faults.test.ts` |
 
 ## Score
 
 For each fault (`packages/agent/eval/faults.ts`): solve the base (and lay it out), list its open errors and
 warnings (the design's and each board's own DRC, as on the scorecard), plant
 the fault, list them again. **Found by a check** when a new error or warning has one of `expect.codes` and,
-if it names entities, names one in `at`. Else **missed**. The reviewer column is `not run` until reviewers exist.
+if it names entities, names one in `at`. Else **missed**. The reviewer column is `not run` unless a reviewer is
+given (`reviewFaults`, [reviewers](reviewers.md) §7): then it is **found** when a new `REV.*` finding names
+one in `at`, by the same rule, and the reviewer's findings on the clean originals and its tokens and time are
+printed below the table. `npm run eval:faults` runs no reviewer yet.
 The other new findings the fault brings are printed too, for reading, not scored.
 
 **Findings on the clean originals**: the errors and warnings on each distinct solved base (a laid-out base is another one), counted and
