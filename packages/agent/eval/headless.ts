@@ -8,8 +8,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type Design, type ToolContent } from '@4k7/schema';
-import { mcpHttpHandler, secretsMatch } from '../../../tools/server/src/mcp.ts';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type Design, type ToolContent, type ToolDefinition } from '@4k7/schema';
+import { VERSION, mcpHttpHandler, secretsMatch } from '../../../tools/server/src/mcp.ts';
 import { LocalServer, type CallResult } from '../../../tools/server/src/server.ts';
 import { formatDesignContext } from '../src/prompt.ts';
 import { effectOf } from '../src/loop.ts';
@@ -115,6 +118,28 @@ export async function startHeadless(design: Design | undefined, task: EvalTask):
     },
     stop: () => server.stop(),
   };
+}
+
+/**
+ * The headless server for one review (docs/design/reviewers.md §7): /mcp lists only the given tools (the
+ * reviewer's) and hands each call to `call`. The eval's stand-in for the app's McpMode 'review' (A3e).
+ */
+export async function startHeadlessReview(tools: ToolDefinition[], call: (tool: string, input: unknown) => Promise<CallResult>): Promise<Omit<HeadlessServer, 'unanswered' | 'score'>> {
+  const token = randomUUID();
+  const server = new LocalServer({ accessKey: randomUUID(), ports: [0], local: call });
+  server.setHttpHandler(async (req, res) => {
+    const t = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    if ((req.url ?? '').split('?')[0] !== '/mcp' || req.method !== 'POST' || req.headers.origin || !secretsMatch(t, token)) return void res.writeHead(401).end();
+    const mcp = new Server({ name: '4k7', version: VERSION }, { capabilities: { tools: {} } });
+    mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map((x) => ({ name: x.name, description: x.description, inputSchema: x.input_schema as { type: 'object' } })) }));
+    mcp.setRequestHandler(CallToolRequestSchema, async (r) => ({ ...(await server.call(r.params.name, r.params.arguments ?? {})) }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => void Promise.all([transport.close(), mcp.close()]));
+    await mcp.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+  const port = await server.start();
+  return { url: `http://127.0.0.1:${port}/mcp`, token, stop: () => server.stop() };
 }
 
 /** How a `claude -p --output-format json` run went, from its result object: how it ended, model calls, tokens and cost. */
