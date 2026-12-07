@@ -8,6 +8,7 @@ import type { EnclosureSettings } from './enclosure.ts';
 import type { PartCard, PartCategory } from './part.ts';
 import type { LabelView, PaperId, Point, Rect, WireView } from './results.ts';
 import type { ESeries } from './units.ts';
+import type { ReviewRecord } from './review.ts';
 
 export const DESIGN_FORMAT_VERSION = 2;
 /**
@@ -33,6 +34,11 @@ export interface Design {
    * See docs/design/spec.md.
    */
   spec?: Record<string, SpecItem>;
+  /**
+   * Reviewer runs, by scope key ("schematic:block:Power in"), kept until the scope is reviewed again
+   * (record_review). Absent: none; never stored empty. See docs/design/reviewers.md §3.
+   */
+  reviews?: Record<string, ReviewRecord>;
   /** Board settings (outline, layers, rules); absent = defaults, outline sized to fit. With several boards: the first board's. */
   board?: BoardSettings;
   /**

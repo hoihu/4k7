@@ -293,6 +293,26 @@ export const RemoveSpecOp = z.object({
   quote: z.string().optional().describe("The user's words that drop it; required from you for an item of the user's"),
 }).describe('Remove a spec item, and the waivers that name it');
 
+/**
+ * A reviewer run's findings for one scope (docs/design/reviewers.md §3). The findings are checked in
+ * the kernel (checkFinding), so they are loose here: the schema's ReviewFinding imports QueryOp.
+ */
+export const RecordReviewOp = z.object({
+  op: z.literal('record_review'),
+  scope: z.string().min(1).describe('The scope\'s key, as get_review_scopes lists it ("schematic:block:Power in")'),
+  fingerprint: z.string().regex(/^[0-9a-f]{8}$/).describe("The scope's fingerprint when the run started (get_review_scopes)"),
+  findings: z.array(z.record(z.string(), z.unknown())).describe('What the run reported, each as report_finding recorded it: code (REV.SCHEMATIC), severity, message, entities, evidence. Empty: reviewed, nothing found'),
+  cost: z
+    .object({
+      tokens: z.object({ input: z.number().nonnegative(), cacheRead: z.number().nonnegative(), cacheWrite: z.number().nonnegative(), output: z.number().nonnegative() }),
+      ms: z.number().nonnegative(),
+      engine: z.enum(['app', 'chat', 'cli', 'eval']),
+    })
+    .optional()
+    .describe('What the run cost, when known'),
+  model: z.string().optional().describe('The model that reviewed, when known'),
+}).describe("Store a reviewer run's findings for one scope, replacing the scope's earlier record. Its findings are listed with the diagnostics while the scope's fingerprint is the one given; each must name the design's parts, pins or nets, one of them in the scope, with evidence. Changes no circuit");
+
 const layoutEntry = z
   .union([z.string().min(1), z.array(z.string().min(1)).min(1), z.null()])
   .describe('A pin name or number; a name several pins share (GND, SW) stacks them at one position, as does an array of numbers; null leaves a gap');
@@ -1105,6 +1125,7 @@ export const EditOp = z.discriminatedUnion('op', [
   RemoveWaiverOp,
   SpecifyOp,
   RemoveSpecOp,
+  RecordReviewOp,
   SetSymbolOp,
   SetFootprintOp,
   RenamePartOp,
@@ -1203,7 +1224,7 @@ export const QueryOp = z.discriminatedUnion('op', [
   }).describe('The design\'s check results (ERC, the schematic\'s and datasheet checks, XCHK.*, the board\'s copper shorts, on every board), errors first, the waived ones (waivedBy) last: diagnostics lists 20; when there are more, found counts all of them by code (with the nets and parts they name most) and says how many are not listed and the call that lists the next page. Page on with offset or narrow by code or severity'),
   z.object({ op: z.literal('get_ledger') }),
   z.object({ op: z.literal('get_spec') }).describe("The spec: what the product must do, each item with who said it (assumed: yours, not confirmed by the user), its status (verified, violated, unverified, waived) and each verifier's result (holds, fails, unknown) with why; counts by status"),
-  z.object({ op: z.literal('get_review_scopes') }).describe("What a reviewer reviews: per functional block (the parts the layout guesses into it included), the parts in no block, each mate between boards, or the whole design when it has no blocks, the scope's key, its parts, its boards (several boards) and a fingerprint of its circuit (parts, values, part cards, nets, boards; not where symbols or footprints stand)"),
+  z.object({ op: z.literal('get_review_scopes') }).describe("What a reviewer reviews: per functional block (the parts the layout guesses into it included), the parts in no block, each mate between boards, or the whole design when it has no blocks, the scope's key, its parts, its boards (several boards) and a fingerprint of its circuit (parts, values, part cards, nets, boards; not where symbols or footprints stand), and review: fresh (its findings are in get_diagnostics), stale (changed since) or missing"),
   z.object({ op: z.literal('get_description') }).describe('The design description (describe): overview, functional blocks with their parts, and the parts no block covers yet'),
   z.object({ op: z.literal('get_fab_profiles'), board: boardRef }).describe('The built-in manufacturer profiles (JLCPCB, PCBWay, Eurocircuits: ids, limits, source pages) and the one this board uses. Several boards: board answers for that board (its layers and profile); without board, boards lists every board\'s'),
   z.object({

@@ -18,6 +18,7 @@ import { addTestPoints } from './testpoints.ts';
 import { tuneLength } from './tune.ts';
 import { addMate, removeMate, tidyMates } from './mates.ts';
 import { removeSpec, specify } from './specops.ts';
+import { recordReview } from './review.ts';
 import { placeBoard } from './assembly.ts';
 import { addBoard, assignBoard, boardFor, boardList, boardsNow, commitFocus, focusBoard, leftBoard, multiBoard, removeBoard, renameBoard, resolveBoard, settingsOf } from './boards.ts';
 
@@ -168,6 +169,8 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return specify(d, op, by);
     case 'remove_spec':
       return removeSpec(d, op, by);
+    case 'record_review':
+      return recordReview(d, op);
     case 'set_symbol':
       return setSymbol(d, op);
     case 'set_footprint':

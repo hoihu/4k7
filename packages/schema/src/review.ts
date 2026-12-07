@@ -32,3 +32,16 @@ export const ReviewFinding = FindingInput.extend({
   code: z.string().regex(/^REV\.[A-Z_]+$/),
 });
 export type ReviewFinding = z.infer<typeof ReviewFinding>;
+
+/** A reviewer run as the design keeps it, by scope key (Design.reviews). See docs/design/reviewers.md §3. */
+export interface ReviewRecord {
+  kind: 'schematic';
+  /** What was reviewed: a block by title, a mate by id, the loose parts, or the whole design. */
+  scope: { block: string } | { mate: string } | { loose: true } | { design: true };
+  /** The scope's fingerprint when the run started: the record is fresh while it is the scope's now. */
+  fingerprint: string;
+  findings: ReviewFinding[];
+  /** What the run cost, when known. */
+  cost?: { tokens: { input: number; cacheRead: number; cacheWrite: number; output: number }; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
+  model?: string;
+}
