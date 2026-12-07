@@ -61,13 +61,13 @@ import { crossChecks } from './xcheck.ts';
 import { cableLengths, stackCollisions } from './stackfit.ts';
 import { computeHunks, mergeHunks } from './diff.ts';
 import { RejectError, applyWaivers, cardOf, clone, closest, componentsSorted, findComponent, findNet, gcNets, gcParts, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, valueOf, workCopy } from './doc.ts';
-import { Memo, drawingInputs, specInputs } from './derive.ts';
+import { Memo, drawingInputs, reviewInputs, specInputs } from './derive.ts';
 import { evaluateSpec, specFacts, statusLine, type SpecFacts, type SpecResult } from './spec.ts';
 import { specify } from './specops.ts';
 import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
-import { reviewScopesAnswer } from './review.ts';
+import { reviewDiagnostics, reviewScopesAnswer } from './review.ts';
 import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
@@ -122,6 +122,8 @@ export interface KernelState {
 const schematicFindings = new Memo<Diagnostic[]>('schematic checks', 4);
 /** The spec's status, by its items, the waivers and the facts its verifiers read (spec.ts). */
 const specResults = new Memo<SpecResult>('spec', 8);
+/** The findings of the fresh reviewer runs, by the records and the scopes' circuit (review.ts). */
+const reviewResults = new Memo<Diagnostic[]>('reviews', 8);
 
 /** What the app read for a query (Kernel.query): the agent's guides by topic (each design doc as it is), and the stored projects as for transact. */
 export interface QueryContext {
@@ -345,13 +347,16 @@ export class Kernel {
   }
 
   /**
-   * The design's findings as the schematic's analysis has them, with the spec's (SPEC.*): what the
-   * transactions, the proposal, the summary and state() count. A design without a spec: the analysis's.
+   * The design's findings as the schematic's analysis has them, with the spec's (SPEC.*) and the fresh
+   * reviews' (REV.*): what the transactions, the proposal, the summary and state() count. A design
+   * without a spec or reviews: the analysis's.
    */
   private findings(d: Design): Diagnostic[] {
     const a = this.analyse(d).diagnostics;
     const spec = this.specOf(d);
-    return spec ? sortDiagnostics([...a, ...spec.findings.map((x) => ({ ...x, entities: [...x.entities] }))]) : a;
+    const rev = d.reviews ? reviewResults.get(reviewInputs(d), () => reviewDiagnostics(d)) : [];
+    const more = [...(spec?.findings ?? []), ...rev].map((x) => ({ ...x, entities: [...x.entities] }));
+    return more.length ? sortDiagnostics([...a, ...more]) : a;
   }
 
   /**

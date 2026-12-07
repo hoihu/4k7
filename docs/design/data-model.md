@@ -102,6 +102,16 @@ verifiers store nets, boards and parts by id, as the ledger stores components: `
 check's `entities` name a part by id (`c_5`, `c_5.EN`) and a net as `net:<id>`. The status of each item
 (verified, violated, unverified, waived) is worked out, never stored.
 
+### Reviews
+`Design.reviews`, by scope key (`record_review`): the reviewer runs ([reviewers](reviewers.md) §3). Absent when the
+design has none (never stored empty), so the format number did not change. A `ReviewRecord`
+(`packages/schema/src/review.ts`) has `kind` (`schematic`), `scope` (`{ block }`, `{ mate }`, `{ loose: true }` or
+`{ design: true }`), the `fingerprint` of the scope when the run started, its `findings` (`ReviewFinding`: code,
+severity, message, entities by refdes and net name, evidence), and, when known, `cost` (`tokens`, `ms`, `engine`) and
+`model`. A record is fresh while its fingerprint is the scope's now: its findings are diagnostics (`REV.*`). A stale
+one is kept until the scope is reviewed again, so undo brings back a block and its findings together; whether it is
+fresh is worked out, never stored.
+
 ```jsonc
 {
   "id": "q_1a",

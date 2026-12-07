@@ -3,11 +3,11 @@
  * scope, every piece of evidence one the run saw. It does not judge whether the finding is right.
  * See docs/design/reviewers.md §2.
  */
-import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QUERY_EXCLUDED, type Design, type Evidence, type Rejection, type ReviewFinding } from '@4k7/schema';
+import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QUERY_EXCLUDED, ReviewFinding, type Design, type Diagnostic, type EditOp, type Evidence, type OpResult, type Rejection, type ReviewRecord } from '@4k7/schema';
 import { hash } from './board.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { canonicalJson, stableJson } from './canonical.ts';
-import { cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, RejectError, resolvePins } from './doc.ts';
+import { cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
 import { formatZod } from './kernel.ts';
 import { blockAssignment } from './layout.ts';
 
@@ -74,19 +74,69 @@ function fingerprint(d: Design, parts: string[], extra: unknown): string {
   return hash(stableJson({ comps: comps.sort(by((c) => c.id)), nets: netList.sort(by((n) => n.name)), spec: spec.sort(by((q) => q.id)), extra }));
 }
 
-/** get_review_scopes: each scope with its parts by refdes and, on several boards, its boards by name. */
+/** get_review_scopes: each scope with its parts by refdes, on several boards its boards by name, and its record: fresh, stale or missing. */
 export function reviewScopesAnswer(d: Design) {
   const multi = multiBoard(d);
   return {
-    scopes: reviewScopes(d).map((s) => ({
-      key: s.key,
-      ...s.scope,
-      parts: s.parts.map((id) => d.components[id]!.refdes).sort(natCmp),
-      ...(multi ? { boards: s.boards.map((b) => boardNameOf(d, b)) } : {}),
-      fingerprint: s.fingerprint,
-    })),
-    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand.",
+    scopes: reviewScopes(d).map((s) => {
+      const r = d.reviews?.[s.key];
+      const review = !r ? 'missing' : r.fingerprint === s.fingerprint ? 'fresh' : 'stale';
+      return {
+        key: s.key,
+        ...s.scope,
+        parts: s.parts.map((id) => d.components[id]!.refdes).sort(natCmp),
+        ...(multi ? { boards: s.boards.map((b) => boardNameOf(d, b)) } : {}),
+        fingerprint: s.fingerprint,
+        review,
+        ...(review === 'fresh' ? { findings: r!.findings.length } : {}),
+      };
+    }),
+    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed).",
   };
+}
+
+/**
+ * The findings of the fresh records (their fingerprint is the scope's now) as diagnostics; a stale
+ * record's are left out, and come back when undo brings its scope back. See docs/design/reviewers.md §3.
+ */
+export function reviewDiagnostics(d: Design): Diagnostic[] {
+  if (!d.reviews) return [];
+  const now = new Map(reviewScopes(d).map((s) => [s.key, s.fingerprint]));
+  return Object.entries(d.reviews)
+    .filter(([key, r]) => now.get(key) === r.fingerprint)
+    .flatMap(([, r]) => r.findings.map((f) => ({ code: f.code, severity: f.severity, message: f.message, entities: [...f.entities] })));
+}
+
+/**
+ * record_review: a run's findings for one scope, each through the boundary check against the design
+ * and the scope, with its own evidence as what the run saw (the run checked that when it was
+ * reported). Replaces the scope's record and drops the records of scopes that are gone.
+ */
+export function recordReview(d: Design, op: Extract<EditOp, { op: 'record_review' }>): OpResult {
+  const scopes = reviewScopes(d);
+  const s = scopes.find((x) => x.key === op.scope);
+  if (!s) reject({ code: 'REF_UNKNOWN', message: `No review scope "${op.scope}"; get_review_scopes lists them.`, candidates: closest(op.scope, scopes.map((x) => x.key)) });
+  const findings: ReviewFinding[] = [];
+  op.findings.forEach((input, i) => {
+    const code = ReviewFinding.shape.code.safeParse(input.code);
+    if (!code.success) reject({ code: 'INVALID_OP', message: `Finding ${i + 1}: code must be REV.<KIND>, e.g. REV.SCHEMATIC.` });
+    const ev = (FindingInput.shape.evidence.safeParse(input.evidence).data ?? []) as Evidence[];
+    const seen: ReviewSeen = {
+      pages: ev.flatMap((e) => (e.kind === 'datasheet' ? [{ part: e.part, page: e.page }] : [])),
+      queries: ev.flatMap((e) => (e.kind === 'query' ? [e.query] : [])),
+      calcs: ev.flatMap((e) => (e.kind === 'calc' ? [{ call: e.call, result: e.result ?? {} }] : [])),
+      pictures: ev.flatMap((e) => (e.kind === 'picture' ? [{ tool: e.tool, input: e.input }] : [])),
+    };
+    const r = checkFinding(d, input, { code: code.data, scope: s, seen, reported: findings });
+    if (!r.ok) reject({ ...r.refusal, message: `Finding ${i + 1}: ${r.refusal.message}` });
+    findings.push(r.finding);
+  });
+  const kept = new Set(scopes.map((x) => x.key));
+  const reviews: Record<string, ReviewRecord> = Object.fromEntries(Object.entries(d.reviews ?? {}).filter(([key]) => kept.has(key)));
+  reviews[s.key] = { kind: 'schematic', scope: s.scope, fingerprint: op.fingerprint, findings, ...(op.cost ? { cost: op.cost } : {}), ...(op.model ? { model: op.model } : {}) };
+  d.reviews = reviews;
+  const stale = op.fingerprint !== s.fingerprint ? ' (the scope has changed since: stale)' : '';
+  return { op: op.op, effect: `recorded the review of ${s.key}: ${findings.length} finding${findings.length === 1 ? '' : 's'}${stale}`, ids: [s.key] };
 }
 
 /** What the run read, ran and was shown; the run keeps only calls that answered without an error. */

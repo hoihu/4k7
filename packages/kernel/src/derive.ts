@@ -83,17 +83,28 @@ export function specInputs(d: Design, facts: unknown): string {
 /**
  * What a sheet is drawn from, other than its own stored drawing: the netlist, the part cards (the
  * design's copies, then the library's), the paper, the blocks, the ledger. Not the board, the
- * enclosure, the other boards, the waivers (they only mark findings), the spec (it only reads the design) or the name
+ * enclosure, the other boards, the waivers (they only mark findings), the spec and the reviews (they only read the design) or the name
  * and id counter, and not where parts stand on the board (`position` entries: a drag there moves no symbol).
  */
 export function drawingInputs(d: Design): string {
-  const { board: _b, boards: _bs, enclosure: _e, waivers: _w, spec: _q, seq: _s, name: _n, drawing: _dr, ledger, ...rest } = d;
+  const { board: _b, boards: _bs, enclosure: _e, waivers: _w, spec: _q, reviews: _rv, seq: _s, name: _n, drawing: _dr, ledger, ...rest } = d;
   return `${partsRevision()}|${JSON.stringify(rest)}|${JSON.stringify(Object.values(ledger).filter((k) => k.kind !== 'position'))}`;
 }
 
-/** What the placement is worked out from: the design, without the copper kept with the board (a cache of what the router made of it), the enclosure, the spec (it only reads the design), the name and the id counter. */
+/** What the placement is worked out from: the design, without the copper kept with the board (a cache of what the router made of it), the enclosure, the spec and the reviews (they only read the design), the name and the id counter. */
 export function boardInputs(d: Design): string {
-  const { board, enclosure: _e, spec: _q, seq: _s, name: _n, ...rest } = d;
+  const { board, enclosure: _e, spec: _q, reviews: _rv, seq: _s, name: _n, ...rest } = d;
+  const { copper: _c, ...settings } = board ?? {};
+  return `${partsRevision()}|${JSON.stringify(rest)}|${board ? JSON.stringify(settings) : ''}`;
+}
+
+/**
+ * What the fresh reviews' findings are worked out from (review.ts): the records and the scopes'
+ * circuit, which the blocks, the sheets, the cards, the boards and the spec make. Not the enclosure,
+ * the copper kept with the board, the name or the id counter.
+ */
+export function reviewInputs(d: Design): string {
+  const { board, enclosure: _e, seq: _s, name: _n, ...rest } = d;
   const { copper: _c, ...settings } = board ?? {};
   return `${partsRevision()}|${JSON.stringify(rest)}|${board ? JSON.stringify(settings) : ''}`;
 }

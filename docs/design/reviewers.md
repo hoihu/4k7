@@ -1,6 +1,6 @@
 # Reviewer runs
 
-> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; A3a and A3b (§8) are built.
+> Package A3 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-06; A3a, A3b and the first part of A3c (§8) are built.
 > The idea is in [agent-workflows](agent-workflows.md) §3; this is what to build first. Where the two differ,
 > this doc holds.
 
@@ -104,8 +104,8 @@ export interface ReviewRecord {
   /** The scope's fingerprint when the run started. */
   fingerprint: string;
   findings: ReviewFinding[];
-  /** What the run cost. */
-  cost: { tokens: TokenCount; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
+  /** What the run cost, when known (§9, question 6). */
+  cost?: { tokens: TokenCount; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
   /** Same model as the author's run, when known. */
   model?: string;
 }
@@ -116,9 +116,13 @@ field when it saves (the server writes the design as it gets it, `tools/server/s
 [data-model](data-model.md) gets the field in the same pull request.
 
 **Recorded by an op.** The run never edits. When it ends, whoever started it applies one op,
-`record_review { scope, fingerprint, findings, cost, model? }`, as its own transaction. It replaces the record
-of the same scope key and drops records whose scope no longer exists. It is undoable and in the history like
-any transaction, but it changes no circuit, so it is committed without a changeset to accept (§9, question 3).
+`record_review { scope, fingerprint, findings, cost?, model? }`, as its own transaction; `scope` is the key
+`get_review_scopes` lists. Each finding goes through `checkFinding` again, against the design and the scope, with
+its own evidence as what the run saw (the run checked the evidence when the finding was reported); a refused one
+rejects the op with the reason. It replaces the record of the same scope key and drops records whose scope no
+longer exists. It is undoable and in the history like
+any transaction, but it changes no circuit, so it is committed without a changeset to accept (§9, question 3); its changeset has one
+`review` hunk per scope, so whoever records it accepts it at once (A3d, A3e).
 A run with no findings is recorded too: "reviewed, nothing found" is worth keeping.
 
 **Shown in the one list.** A record whose fingerprint matches the scope's fingerprint now is *fresh*; its
@@ -164,7 +168,7 @@ scope, "Loose parts". A block that spans sheets is one scope (by title). A desig
 describes blocks (the schematic guide already asks it to).
 
 A new query, `get_review_scopes`, lists each scope with its key, its parts, its boards on a design of several, and its
-fingerprint; whether its record is fresh, stale or missing comes with the records (A3c). It is `reviewScopes`
+fingerprint, and whether its record is fresh (with its count of findings), stale or missing (`review`). It is `reviewScopes`
 (`packages/kernel/src/review.ts`), and `checkFinding` takes its entries as the scope. The app and the runners use it to decide what to review; it is also how a
 reviewer is told its scope.
 
@@ -259,7 +263,7 @@ Each with its tests and doc update; a CHANGELOG entry only where users can see i
 |---|---|---|---|
 | A3a | S | `ReviewFinding` and `Evidence` in the schema; the boundary check as a pure kernel function, given design, scope and what was seen | Tests: each refusal of §2 with its message; a finding that passes; entities on a second board |
 | A3b | S | Scopes and fingerprints; `get_review_scopes` in `QueryOp`, [ops-api](ops-api.md) | Tests: the fingerprint is the same after moving a symbol, a part, redrawing; changes with a value, a net, a card, a board; mates are scopes; loose parts; a design without blocks; ops-doc test |
-| A3c | M | `Design.reviews`, `record_review`, fresh findings in `diagnostics()`, stale ones out, waivers, `mustFix`, scorecard family; [data-model](data-model.md) | Tests: record, change the block, gone, undo, back; another block's change leaves it; save and load; a design without reviews unchanged; `test:derived` |
+| A3c | M | `Design.reviews`, `record_review`, fresh findings in `diagnostics()`, stale ones out, waivers, `mustFix`, scorecard family; [data-model](data-model.md). Built: the records, `record_review`, fresh and stale, `review` in `get_review_scopes`; to do: waivers, `mustFix`, the scorecard family, `evidence` on `Diagnostic` | Tests: record, change the block, gone, undo, back; another block's change leaves it; save and load; a design without reviews unchanged; `test:derived` |
 | A3d | M | The run in `packages/agent`: task text, tool set, `report_finding`, cost; the scripted reviewer; the reviewer column in `eval:faults`; the new `missed` faults | `npm run eval:faults` prints the column and the wrong findings; `faults.test.ts` asserts the scripted results |
 | A3e | M | Starting it: the Issues tab button and per-scope line with cost, the tab loop, `McpMode` `review`, the `review` tool for external agents; [ai-loop](ai-loop.md), [ui](ui.md); CHANGELOG | A test per engine with a scripted model: a review recorded and shown with its cost |
 | A3f | S | At the `schematic` gate: stale scopes reviewed before the card; findings and cost on the card; budget | `golden-gates.test.ts` shows findings on the card from a scripted reviewer |

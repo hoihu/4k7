@@ -230,6 +230,14 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'change', entityId: id, title: `spec: ${b.text}`, details });
     }
   }
+  /* reviewer runs, one hunk per scope key (docs/design/reviewers.md §3) */
+  for (const key of new Set([...Object.keys(base.reviews ?? {}), ...Object.keys(draft.reviews ?? {})])) {
+    const a = base.reviews?.[key];
+    const b = draft.reviews?.[key];
+    if (JSON.stringify(a ?? null) === JSON.stringify(b ?? null)) continue;
+    const n = (r: NonNullable<typeof b>) => `${r.findings.length} finding${r.findings.length === 1 ? '' : 's'}`;
+    hunks.push({ id: `review:${key}`, kind: 'review', change: !a ? 'add' : !b ? 'remove' : 'change', entityId: key, title: `review ${key}`, details: b ? [n(b)] : [] });
+  }
   for (const id of new Set([...Object.keys(base.mates ?? {}), ...Object.keys(draft.mates ?? {})])) {
     const a = base.mates?.[id];
     const b = draft.mates?.[id];
@@ -316,7 +324,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
     });
   }
 
-  const order = { component: 0, part: 1, board: 2, net: 3, sheet: 4, constraint: 5, waiver: 6, mate: 7, description: 8, drawing: 9, enclosure: 10, spec: 11 };
+  const order = { component: 0, part: 1, board: 2, net: 3, sheet: 4, constraint: 5, waiver: 6, mate: 7, description: 8, drawing: 9, enclosure: 10, spec: 11, review: 12 };
   const changeOrder = { add: 0, change: 1, remove: 2 };
   return hunks.sort((x, y) => order[x.kind] - order[y.kind] || changeOrder[x.change] - changeOrder[y.change] || natCmp(x.title, y.title));
 }
@@ -456,6 +464,15 @@ export function mergeHunks(base: Design, draft: Design, accepted: Set<string>): 
         else if (d.spec) {
           delete d.spec[entity];
           if (!Object.keys(d.spec).length) delete d.spec;
+        }
+        break;
+      }
+      case 'review': {
+        const r = draft.reviews?.[entity];
+        if (r) d.reviews = { ...d.reviews, [entity]: clone(r) };
+        else if (d.reviews) {
+          delete d.reviews[entity];
+          if (!Object.keys(d.reviews).length) delete d.reviews;
         }
         break;
       }
