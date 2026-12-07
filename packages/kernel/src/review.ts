@@ -7,7 +7,7 @@ import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QU
 import { hash } from './board.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { canonicalJson, stableJson } from './canonical.ts';
-import { cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
+import { applyWaivers, cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
 import { formatZod } from './kernel.ts';
 import { blockAssignment } from './layout.ts';
 
@@ -96,15 +96,18 @@ export function reviewScopesAnswer(d: Design) {
 }
 
 /**
- * The findings of the fresh records (their fingerprint is the scope's now) as diagnostics; a stale
- * record's are left out, and come back when undo brings its scope back. See docs/design/reviewers.md §3.
+ * The findings of the fresh records (their fingerprint is the scope's now) as diagnostics, with their
+ * evidence and marked where a waiver covers them; a stale record's are left out, and come back when
+ * undo brings its scope back. See docs/design/reviewers.md §3.
  */
 export function reviewDiagnostics(d: Design): Diagnostic[] {
   if (!d.reviews) return [];
   const now = new Map(reviewScopes(d).map((s) => [s.key, s.fingerprint]));
-  return Object.entries(d.reviews)
+  const out: Diagnostic[] = Object.entries(d.reviews)
     .filter(([key, r]) => now.get(key) === r.fingerprint)
-    .flatMap(([, r]) => r.findings.map((f) => ({ code: f.code, severity: f.severity, message: f.message, entities: [...f.entities] })));
+    .flatMap(([, r]) => r.findings.map((f) => ({ code: f.code, severity: f.severity, message: f.message, entities: [...f.entities], evidence: structuredClone(f.evidence) })));
+  applyWaivers(d, out);
+  return out;
 }
 
 /**

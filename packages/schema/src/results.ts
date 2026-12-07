@@ -1,5 +1,6 @@
 import type { Stackup } from './stackup.ts';
 import type { EditOp } from './ops.ts';
+import type { Evidence } from './review.ts';
 import type { ScopeOutcome } from './scope.ts';
 import type { QuarterTurn, SpecItem, SpecVerifier, ValueSeries } from './model.ts';
 import type { Provenance } from './part.ts';
@@ -31,6 +32,8 @@ export interface Diagnostic {
   source?: string;
   /** Set when a waiver covers this diagnostic. */
   waivedBy?: string;
+  /** A reviewer's finding (REV.*) only: why it is so, as the run recorded it (docs/design/reviewers.md §3). */
+  evidence?: Evidence[];
 }
 
 export interface DiagnosticCounts {
