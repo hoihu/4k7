@@ -65,15 +65,26 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `swd-header-rotated` | STM32 USB | the 10-pin SWD header J2 wired rotated 180° (pin n gets pin 11-n's net) | `ERC.NC_CONNECTED` on J2 (SWCLK on the key pin) | found |
 | `reset-button-off-header` | two-board stack | on the LED board, SW1 rewired to RESET, which no header pin carries | `ERC.BOARD_CROSSING` on RESET | found |
 | `connector-at-edge` | 12 V buck, 4 layers, JLCPCB | board fixed at 22 × 32 mm, J2 locked so its pads end 0.42 mm from the edge | `DRC.EDGE_CLEARANCE` on J2 | found |
+| `swd-header-mirrored` | STM32 USB | the SWD header J2 wired mirrored, odd pins for even (SWDIO on VTref, SWCLK on pin 3) | none: the header's pins are passive, the key pin stays free | missed |
+| `divider-sets-3v0` | 12 V buck | output renamed +3V3, its voltage unstated, R1 27.4k: the divider sets 3.0 V | none: no check works out a divider's voltage, and the rail states none | missed; the scripted reviewer finds it (calc) |
+| `crystal-caps-mismatch` | STM32 USB | C10, C11 made 6.8 pF, for a 6 pF crystal; Y1 is an 18 pF part | none: the load capacitance is only in the card's description | missed; the scripted reviewer finds it |
+| `i2c-address-clash` | ESP32-C3 sensor | a second SHT40 U4 on the same SDA/SCL: both at 0x44 | none: no card states its I²C address as data | missed |
+| `button-to-rail` | two-board stack | on the LED board, SW1 between BTN and +3V3 instead of GND; BTN is read with the ATtiny's pull-up on the main board | none: a switch to a rail is valid, and no check knows the pull across the mate | missed; the scripted reviewer finds it |
 
-Totals: 20 found by a check, none missed; 14 findings on the clean originals, all
+Totals: 20 found by a check, 5 missed (by every check; three of them found by the scripted reviewer, which cites
+the calc or design_query it ran and names the planted part); 14 findings on the clean originals, all
 parts without a footprint (`XCHK.NOT_IN_BOM`, `DRC.NO_FOOTPRINT`). `swd-header-rotated` is caught only because SWCLK lands
-on the key pin; the header mirrored the other way (odd and even pins swapped) would be missed.
+on the key pin; mirrored the other way (`swd-header-mirrored`) it is missed. `i2c-address-clash` brings
+`XCHK.NOT_IN_BOM` and `DRC.NO_FOOTPRINT` on U4 (the SHT40 card has no footprint, as U3's): new findings, not the fault.
+
+The missed faults are the ones only a reviewer can find ([reviewers](reviewers.md) §6); their `why` says what no
+check knows. The real models' table (`--reviewer claude`) comes with A3d part 2c.
 
 Not planted: a via ring below the fab limit (JLCPCB 4-layer, a 0.5 mm drill in a 0.55 mm pad) is refused by
 `set_board`, `draw_via` and `add_vias` once a fab profile is set, so ops cannot plant it (`DRC.FAB_VIA_RING`
 catches it in a design saved before). A stacking connector moved so the boards' connectors no longer line up:
-no check compares the mated connectors' positions yet.
+no check compares the mated connectors' positions yet. An op-amp's gain resistors swapped: none of the
+bases above has an op-amp, and a fault adds no base.
 
 ## Adding a fault
 

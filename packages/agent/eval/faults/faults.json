@@ -253,5 +253,71 @@
     ],
     "at": ["J2"],
     "expect": { "codes": ["DRC.EDGE_CLEARANCE"], "result": "found" }
+  },
+  {
+    "id": "swd-header-mirrored",
+    "base": "stm32-usb-swd.json",
+    "description": "The 10-pin SWD header J2 is wired mirrored, odd pins for even (pin 1 carries pin 2's signal and back): SWDIO lands on VTref, +3V3 on SWDIO, SWCLK on a GND pin, so the probe never connects.",
+    "plant": [
+      { "op": "disconnect", "pins": ["J2.1", "J2.2", "J2.3", "J2.4", "J2.5", "J2.6", "J2.9", "J2.10"] },
+      { "op": "connect", "pins": ["J2.1"], "net": "SWDIO" },
+      { "op": "connect", "pins": ["J2.2"], "net": "+3V3" },
+      { "op": "connect", "pins": ["J2.3"], "net": "SWCLK" },
+      { "op": "connect", "pins": ["J2.4", "J2.6", "J2.10"], "net": "GND" },
+      { "op": "connect", "pins": ["J2.5"], "net": "SWO" },
+      { "op": "connect", "pins": ["J2.9"], "net": "NRST" }
+    ],
+    "at": ["J2"],
+    "expect": { "codes": [], "result": "missed", "why": "The header's pins are passive and the key pin stays free, so no check knows which signal belongs on which pin of a Cortex Debug connector." }
+  },
+  {
+    "id": "divider-sets-3v0",
+    "base": "buck-12v.json",
+    "description": "The output was changed to 3.3 V for a new load: the rail renamed +3V3 with its voltage left unstated, and the top feedback resistor R1 made 27.4k, which with R2 = 10k and the TPS54331's 0.8 V reference sets 3.0 V (31.6k gives 3.33 V).",
+    "plant": [
+      { "op": "set_net", "net": "+5V", "rename": "+3V3", "voltage": null },
+      { "op": "set_param", "ref": "R1", "params": { "resistance": "27.4k" } }
+    ],
+    "at": ["R1", "net:+3V3"],
+    "expect": { "codes": [], "result": "missed", "why": "No check works out the voltage a feedback divider sets, and the rail states no voltage to compare it with.", "reviewer": "found" }
+  },
+  {
+    "id": "crystal-caps-mismatch",
+    "base": "stm32-usb-swd.json",
+    "description": "The 8 MHz crystal's load capacitors C10 and C11 were made 6.8 pF, the values for a 6 pF crystal; Y1 is an 18 pF part, so the oscillator runs fast or does not start.",
+    "plant": [
+      { "op": "set_param", "ref": "C10", "params": { "capacitance": "6.8pF" } },
+      { "op": "set_param", "ref": "C11", "params": { "capacitance": "6.8pF" } }
+    ],
+    "at": ["C10", "C11"],
+    "expect": { "codes": [], "result": "missed", "why": "The crystal's load capacitance is only in its card's description, and no check sizes the capacitors at its pins against it.", "reviewer": "found" }
+  },
+  {
+    "id": "i2c-address-clash",
+    "base": "esp32c3-sensor.json",
+    "description": "A second SHT40-AD1B (U4) was added on the same SDA and SCL for a second humidity reading: both answer at address 0x44, so neither can be read.",
+    "plant": [
+      { "op": "add_part", "part": "project:SHT40-AD1B", "refdes": "U4" },
+      { "op": "connect", "pins": ["U4.1"], "net": "SDA" },
+      { "op": "connect", "pins": ["U4.2"], "net": "SCL" },
+      { "op": "connect", "pins": ["U4.3"], "net": "+3V3" },
+      { "op": "connect", "pins": ["U4.4"], "net": "GND" },
+      { "op": "add_part", "part": "generic:C", "refdes": "C7", "params": { "capacitance": "100nF", "voltage": "10V", "package": "0402" } },
+      { "op": "connect", "pins": ["C7.1"], "net": "+3V3" },
+      { "op": "connect", "pins": ["C7.2"], "net": "GND" }
+    ],
+    "at": ["U4"],
+    "expect": { "codes": [], "result": "missed", "why": "No card states its I2C address as data (the SHT40's is in its description only), so no check compares the addresses on one bus." }
+  },
+  {
+    "id": "button-to-rail",
+    "base": "two-board-stack.json",
+    "description": "On the LED board, the push button SW1 was wired between BTN and +3V3 instead of GND: the ATtiny on the main board reads BTN with its internal pull-up, so BTN is high pressed or not and the button does nothing.",
+    "plant": [
+      { "op": "disconnect", "pins": ["SW1.2", "SW1.4"] },
+      { "op": "connect", "pins": ["SW1.2", "SW1.4"], "net": "+3V3" }
+    ],
+    "at": ["SW1"],
+    "expect": { "codes": [], "result": "missed", "why": "A switch between a net and a rail is a valid circuit, and no check knows that BTN is read with a pull-up on the other board.", "reviewer": "found" }
   }
 ]

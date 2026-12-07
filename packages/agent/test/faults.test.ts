@@ -6,6 +6,7 @@ import { ScriptedProvider, type Block, type Provider } from '../src/index.ts';
 // read calls and the report_finding calls it replays. A review not scripted reports nothing. Each call is
 // 1000 tokens in and 100 out; every review started is kept in `runs`.
 const use = (name: string, input: unknown): Block => ({ type: 'tool_use', id: '', name, input });
+const DIVIDER = { fn: 'divider', args: { vout: 3.3, vref: 0.8, r_bottom: '10k' } };
 const ask = (query: object, finding: object): Block[][] => [[use('design_query', query)], [use('report_finding', { severity: 'warning', ...finding, evidence: [{ kind: 'query', query }] })]];
 const SCRIPT: Record<string, Block[][]> = {
   // the clean original of rs485-isolated: a wrong finding, counted, not scored
@@ -14,6 +15,11 @@ const SCRIPT: Record<string, Block[][]> = {
   'decoupling-missing|schematic:block:UART in and isolated transceiver': ask({ op: 'get_component', ref: 'U1' }, { message: 'U1 has no note of its isolation rating against the bus side.', entities: ['U1'] }),
   // found, on a design of two boards: names the split net and R4's pin
   'led-net-typo|schematic:block:LEDs and button': ask({ op: 'get_net', net: 'LED_1' }, { message: 'LED_1 carries only R4.1: a typo of LED1, so D1 never lights.', entities: ['net:LED_1', 'R4.1'] }),
+  // found, by faults no check finds (seeded-faults.md): each cites what the run read and names the planted part
+  'divider-sets-3v0|schematic:design': [[use('calc', DIVIDER)], [use('report_finding', { severity: 'warning', message: 'R1 = 27.4k over R2 = 10k at the 0.8 V reference sets 0.8 x (1 + 27.4/10) = 3.0 V on +3V3; 3.3 V needs 31.6k.', entities: ['R1', 'net:+3V3'], evidence: [{ kind: 'calc', call: DIVIDER }] })]],
+  'crystal-caps-mismatch|schematic:block:MCU and USB': ask({ op: 'get_component', ref: 'Y1' }, { message: 'Y1 is an 18 pF load crystal; C10 and C11 at 6.8 pF give about 6 pF with the stray: the oscillator runs fast or does not start.', entities: ['C10', 'C11', 'Y1'] }),
+  // on the LED board, the second of two: the pull-up BTN is read with is on the main board, across the mate
+  'button-to-rail|schematic:block:LEDs and button': ask({ op: 'get_net', net: 'BTN' }, { message: 'SW1 ties BTN to +3V3, but U2 on the main board reads BTN with its internal pull-up: pressing it changes nothing. Its other side belongs on GND.', entities: ['SW1', 'net:BTN'] }),
 };
 function scripted() {
   const runs: string[] = [];
@@ -29,14 +35,18 @@ function scripted() {
 describe('seeded faults (docs/design/seeded-faults.md)', () => {
   const faults = loadFaults();
 
-  it('has twenty faults, six on a laid-out board, five on a two-board design', () => {
+  it('has twenty-five faults, six on a laid-out board, six on a two-board design, five missed by every check', () => {
     expect(faults.map((f) => f.id)).toEqual([
       'i2c-pullup-missing', 'cap-under-rated', 'regulator-input-over', 'boot-pin-loaded', 'mate-socket-reversed',
       'decoupling-missing', 'regulator-outputs-shorted', 'shutdown-pin-floating', 'led-net-typo', 'usb-dp-dm-swapped',
       'track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board',
       'ldo-too-hot', 'strap-io8-pulled-down', 'swd-header-rotated', 'reset-button-off-header', 'connector-at-edge',
+      'swd-header-mirrored', 'divider-sets-3v0', 'crystal-caps-mismatch', 'i2c-address-clash', 'button-to-rail',
     ]);
-    for (const id of ['mate-socket-reversed', 'led-net-typo', 'via-in-pad', 'led-off-board', 'reset-button-off-header']) expect(faults.find((f) => f.id === id)!.base).toBe('two-board-stack.json');
+    expect(faults.filter((f) => f.expect.result === 'missed').map((f) => [f.id, f.expect.codes, f.expect.reviewer])).toEqual([
+      ['swd-header-mirrored', [], undefined], ['divider-sets-3v0', [], 'found'], ['crystal-caps-mismatch', [], 'found'], ['i2c-address-clash', [], undefined], ['button-to-rail', [], 'found'],
+    ]);
+    for (const id of ['mate-socket-reversed', 'led-net-typo', 'via-in-pad', 'led-off-board', 'reset-button-off-header', 'button-to-rail']) expect(faults.find((f) => f.id === id)!.base).toBe('two-board-stack.json');
     expect(faults.filter((f) => f.layout).map((f) => f.id)).toEqual(['track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board', 'connector-at-edge']);
   });
 
@@ -49,7 +59,7 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
     });
   }
 
-  // scores all twenty faults and the clean originals, the laid-out boards among them: about 2 s alone, past the
+  // scores all twenty-five faults and the clean originals, the laid-out boards among them: about 2 s alone, past the
   // default 5 s when CI runs the other test files beside it
   it('lists the findings on the clean originals, and prints the table', () => {
     const clean = cleanFindings(faults);
@@ -61,13 +71,12 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
       'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U3', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT U3', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
       'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
     ]);
-    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 20; by a reviewer: not run; missed: 0/);
+    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 25; by a reviewer: not run; missed: 5/);
   }, 60_000);
 
   it('reviews each clean original once and, after planting, only the scopes whose fingerprint changed', async () => {
     const { reviewer, runs } = scripted();
-    const picked = faults.filter((f) => f.expect.reviewer);
-    expect(picked.map((f) => f.id)).toEqual(['decoupling-missing', 'led-net-typo']);
+    const picked = faults.filter((f) => f.id === 'decoupling-missing' || f.id === 'led-net-typo');
     const { scores, clean } = await reviewFaults(picked, reviewer);
     expect(runs).toEqual([
       'clean:rs485-isolated.json|schematic:block:UART in and isolated transceiver', 'clean:rs485-isolated.json|schematic:block:Bus side',
