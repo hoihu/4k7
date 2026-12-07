@@ -44,12 +44,13 @@ export interface FaultScore {
 export interface Reviewed {
   scopes: number;
   findings: string[];
-  tokens: number;
+  /** null when a run did not report its tokens (a claude run without a result). */
+  tokens: number | null;
   ms: number;
 }
 
-/** A reviewer for the eval: a model for each scope it reviews, on a fault's base (`fault` absent on the clean original). */
-export type Reviewer = (on: { base: string; fault?: string; scope: string }) => Provider;
+/** A reviewer for the eval: a model for each scope it reviews, on a fault's base (`fault` absent on the clean original); `stop` ends what it started. */
+export type Reviewer = (on: { base: string; fault?: string; scope: string }) => Provider & { stop?: () => Promise<void> };
 
 
 const tasks = new URL('./tasks/', import.meta.url);
@@ -118,17 +119,22 @@ export function cleanFindings(faults: SeededFault[]): { base: string; codes: str
 const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
 
 /** Reviews the scopes that are stale or missing (all, on the clean original) and records them in one transaction. */
-async function review(kernel: Kernel, reviewer: Reviewer, base: string, fault?: string): Promise<{ ops: RecordReviewOp[]; tokens: number; ms: number }> {
+async function review(kernel: Kernel, reviewer: Reviewer, base: string, fault?: string): Promise<{ ops: RecordReviewOp[]; tokens: number | null; ms: number }> {
   const design = kernel.draftDesign();
   const port = kernelPort(kernel);
   const ops: RecordReviewOp[] = [];
   for (const s of reviewScopes(design).filter((s) => design.reviews?.[s.key]?.fingerprint !== s.fingerprint)) {
     const provider = reviewer({ base, scope: s.key, ...(fault ? { fault } : {}) });
-    ops.push(await reviewScope(design, s.key, { provider, exec: async (name, input) => (await runKernelTool(port, name, input)) ?? unknownTool(name), task: TASK, diagnostics: kernel.diagnostics(), engine: 'eval' }));
+    try {
+      ops.push(await reviewScope(design, s.key, { provider, exec: async (name, input) => (await runKernelTool(port, name, input)) ?? unknownTool(name), task: TASK, diagnostics: kernel.diagnostics(), engine: 'eval' }));
+    } finally {
+      await provider.stop?.();
+    }
   }
   record(kernel, ops);
   const t = (op: RecordReviewOp) => Object.values(op.cost?.tokens ?? {}).reduce((a, b) => a + b, 0);
-  return { ops, tokens: ops.reduce((n, op) => n + t(op), 0), ms: ops.reduce((n, op) => n + (op.cost?.ms ?? 0), 0) };
+  // a review counts no tokens only when its model reported none: unknown, not 0
+  return { ops, tokens: ops.some((op) => !t(op)) ? null : ops.reduce((n, op) => n + t(op), 0), ms: ops.reduce((n, op) => n + (op.cost?.ms ?? 0), 0) };
 }
 function record(kernel: Kernel, ops: RecordReviewOp[]): void {
   const r = ops.length ? kernel.transact({ summary: 'record the reviews', ops }) : null;
@@ -169,9 +175,9 @@ export function faultTable(scores: FaultScore[], clean: { base: string; codes: s
   const byReviewer = reviews ? `${scores.filter((s) => s.reviewer === 'found').length} of ${scores.length}` : 'not run';
   const missed = scores.filter((s) => s.check !== 'found' && s.reviewer !== 'found').length;
   const wrong = clean.reduce((n, c) => n + c.codes.length, 0);
-  const cost = (r: Reviewed) => `${r.scopes} scopes, ${(r.tokens / 1000).toFixed(1)}k tokens, ${(r.ms / 1000).toFixed(1)} s`;
+  const cost = (r: Reviewed) => `${r.scopes} scopes, ${r.tokens === null ? 'unknown' : `${(r.tokens / 1000).toFixed(1)}k`} tokens, ${(r.ms / 1000).toFixed(1)} s`;
   const all = [...(reviews ?? []), ...scores.flatMap((s) => (s.review ? [s.review] : []))];
-  const total = all.reduce((t, r) => ({ scopes: t.scopes + r.scopes, findings: [], tokens: t.tokens + r.tokens, ms: t.ms + r.ms }), { scopes: 0, findings: [], tokens: 0, ms: 0 } as Reviewed);
+  const total = all.reduce<Reviewed>((t, r) => ({ scopes: t.scopes + r.scopes, findings: [], tokens: t.tokens === null || r.tokens === null ? null : t.tokens + r.tokens, ms: t.ms + r.ms }), { scopes: 0, findings: [], tokens: 0, ms: 0 });
   return [
     ...lines,
     '',

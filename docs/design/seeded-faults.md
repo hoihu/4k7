@@ -28,7 +28,7 @@ the fault, list them again. **Found by a check** when a new error or warning has
 if it names entities, names one in `at`. Else **missed**. The reviewer column is `not run` unless a reviewer is
 given (`reviewFaults`, [reviewers](reviewers.md) §7): then it is **found** when a new `REV.*` finding names
 one in `at`, by the same rule, and the reviewer's findings on the clean originals and its tokens and time are
-printed below the table. `npm run eval:faults` runs no reviewer yet.
+printed below the table. `npm run eval:faults` runs no reviewer unless `--reviewer claude` is given (below).
 The other new findings the fault brings are printed too, for reading, not scored.
 
 **Findings on the clean originals**: the errors and warnings on each distinct solved base (a laid-out base is another one), counted and
@@ -78,7 +78,26 @@ on the key pin; mirrored the other way (`swd-header-mirrored`) it is missed. `i2
 `XCHK.NOT_IN_BOM` and `DRC.NO_FOOTPRINT` on U4 (the SHT40 card has no footprint, as U3's): new findings, not the fault.
 
 The missed faults are the ones only a reviewer can find ([reviewers](reviewers.md) §6); their `why` says what no
-check knows. The real models' table (`--reviewer claude`) comes with A3d part 2c.
+check knows.
+
+## A real reviewer, by hand
+
+```sh
+npm run eval:faults -- --reviewer claude --model sonnet                     # every fault
+npm run eval:faults -- --faults button-to-rail,divider-sets-3v0 --reviewer claude --model sonnet
+```
+
+Each scope's review is a `claude -p` run (`CLAUDE_BIN`, default `claude` on the PATH) against a headless server with
+only the reviewer's tools ([reviewers](reviewers.md) §7); the options after `--reviewer claude` go to claude. It
+**spends on the model Claude Code is signed in to**: every scope of each clean original, then the changed scopes of
+each fault, dozens of runs for all faults. CI and `npm test` never run it; its results fail nothing (the exit code is the
+checks', and `expect.reviewer` stays the scripted reviewer's). Tokens are those Claude's result reports, `unknown`
+where it reports none.
+
+Measured results (A3g), with the model and the date of each run:
+
+| Date | Model | Found by the reviewer | Of the missed faults | Wrong findings on the clean originals | Tokens | Time |
+|---|---|---|---|---|---|---|
 
 Not planted: a via ring below the fab limit (JLCPCB 4-layer, a 0.5 mm drill in a 0.55 mm pad) is refused by
 `set_board`, `draw_via` and `add_vias` once a fab profile is set, so ops cannot plant it (`DRC.FAB_VIA_RING`
