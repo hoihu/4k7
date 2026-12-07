@@ -49,6 +49,8 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
     });
   }
 
+  // scores all twenty faults and the clean originals, the laid-out boards among them: about 2 s alone, past the
+  // default 5 s when CI runs the other test files beside it
   it('lists the findings on the clean originals, and prints the table', () => {
     const clean = cleanFindings(faults);
     expect(clean.map((c) => c.base)).toEqual(['esp32c3-sensor.json', 'buck-12v.json', 'rp2040-qspi.json', 'two-board-stack.json', 'rs485-isolated.json', 'hbridge-5a.json', 'stm32-usb-swd.json',
@@ -60,7 +62,7 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
       'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
     ]);
     expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 20; by a reviewer: not run; missed: 0/);
-  });
+  }, 60_000);
 
   it('reviews each clean original once and, after planting, only the scopes whose fingerprint changed', async () => {
     const { reviewer, runs } = scripted();
