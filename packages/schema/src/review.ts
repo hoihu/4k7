@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { QueryOp } from './ops.ts';
-import { CalcCall } from './tools.ts';
+import { CalcCall, TOOL_NAMES, agentTools, schemaOf, type AgentEngine, type ToolDefinition } from './tools.ts';
 
 /** The query ops a reviewer may not use: they compute a lot or read other projects. */
 export const REVIEW_QUERY_EXCLUDED = ['try_placements', 'suggest_moves', 'list_blocks'] as const satisfies readonly QueryOp['op'][];
@@ -44,4 +44,29 @@ export interface ReviewRecord {
   /** What the run cost, when known. */
   cost?: { tokens: { input: number; cacheRead: number; cacheWrite: number; output: number }; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
   model?: string;
+}
+
+/** The tools a reviewer reads with: design_query (without the excluded ops), calc, read_datasheet and the pictures. */
+const REVIEW_READ_TOOLS: string[] = [TOOL_NAMES.query, TOOL_NAMES.calc, TOOL_NAMES.datasheet, TOOL_NAMES.image, TOOL_NAMES.boardImage];
+
+/**
+ * A reviewer run's tools (docs/design/reviewers.md §2): the read-only design tools as agentTools gives
+ * them for the engine, design_query without REVIEW_QUERY_EXCLUDED, and report_finding. Nothing that edits.
+ */
+export function reviewerTools(engine: AgentEngine): ToolDefinition[] {
+  const excluded = REVIEW_QUERY_EXCLUDED as readonly string[];
+  const queries = z.discriminatedUnion('op', QueryOp.options.filter((o) => !excluded.includes(o.shape.op.value)) as unknown as [typeof QueryOp.options[number]]);
+  return [
+    ...agentTools(engine)
+      .filter((t) => REVIEW_READ_TOOLS.includes(t.name))
+      .map((t) => (t.name === TOOL_NAMES.query ? { ...t, input_schema: schemaOf(queries) } : t)),
+    {
+      name: TOOL_NAMES.reportFinding,
+      description:
+        'Report one finding of this review: severity (warning or info), a message of one to three sentences (what is wrong and what follows from it), ' +
+        'the entities it is about ("U1", "U1.VSNS", "net:FB"; at least one in the scope) and the evidence: datasheet pages, design_query and calc calls and ' +
+        'pictures this run read, ran or was shown, exactly as called. Answers recorded, or a refusal that says what to fix.',
+      input_schema: schemaOf(FindingInput),
+    },
+  ];
 }

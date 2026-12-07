@@ -136,6 +136,8 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'PANEL.TAB_ZONE': {},
   // PLANE
   'PLANE.SPLIT_CROSSING': {},
+  // REV: a reviewer run's findings (docs/design/reviewers.md §6)
+  'REV.SCHEMATIC': {},
   // SCH
   'SCH.CROSSING': {},
   'SCH.DANGLING': {},

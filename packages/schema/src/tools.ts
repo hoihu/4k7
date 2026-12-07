@@ -417,6 +417,7 @@ export const TOOL_NAMES = {
   proposePlan: 'propose_plan',
   updatePlan: 'update_plan',
   reachGate: 'reach_gate',
+  reportFinding: 'report_finding',
 } as const;
 
 /** The sourcing tool, shared by the in-app agent and the MCP server. */
