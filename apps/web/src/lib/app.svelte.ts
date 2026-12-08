@@ -39,7 +39,7 @@ import reviewSchematicGuide from '../../../../docs/design/review-schematic.md?ra
 import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
-import { reviewBlocked } from './reviewlines.ts';
+import { reviewBlocked, reviewEach } from './reviewlines.ts';
 import { FIRST_BOARD_NAME, type ImportSources, type QueryContext } from '@4k7/kernel';
 import { BoardClient, type BoardStage, type RouteProgress } from './boardClient.ts';
 import { IngestState } from './ingest.svelte.ts';
@@ -1823,22 +1823,26 @@ class AppState {
   reviewing = $state<string | null>(null);
   private reviewStop: AbortController | null = null;
 
-  /** Why the Review button cannot run, or null (it needs the API the chat uses). */
+  /** Why the Review button cannot run, or null (it needs the API or the coding agent the chat uses). */
   get reviewBlocked() {
-    return reviewBlocked(this.settings.provider, this.apiProblem);
+    const h = this.harness;
+    const agent = server.status !== 'connected' ? `${h.name} is not connected: start the server, or set up an API in Settings.` : h.available ? null : (h.reason ?? `This server cannot run ${h.name}.`);
+    return reviewBlocked(this.settings.provider, this.apiProblem, agent);
   }
 
   /**
    * Review the stale and missing scopes (or `keys` again), one after another, on the chat's API and
-   * model, each record committed at once. Not counted in the chat's run budget: that is the gate's
-   * (A3f). See docs/design/reviewers.md §5.
+   * model or its coding agent (a fresh run per scope on the server), each record committed at once.
+   * Not counted in the chat's run budget: that is the gate's (A3f). See docs/design/reviewers.md §5.
    */
   async review(keys?: string[]) {
     if (this.reviewing !== null || this.reviewBlocked) return;
     const stop = (this.reviewStop = new AbortController());
     this.reviewing = '';
     try {
-      const r = await reviewStale({
+      const stale = () => (this.k?.reviews ?? []).filter((s) => s.review !== 'fresh').map((s) => s.key);
+      const onStart = (key: string) => (this.reviewing = key);
+      const r = this.settings.provider === 'agent' ? await reviewEach(keys ?? stale(), (key) => this.reviewByAgent(key, stop.signal), stop.signal, onStart) : await reviewStale({
         design: () => this.kernel.draftDesign(),
         diagnostics: () => this.kernel.diagnostics(),
         provider: this.agent.provider,
@@ -1846,7 +1850,7 @@ class AppState {
         task: reviewSchematicGuide,
         ...(keys ? { keys } : {}),
         signal: stop.signal,
-        onStart: (key) => (this.reviewing = key),
+        onStart,
         onRecord: async (op) => {
           const t = await this.editPort.transact({ summary: `Review ${op.scope}`, ops: [op] });
           if (t.status !== 'ok') throw new Error(t.rejection?.message ?? 'the record was refused');
@@ -1864,6 +1868,25 @@ class AppState {
 
   stopReview() {
     this.reviewStop?.abort();
+  }
+
+  /** One scope reviewed by the chat's coding agent and model on the server, which records it; resolves when the run ends. */
+  private reviewByAgent(scope: string, signal: AbortSignal): Promise<{ ok: boolean; error?: string }> {
+    const h = this.harness;
+    const model = this.settings.harnessModels[h.id] ?? '';
+    const effort = effortLevels(currentChoice(this.settings)) ? this.settings.harnessEfforts[h.id] : undefined;
+    const id = crypto.randomUUID();
+    const cancel = () => server.cancelChat(id);
+    signal.addEventListener('abort', cancel, { once: true });
+    return new Promise((resolve) => {
+      const msg = { id, scope, ...(h.id !== 'claude-code' ? { harness: h.id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      const sent = server.sendReview(msg, (e) => {
+        if (e.kind !== 'done') return;
+        signal.removeEventListener('abort', cancel);
+        void this.refresh().then(() => resolve(e));
+      });
+      if (!sent) resolve({ ok: false, error: 'The server is not connected.' });
+    });
   }
 
   /** The coding agent chosen for the chat. */

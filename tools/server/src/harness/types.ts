@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentEffort, ChatCapability, ChatEvent, HarnessCapability, HarnessId, TokenCount } from '@4k7/schema';
+import { CHAT_WEB_PROMPT, chatModePrompt, type AgentEffort, type ChatCapability, type ChatEvent, type HarnessCapability, type HarnessId, type TokenCount } from '@4k7/schema';
 import { commandFor, isBatchFile, spawnCli, spawnCliSync, stopCli } from '../claude-bin.ts';
 
 export type DoneEvent = Extract<ChatEvent, { kind: 'done' }>;
@@ -25,6 +25,13 @@ export interface ChatJob {
   token: string;
   /** Where the run's rules can be written for the CLI to read (see rulesFile). */
   rulesDir: string;
+  /** Rules instead of the chat's (a reviewer run's task text, reviewers.md §5). */
+  rules?: string;
+}
+
+/** The rules of a chat run: its own (a review), or the chat's, with the web's when allowed. */
+export function chatRules(job: ChatJob): string {
+  return job.rules ?? (job.web ? `${chatModePrompt()}\n\n${CHAT_WEB_PROMPT}` : chatModePrompt());
 }
 
 /** Where a run's output goes. */

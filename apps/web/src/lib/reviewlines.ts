@@ -36,8 +36,26 @@ export function reviewLines(scopes: KernelState['reviews']): ReviewLine[] {
   });
 }
 
-/** Why the Review button cannot run, or null: it runs on the API the chat uses (reviewers.md §5). */
-export function reviewBlocked(provider: 'api' | 'agent', apiProblem: string | null): string | null {
-  if (provider === 'agent') return 'Needs an API key; a review through your coding agent comes later.';
+/** Why the Review button cannot run, or null: it runs on what the chat uses, its API or its coding agent (reviewers.md §5). */
+export function reviewBlocked(provider: 'api' | 'agent', apiProblem: string | null, agentProblem: string | null): string | null {
+  if (provider === 'agent') return agentProblem;
   return apiProblem ? `Needs an API key: set one up in Settings (${apiProblem}).` : null;
+}
+
+/**
+ * Reviews scopes one after another, each by one run of the chat's coding agent on the server, which records it
+ * (`run` resolves with the run's end). On abort the rest are not started and the scope then running is dropped:
+ * the server records nothing for a run it stopped. As reviewStale does on an API.
+ */
+export async function reviewEach(keys: string[], run: (key: string) => Promise<{ ok: boolean; error?: string }>, signal: AbortSignal, onStart?: (key: string) => void): Promise<{ recorded: string[]; dropped?: string }> {
+  const recorded: string[] = [];
+  for (const key of keys) {
+    if (signal.aborted) break;
+    onStart?.(key);
+    const done = await run(key);
+    if (signal.aborted) return { recorded, dropped: key };
+    if (!done.ok) throw new Error(done.error ?? 'the review run failed');
+    recorded.push(key);
+  }
+  return { recorded };
 }

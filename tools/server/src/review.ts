@@ -2,12 +2,15 @@
  * A review by an external agent over MCP (cli mode): `review` hands it the reviewer's task text and the
  * scopes to review; report_finding checks the evidence against what this MCP session read since `review`
  * opened the scope, then records the scope's findings with record_review in the tab, whose kernel runs
- * checkFinding on each (entities, scope, repeats). See docs/design/reviewers.md §5.
+ * checkFinding on each (entities, scope, repeats). A run ChatRunner starts (McpMode review) uses the same
+ * session with `defer`: each finding is checked by a dry run, and the scope is recorded once, by `close`, when
+ * the run ends. See docs/design/reviewers.md §5.
  */
 import { BoardImageInput, CalcCall, DatasheetInput, Evidence, ImageInput, QueryOp, REVIEW_QUERY_EXCLUDED, TOOL_NAMES, reviewerTools, type ToolDefinition } from '@4k7/schema';
 import type { CallResult } from './server.ts';
 
 type Call = (tool: string, input: unknown) => Promise<CallResult>;
+type Cost = { tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number }; engine: 'chat' | 'cli' };
 interface Scope { key: string; parts: string[]; boards?: string[]; fingerprint: string; review: string }
 interface Run { fingerprint: string; started: number; findings: Record<string, unknown>[]; queries: unknown[]; calcs: { call: unknown; result: Record<string, unknown> }[]; pages: { part: string; page: number }[]; pictures: { tool: string; input: unknown }[] }
 
@@ -32,20 +35,18 @@ export class ReviewSession {
   readonly #runs = new Map<string, Run>();
   readonly #call: Call;
   readonly #now: () => number;
-  constructor(call: Call, now: () => number = Date.now) {
+  readonly #defer: boolean;
+  constructor(call: Call, now: () => number = Date.now, defer = false) {
     this.#call = call;
     this.#now = now;
+    this.#defer = defer;
   }
 
   async review(input: { scope?: unknown; done?: unknown }): Promise<CallResult> {
     const key = typeof input?.scope === 'string' ? input.scope : undefined;
     if (input?.done) {
-      const run = key && this.#runs.get(key);
-      if (!run) return text(`No review of ${key ?? '(no scope given)'} is open; give the scope key you reviewed.`, true);
-      const r = await this.#record(key, run);
-      if (r.isError) return r;
-      this.#runs.delete(key);
-      return text(`Recorded the review of ${key}: ${run.findings.length} findings.`);
+      if (!key) return text('No review of (no scope given) is open; give the scope key you reviewed.', true);
+      return this.close(key, { engine: 'cli' });
     }
     const listed = await this.#json<{ scopes: Scope[] }>({ op: 'get_review_scopes' });
     if ('error' in listed) return text(listed.error, true);
@@ -68,7 +69,9 @@ export class ReviewSession {
         '</review_scope>',
       ];
     });
-    const how = 'Review each scope and report each finding with report_finding (with scope, when several are open); then call review with that scope and done: true.';
+    const how = this.#defer
+      ? 'Review this scope and report each finding with report_finding. Stop when you are done.'
+      : 'Review each scope and report each finding with report_finding (with scope, when several are open); then call review with that scope and done: true.';
     return { isError: false, content: [...task.content, { type: 'text', text: [...lines, how].join('\n') }] };
   }
 
@@ -99,16 +102,26 @@ export class ReviewSession {
       kept.push(r);
     }
     const next = { ...finding, code: 'REV.SCHEMATIC', evidence: evidence.length ? kept : finding.evidence };
-    const r = await this.#record(key, { ...run, findings: [...run.findings, next] });
+    const r = await this.#record(key, { ...run, findings: [...run.findings, next] }, { engine: 'cli' }, undefined, this.#defer);
     if (r.isError) return r;
     run.findings.push(next);
     return text(`Recorded (${run.findings.length} so far).`);
   }
 
-  /** record_review of the run's findings, as reviewScope's op; tokens are unknown, time is from review to now. */
-  async #record(key: string, run: Run): Promise<CallResult> {
-    const op = { op: 'record_review', scope: key, fingerprint: run.fingerprint, findings: run.findings, cost: { ms: this.#now() - run.started, engine: 'cli' } };
-    const r = await this.#call(TOOL_NAMES.edit, { summary: `Review of ${key}`, ops: [op] });
+  /** Records the scope's findings and ends its review; tokens when the caller counted them, time from review to now. */
+  async close(key: string, cost: Cost, model?: string): Promise<CallResult> {
+    const run = this.#runs.get(key);
+    if (!run) return text(`No review of ${key} is open; give the scope key you reviewed.`, true);
+    const r = await this.#record(key, run, cost, model);
+    if (r.isError) return r;
+    this.#runs.delete(key);
+    return text(`Recorded the review of ${key}: ${run.findings.length} findings.`);
+  }
+
+  /** record_review of the run's findings, as reviewScope's op (a dry run only checks them). */
+  async #record(key: string, run: Run, cost: Cost, model?: string, dry = false): Promise<CallResult> {
+    const op = { op: 'record_review', scope: key, fingerprint: run.fingerprint, findings: run.findings, cost: { ...cost, ms: this.#now() - run.started }, ...(model ? { model } : {}) };
+    const r = await this.#call(TOOL_NAMES.edit, { summary: `Review of ${key}`, ops: [op], ...(dry ? { dry_run: true } : {}) });
     if (!r.isError) return r;
     const out = parse(r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('')) as { rejection?: { code: string; message: string; candidates?: string[] } };
     const j = out.rejection;

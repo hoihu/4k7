@@ -5,6 +5,8 @@
  * - chat: a message typed into the app's chat; design tools, no files or shell.
  * - ingest: import a part from a datasheet (Claude Code); read-only access to one prepared
  *   datasheet folder and a single tool, submit_part, whose answers the tab checks.
+ * - review: review one scope of the schematic in a fresh run of the chat's agent; the reviewer's tools only
+ *   (docs/design/reviewers.md §5).
  * Every run gets its own bearer token, and the token decides which tools it sees.
  */
 import type { ChildProcess } from 'node:child_process';
@@ -19,12 +21,14 @@ import { spawnCli, stopCli } from './claude-bin.ts';
 import { secretsMatch, type McpMode } from './mcp.ts';
 import { download, isPdf, MAX_PDF_BYTES, pdfName } from './download.ts';
 import { NO_TEXT, prepareDatasheet } from './pdf.ts';
+import { ReviewSession } from './review.ts';
 import { ClaudeHarness } from './harness/claude.ts';
 import type { ChatJob, DoneEvent, Harness, Invocation, RunSink } from './harness/types.ts';
 
 export { childEnv, detectClaude } from './harness/claude.ts';
 
 type IngestMessage = Extract<TabToServer, { type: 'ingest' }>;
+type ReviewMessage = Extract<TabToServer, { type: 'review' }>;
 
 export interface ChatRunnerOptions {
   server: LocalServer;
@@ -52,6 +56,8 @@ interface Run {
   /** Tokens so far (every model call of every pass), and when they were last sent to the app. */
   tokens?: TokenCount;
   tokensSent?: number;
+  /** A review run's scope under review: what it read, its findings so far. */
+  review?: ReviewSession;
 }
 
 export class ChatRunner {
@@ -73,6 +79,12 @@ export class ChatRunner {
     return null;
   }
 
+  /** The review session of a review run's token, while it runs. */
+  reviewFor(token: string): ReviewSession | null {
+    for (const r of this.#runs.values()) if (!r.done && r.review && secretsMatch(r.token, token)) return r.review;
+    return null;
+  }
+
   isValidToken(token: string): boolean {
     return this.modeFor(token) !== null;
   }
@@ -80,12 +92,14 @@ export class ChatRunner {
   handle = (msg: ChatMessage) => {
     if (msg.type === 'chat_cancel') this.cancel(msg.id);
     else if (msg.type === 'ingest') void this.ingest(msg);
+    else if (msg.type === 'review') void this.review(msg);
     else this.start(msg);
   };
 
-  /** One run of each kind at a time: a chat turn may start a datasheet import and wait for it. */
+  /** One run of each kind at a time: a chat turn may start a datasheet import and wait for it. A review waits for the chat too. */
   #busy(id: string, mode: McpMode, name: string): boolean {
-    if (![...this.#runs.values()].some((r) => !r.done && r.mode === mode)) return false;
+    const blocks = mode === 'review' ? ['review', 'chat'] : [mode];
+    if (![...this.#runs.values()].some((r) => !r.done && blocks.includes(r.mode))) return false;
     this.#emit(id, { kind: 'done', ok: false, error: mode === 'ingest' ? 'Another datasheet import is still running.' : `${name} is still working on the previous request.` });
     return true;
   }
@@ -126,6 +140,34 @@ export class ChatRunner {
       }
       this.#end(msg.id, run, done);
     })();
+  }
+
+  /**
+   * A reviewer run for one scope: a fresh headless run of the chat's agent whose token is in McpMode review, the
+   * reviewer's task as its rules and the scope as its message (both from ReviewSession.review, as the cli mode's).
+   * When it ends, the scope is recorded with the tokens it counted; a run stopped or failed records nothing.
+   */
+  async review(msg: ReviewMessage) {
+    const harness = this.#harnesses.get(msg.harness ?? 'claude-code');
+    if (!harness) return this.#emit(msg.id, { kind: 'done', ok: false, error: `This server cannot run ${msg.harness} for a review. Update it (restart it).` });
+    if (this.#busy(msg.id, 'review', harness.name)) return;
+    const token = randomBytes(24).toString('hex');
+    const session = new ReviewSession((t, i) => this.#opts.server.call(t, i), Date.now, true);
+    const run: Run = { child: null, token, mode: 'review', done: false, cancelled: false, review: session };
+    this.#runs.set(msg.id, run);
+    const opened = await session.review({ scope: msg.scope });
+    const texts = opened.content.flatMap((c) => (c.type === 'text' ? [c.text] : []));
+    if (opened.isError) return this.#end(msg.id, run, { kind: 'done', ok: false, error: texts.join('\n') });
+    this.#opts.log?.(`review ${msg.id}: started ${harness.id} on ${msg.scope}`);
+    const effort = AGENT_EFFORTS.find((e) => e === msg.effort);
+    const job: ChatJob = { text: texts.at(-1)!, rules: texts.slice(0, -1).join('\n\n'), session: null, ...(msg.model ? { model: msg.model } : {}), ...(effort ? { effort } : {}), web: false, mcpUrl: this.#mcpUrl(), token, rulesDir: this.#rulesDir };
+    let done = await this.#spawn(msg.id, run, harness, this.#opts.workDir, (sink) => harness.chat(job, sink));
+    if (done.ok && !run.cancelled) {
+      const t = run.tokens;
+      const r = await session.close(msg.scope, { engine: 'chat', ...(t ? { tokens: { input: t.input, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, output: t.output } } : {}) }, t?.model ?? msg.model);
+      if (r.isError) done = { kind: 'done', ok: false, error: `The review was not recorded: ${r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n')}` };
+    }
+    this.#end(msg.id, run, done);
   }
 
   #end(id: string, run: Run, done: DoneEvent) {

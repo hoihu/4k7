@@ -174,8 +174,10 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   (`packages/agent/src/review.ts`) reviews the stale and missing scopes, or the ones given, one after another, each a
   fresh `reviewScope` run on the chat's `Provider` with the tab's executor (`App.runTool`) and the reviewer's tools, and
   hands each `record_review` to the tab, which commits it at once. On abort the rest are not started and the scope
-  under way is dropped. It runs only on an API (`provider: 'api'`); its tokens are kept in each record's cost and not
-  counted in the chat's run budget (a review at a gate will be, A3f).
+  under way is dropped. Its tokens are kept in each record's cost and not counted in the chat's run budget (a review at
+  a gate will be, A3f). With the chat on a coding agent (`provider: 'agent'`) each scope is instead a `review` message to
+  the server: `ChatRunner.review` runs the chat's harness headlessly with a token in `McpMode` `review` and records the
+  scope when the run ends, with the tokens it counted (`reviewEach` in `apps/web/src/lib/reviewlines.ts`).
 - **Prompt**: the design guidance is one text (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`); the in-app system prompt
   and the server `instructions` (the external agent's equivalent of the system prompt) only add their engine's framing.
 - The in-app agent and an external agent never edit at the same time: server calls are refused while the in-app agent runs.

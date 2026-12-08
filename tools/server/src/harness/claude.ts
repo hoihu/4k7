@@ -3,9 +3,9 @@
  * and the chat rules appended to its system prompt. Also runs the datasheet importer. The message
  * goes in on stdin and the rules in a file: neither fits a command line on Windows.
  */
-import { CHAT_WEB_PROMPT, INGEST_VERIFY_PROMPT, chatModePrompt, ingestPrompt, type ChatCapability, type HarnessCapability } from '@4k7/schema';
+import { INGEST_VERIFY_PROMPT, ingestPrompt, type ChatCapability, type HarnessCapability } from '@4k7/schema';
 import type { ClaudeProfile } from '../config.ts';
-import { detectCli, parseLine, rulesFile, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
+import { detectCli, parseLine, chatRules, rulesFile, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
 
 /** Probe the Claude Code CLI. */
 export function detectClaude(bin: string, profile?: ClaudeProfile): ChatCapability {
@@ -71,7 +71,7 @@ export class ClaudeHarness implements Harness {
         '--permission-mode',
         'dontAsk',
         '--append-system-prompt-file',
-        rulesFile(job.rulesDir, job.web ? `${chatModePrompt()}\n\n${CHAT_WEB_PROMPT}` : chatModePrompt()),
+        rulesFile(job.rulesDir, chatRules(job)),
         ...(job.model ? ['--model', job.model] : []),
         ...(job.effort ? ['--effort', job.effort] : []),
         ...(job.session ? ['--resume', job.session] : []),

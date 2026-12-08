@@ -37,11 +37,12 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    a stale or missing scope muted with its state as a tag, and its boards on a design of several
    (`reviewLines` in `apps/web/src/lib/reviewlines.ts`; [reviewers](reviewers.md) §5).
    With parts in the design, Issues has the Reviews heading with a Review button: it reviews the stale and missing
-   scopes one after another on the chat's API and model (`App.review`, the loop `reviewStale` in `packages/agent`),
+   scopes one after another on the chat's API and model (`App.review`, the loop `reviewStale` in `packages/agent`), or on its coding
+   agent and model through the server, a fresh run per scope (`reviewEach`),
    each record committed at once, so each line updates as its review comes in; the running one is tagged "reviewing…".
    Stop takes its place while it runs: the rest are not started and the scope under review is dropped (not recorded).
-   Each line's ↻ reviews that scope again. Without an API set up (the chat on a coding agent, or a key missing) the
-   button is disabled with the reason under the heading (`reviewBlocked`).
+   Each line's ↻ reviews that scope again. Without the chat's engine (an API without a key, or a coding agent the
+   server cannot run or no server) the button is disabled with the reason under the heading (`reviewBlocked`).
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
