@@ -4,7 +4,7 @@
  * (checkFinding) against what this run read; a refusal goes back to the model to fix. The run returns
  * the record_review op and does not apply it. See docs/design/reviewers.md §2, §5.
  */
-import { boardList, boardOf, checkFinding, isDatasheetScope, multiBoard, reviewScopes, type ReviewSeen } from '@4k7/kernel';
+import { boardList, boardOf, checkFinding, isDatasheetScope, multiBoard, reviewCode, reviewScopes, type ReviewSeen } from '@4k7/kernel';
 import { CalcCall, DatasheetInput, QueryOp, REVIEW_QUERY_EXCLUDED, TOOL_NAMES, TOOL_RESULT_CHARS, reviewerTools, type Design, type Diagnostic, type EditOp, type GateReview, type ReviewFinding } from '@4k7/schema';
 import type { ToolExecutor, ToolOutcome } from './tools.ts';
 import type { Block, Message, Provider, Usage } from './types.ts';
@@ -15,8 +15,8 @@ export interface ReviewOptions {
   provider: Provider;
   /** Runs the read-only tools (the engine's executor); report_finding is the run's own. */
   exec: ToolExecutor;
-  /** The reviewer's task text: docs/design/review-schematic.md, loaded as the guides are. */
-  task: string;
+  /** The reviewers' task texts by the scope's kind: docs/design/review-schematic.md and review-datasheet.md, loaded as the guides are. */
+  task: ReviewTasks;
   /** The design's open findings (Kernel.diagnostics()); those in the scope go in the prompt. */
   diagnostics?: Diagnostic[];
   /** Who runs it, for the record's cost (default app). */
@@ -27,13 +27,18 @@ export interface ReviewOptions {
   signal?: AbortSignal;
 }
 
-const CODE = 'REV.SCHEMATIC';
+/** The task text of each kind of scope (get_guide review_schematic, review_datasheet). */
+export interface ReviewTasks {
+  schematic: string;
+  datasheet: string;
+}
 
 /** Reviews one scope (a key of get_review_scopes) and returns the record_review op for the caller to apply. */
 export async function reviewScope(design: Design, key: string, opts: ReviewOptions): Promise<RecordReviewOp> {
   const scope = reviewScopes(design).find((s) => s.key === key);
   if (!scope) throw new Error(`No review scope "${key}"; get_review_scopes lists them.`);
-  if (isDatasheetScope(key)) throw new Error(`${key}: datasheet reviews are not built yet (A4c).`);
+  const code = reviewCode(key);
+  const task = isDatasheetScope(key) ? opts.task.datasheet : opts.task.schematic;
   const now = opts.now ?? Date.now;
   const started = now();
   const tools = reviewerTools(opts.engine === 'chat' || opts.engine === 'cli' ? opts.engine : 'app');
@@ -47,7 +52,7 @@ export async function reviewScope(design: Design, key: string, opts: ReviewOptio
   const run = async (name: string, input: unknown): Promise<ToolOutcome> => {
     const fail = (content: string): ToolOutcome => ({ content, isError: true, label: name, detail: content });
     if (name === TOOL_NAMES.reportFinding) {
-      const r = checkFinding(design, input, { code: CODE, scope, seen, reported: findings });
+      const r = checkFinding(design, input, { code, scope, seen, reported: findings });
       if (!r.ok) return fail(`Refused (${r.refusal.code}): ${r.refusal.message}${r.refusal.candidates?.length ? ` Did you mean: ${r.refusal.candidates.join(', ')}?` : ''}`);
       findings.push(r.finding);
       return { content: `Recorded (${findings.length} so far).`, isError: false, label: 'report_finding', detail: r.finding.message };
@@ -61,7 +66,7 @@ export async function reviewScope(design: Design, key: string, opts: ReviewOptio
   };
 
   for (let step = 0; step < (opts.maxSteps ?? 30) && !opts.signal?.aborted; step++) {
-    const res = await opts.provider.step({ system: opts.task, tools, messages, ...(opts.signal ? { signal: opts.signal } : {}) });
+    const res = await opts.provider.step({ system: task, tools, messages, ...(opts.signal ? { signal: opts.signal } : {}) });
     if (res.usage) add(tokens, res.usage);
     model = res.model ?? model;
     messages.push({ role: 'assistant', content: res.content, raw: res.raw });
@@ -117,6 +122,7 @@ export function reviewPrompt(d: Design, key: string, parts: string[], diagnostic
   const multi = multiBoard(d);
   const lines = [
     `<review_scope key="${key}">`,
+    ...(isDatasheetScope(key) ? [`Datasheet review of ${comps[0]!.refdes}: read its datasheet; the other parts are on its nets.`] : []),
     ...comps.map((c) => `${c.refdes}: ${c.part}${Object.keys(c.params).length ? ` ${JSON.stringify(c.params)}` : ''}${multi ? ` (on ${boardOfComp(c)})` : ''}`),
     ...(multi && new Set(comps.map(boardOfComp)).size > 1 ? ['This scope spans boards.'] : []),
     '</review_scope>',
@@ -139,9 +145,9 @@ export interface ReviewStaleOptions extends Omit<ReviewOptions, 'diagnostics'> {
   onRecord: (op: RecordReviewOp) => unknown;
 }
 
-/** The schematic scopes stale or missing in this design, in get_review_scopes order (also before its first review); datasheet scopes wait for A4c. */
+/** The scopes stale or missing in this design, schematic and datasheet, in get_review_scopes order (also before its first review). */
 export function staleScopes(design: Design): string[] {
-  return reviewScopes(design).filter((s) => !isDatasheetScope(s.key) && design.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
+  return reviewScopes(design).filter((s) => design.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
 }
 
 /**

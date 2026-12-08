@@ -78,6 +78,8 @@ A finding is refused when:
     fail, with their results); the result stored is the one the run got;
   - `picture`: the run was not shown that picture (same tool and input).
 - the message is empty or too long, or the same entities and message were reported already in this run;
+- its code does not fit the scope's kind: anything but `REV.DATASHEET` on a datasheet scope, `REV.DATASHEET`
+  on a schematic one (`INVALID_OP`);
 - it proposes a `constraint` and is not `REV.DATASHEET`, or the constraint cannot hold: a kind other than
   `near`, `b` not the scope's IC, `pin` not a pin of `b`, `a` with no pin on its net, `a` and `b` on two
   boards (`BOARD_INVALID`), `max_mm` outside (0, 50], no `datasheet` evidence on `b`.
@@ -178,11 +180,11 @@ A design with blocks is reviewed block by block; parts in no block and not guess
 scope, "Loose parts". A block that spans sheets is one scope (by title). A design without `description.blocks` is reviewed as one design scope until the agent
 describes blocks (the schematic guide already asks it to).
 
-Datasheet scopes come after the schematic ones. Until the datasheet reviewer's run is built (A4c part 2)
-they are listed, fingerprinted and recorded only: `get_review_scopes` lists them (`kind: 'datasheet'`, `part`
-by refdes, their record state) and `record_review` records them (`kind: 'datasheet'`, `scope: { part }`),
-while `staleScopes` (so the Review button, the gate and the coding agent's `review`), the Issues tab's lines
-and the eval leave them out, and `reviewScope` refuses them.
+Datasheet scopes come after the schematic ones, and are reviewed as they are: `staleScopes` (so the Review
+button, a line's ↻, the gate and the coding agent's `review`), the Issues tab's lines and the eval take them.
+The runner picks the code and the task text by the scope's kind: `REV.DATASHEET` and
+[review-datasheet](review-datasheet.md) (`get_guide review_datasheet`) for a `datasheet:` key, `REV.SCHEMATIC`
+and [review-schematic](review-schematic.md) for the others (`reviewCode`, `packages/kernel/src/review.ts`).
 
 A new query, `get_review_scopes`, lists each scope with its key, its `kind` (`schematic` or `datasheet`), its parts, its boards on a design of several, and its
 fingerprint, and whether its record is fresh (with its count of findings), stale or missing (`review`), with the record's `cost` when it has one. It is `reviewScopes`

@@ -37,10 +37,11 @@ import boardsGuide from '../../../../docs/design/boards.md?raw';
 import firmwareGuide from '../../../../docs/design/firmware.md?raw';
 import schematicGuide from '../../../../docs/design/schematic.md?raw';
 import reviewSchematicGuide from '../../../../docs/design/review-schematic.md?raw';
+import reviewDatasheetGuide from '../../../../docs/design/review-datasheet.md?raw';
 import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
-import { reviewBlocked, reviewEach } from './reviewlines.ts';
+import { reviewBlocked, reviewEach, scopeTitle } from './reviewlines.ts';
 import { FIRST_BOARD_NAME, type ImportSources, type QueryContext } from '@4k7/kernel';
 import { BoardClient, type BoardStage, type RouteProgress } from './boardClient.ts';
 import { IngestState } from './ingest.svelte.ts';
@@ -73,7 +74,8 @@ import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
-const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide };
+const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide, review_datasheet: reviewDatasheetGuide };
+const REVIEW_TASKS = { schematic: reviewSchematicGuide, datasheet: reviewDatasheetGuide };
 
 /** A tool's answer before the chat's label is put on it. */
 type ToolResult = Omit<ToolOutcome, 'label' | 'detail'>;
@@ -300,7 +302,7 @@ class AppState {
   async init() {
     this.settings = await loadSettings();
     this.apiKey = await loadApiKey(this.settings.api);
-    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.gatePort, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }), review: { design: () => this.kernel.draftDesign(), diagnostics: () => this.kernel.diagnostics(), task: reviewSchematicGuide, onRecord: (op) => this.recordReview(op) } });
+    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.gatePort, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }), review: { design: () => this.kernel.draftDesign(), diagnostics: () => this.kernel.diagnostics(), task: REVIEW_TASKS, onRecord: (op) => this.recordReview(op) } });
     this.settingsChannel?.addEventListener('message', (e: MessageEvent<{ type: string; accessKey?: string }>) => {
       if (e.data?.type === 'server-held' && e.data.accessKey) server.heldElsewhere(e.data.accessKey);
       else void this.reloadSettings();
@@ -1847,13 +1849,14 @@ class AppState {
         diagnostics: () => this.kernel.diagnostics(),
         provider: this.agent.provider,
         exec: (tool, input) => this.runTool(tool, input),
-        task: reviewSchematicGuide,
+        task: REVIEW_TASKS,
         ...(keys ? { keys } : {}),
         signal: stop.signal,
         onStart,
         onRecord: (op) => this.recordReview(op),
       });
-      if (r.dropped) this.flash(`Review stopped: ${r.dropped.replace(/^schematic:(block:)?/, '')} was not finished and is not recorded.`);
+      const gone = r.dropped ? this.k?.reviews.find((s) => s.key === r.dropped) : undefined;
+      if (r.dropped) this.flash(`Review stopped: ${gone ? scopeTitle(gone) : r.dropped} was not finished and is not recorded.`);
     } catch (e) {
       this.flash(`Review stopped: ${(e as Error).message}`);
     } finally {

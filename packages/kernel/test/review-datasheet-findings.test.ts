@@ -69,13 +69,38 @@ describe('a datasheet finding’s proposed constraint', () => {
     expect(out.ok ? undefined : out.refusal).toMatchObject({ code: 'CONSTRAINT_INVALID', message: expect.stringContaining("page of U1's datasheet") });
   });
 
-  it('refuses a constraint on REV.SCHEMATIC', () => {
-    expect(refusal(buck(), near, { code: 'REV.SCHEMATIC' })).toMatchObject({ code: 'CONSTRAINT_INVALID', message: expect.stringContaining('only a datasheet review') });
+  it('refuses a constraint on REV.SCHEMATIC (a schematic scope)', () => {
+    const k = buck();
+    const design = reviewScopes(k.draftDesign()).find((s) => s.key === 'schematic:design')!;
+    const r = checkFinding(k.draftDesign(), { ...finding, constraint: near }, { code: 'REV.SCHEMATIC', scope: design, seen, reported: [] });
+    expect(r.ok ? undefined : r.refusal).toMatchObject({ code: 'CONSTRAINT_INVALID', message: expect.stringContaining('only a datasheet review') });
   });
 
   it('refuses a proposal across boards, as constrain does', () => {
     const k = ok(twoBoards(), [{ op: 'assign_board', board: 'LED board', refs: ['C1'] }]);
     expect(refusal(k, near)).toMatchObject({ code: 'BOARD_INVALID', message: expect.stringContaining('C1 is on board "LED board"') });
+  });
+});
+
+describe('the code fits the scope', () => {
+  it('refuses REV.SCHEMATIC on a datasheet scope', () => {
+    expect(refusal(buck(), undefined, { code: 'REV.SCHEMATIC' })).toMatchObject({ code: 'INVALID_OP', message: 'REV.SCHEMATIC does not fit this scope: it is the datasheet review of U1, whose findings are REV.DATASHEET.' });
+  });
+
+  it('refuses REV.DATASHEET on a schematic scope', () => {
+    const k = buck();
+    const design = reviewScopes(k.draftDesign()).find((s) => s.key === 'schematic:design')!;
+    const r = checkFinding(k.draftDesign(), { ...finding, constraint: undefined }, { code: 'REV.DATASHEET', scope: design, seen, reported: [] });
+    expect(r.ok ? undefined : r.refusal).toMatchObject({ code: 'INVALID_OP', message: expect.stringContaining('REV.DATASHEET does not fit this scope') });
+  });
+
+  it('record_review refuses a finding whose code does not fit its scope, either way', () => {
+    const k = buck();
+    expect(tx(k, [record(k, [{ ...finding, code: 'REV.SCHEMATIC', constraint: undefined }])]).rejection).toMatchObject({ code: 'INVALID_OP', message: expect.stringContaining('Finding 1: REV.SCHEMATIC does not fit this scope') });
+    const design = reviewScopes(k.draftDesign()).find((s) => s.key === 'schematic:design')!;
+    const r = tx(k, [{ op: 'record_review', scope: design.key, fingerprint: design.fingerprint, findings: [{ ...finding, constraint: undefined }] } as EditOp]);
+    expect(r.rejection).toMatchObject({ code: 'INVALID_OP', message: expect.stringContaining('Finding 1: REV.DATASHEET does not fit this scope') });
+    expect(k.committedDesign().reviews).toBeUndefined();
   });
 });
 

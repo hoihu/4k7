@@ -13,7 +13,9 @@ import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 // run of the harness for one scope, its token in McpMode 'review', and records the scope when it ends.
 
 const FAKE = fileURLToPath(new URL(process.platform === 'win32' ? './fake-claude.cmd' : './fake-claude.mjs', import.meta.url));
-const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASK = doc('review-schematic');
+const DATASHEET_TASK = doc('review-datasheet');
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
@@ -42,7 +44,7 @@ async function setup() {
   const { ws, events } = await connectTab(port, cleanups, {
     answer: (m) => {
       if (m.tool === 'design_query') {
-        const out = k.query(m.input as never, { guides: { review_schematic: TASK } });
+        const out = k.query(m.input as never, { guides: { review_schematic: TASK, review_datasheet: DATASHEET_TASK } });
         return typeof out === 'string' ? out : { text: JSON.stringify(out), isError: !!(out && typeof out === 'object' && 'error' in out) };
       }
       if (m.tool === 'design_edit') {
@@ -109,6 +111,16 @@ describe('a review through the chat coding agent', () => {
     expect((await ended).at(-1)).toMatchObject({ kind: 'done', ok: false, error: 'Stopped.' });
     expect(k.draftDesign().reviews).toBeUndefined();
   }, 10_000);
+
+  it("reviews a datasheet scope with the datasheet reviewer's task and records it as kind datasheet", async () => {
+    const { k, review } = await setup();
+    const key = (k.query({ op: 'get_review_scopes' }) as { scopes: { key: string; kind: string }[] }).scopes.find((s) => s.kind === 'datasheet')!.key;
+    const es = await review('d1', key);
+    expect(es.at(-1)).toMatchObject({ kind: 'done', ok: true });
+    expect(reply(es).flags.appended).toMatch(/^You review one IC against its datasheet/);
+    expect(reply(es).flags.prompt).toContain('Datasheet review of U1');
+    expect(k.draftDesign().reviews![key]).toMatchObject({ kind: 'datasheet', cost: { engine: 'chat' } });
+  });
 
   it('says so for a scope that does not exist', async () => {
     const { review } = await setup();

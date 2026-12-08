@@ -116,7 +116,8 @@ export function cleanFindings(faults: SeededFault[]): { base: string; codes: str
   return [...bases.values()].map((f) => ({ base: baseName(f), codes: findings(solvedBase(f.base, f.layout)).map(named) }));
 }
 
-const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASK = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
 
 /** Reviews the scopes that are stale or missing (all, on the clean original) and records them in one transaction. */
 async function review(kernel: Kernel, reviewer: Reviewer, base: string, fault?: string): Promise<{ ops: RecordReviewOp[]; tokens: number | null; ms: number }> {

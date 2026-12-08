@@ -13,7 +13,7 @@ export { registerArtwork, unregisterArtwork, listArtwork, findArtwork } from './
 export { pathFigures } from './outline.ts';
 export { traceBitmap } from './trace.ts';
 export { resolveScope, measure as measureScope } from './scope.ts';
-export { checkFinding, isDatasheetScope, reviewScopes, type FindingCheck, type ReviewScope, type ReviewScopeEntry, type ReviewSeen } from './review.ts';
+export { checkFinding, isDatasheetScope, reviewCode, reviewScopes, type FindingCheck, type ReviewScope, type ReviewScopeEntry, type ReviewSeen } from './review.ts';
 export type { RouteProgress } from './router.ts';
 export type { HelperHooks } from './copperops.ts';
 export type { ImportSources } from './importops.ts';

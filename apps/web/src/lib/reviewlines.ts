@@ -13,10 +13,12 @@ export interface ReviewLine {
 
 type Scope = KernelState['reviews'][number];
 
-function title(s: Scope): string {
+/** A scope's name as its line shows it ("Power in", "U1 datasheet"). */
+export function scopeTitle(s: Scope): string {
   if ('block' in s && s.block) return s.block;
   if ('mate' in s && s.mate) return `Mate ${s.parts.join(' – ')}`;
   if ('loose' in s && s.loose) return 'Loose parts';
+  if (s.kind === 'datasheet' && 'part' in s) return `${s.part} datasheet`;
   return 'Whole design';
 }
 
@@ -30,12 +32,11 @@ function cost(c: Scope['cost']): string {
 
 /** The lines for the scopes of KernelState.reviews (empty while the design has no review record). */
 export function reviewLines(scopes: KernelState['reviews']): ReviewLine[] {
-  // datasheet scopes are listed by get_review_scopes but nothing reviews them yet (datasheet-reviewer.md, A4c)
-  return scopes.filter((s) => s.kind !== 'datasheet').map((s) => {
+  return scopes.map((s) => {
     const state = s.review as ReviewLine['state'];
     const n = s.findings ?? 0;
     const what = state === 'missing' ? 'not reviewed' : state === 'stale' ? 'not reviewed since it changed' : `reviewed, ${n === 0 ? 'nothing found' : n === 1 ? '1 finding' : `${n} findings`}`;
-    return { key: s.key, text: `${title(s)}: ${what}${cost(s.cost)}`, state, ...(s.boards ? { boards: s.boards } : {}) };
+    return { key: s.key, text: `${scopeTitle(s)}: ${what}${cost(s.cost)}`, state, ...(s.boards ? { boards: s.boards } : {}) };
   });
 }
 

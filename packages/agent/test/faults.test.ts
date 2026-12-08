@@ -81,15 +81,16 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
     const picked = faults.filter((f) => f.id === 'decoupling-missing' || f.id === 'led-net-typo');
     const { scores, clean } = await reviewFaults(picked, reviewer);
     expect(runs).toEqual([
-      'clean:rs485-isolated.json|schematic:block:UART in and isolated transceiver', 'clean:rs485-isolated.json|schematic:block:Bus side',
-      'decoupling-missing|schematic:block:UART in and isolated transceiver',
+      'clean:rs485-isolated.json|schematic:block:UART in and isolated transceiver', 'clean:rs485-isolated.json|schematic:block:Bus side', 'clean:rs485-isolated.json|datasheet:part:c_3',
+      // the datasheet scope of its IC is reviewed too, and again after planting: its fingerprint changed
+      'decoupling-missing|schematic:block:UART in and isolated transceiver', 'decoupling-missing|datasheet:part:c_3',
       'clean:two-board-stack.json|schematic:block:USB-C 5 V in and 3.3 V', 'clean:two-board-stack.json|schematic:block:MCU and stack header', 'clean:two-board-stack.json|schematic:block:LEDs and button', 'clean:two-board-stack.json|schematic:mate:m_v',
       // the 5 V block is on neither side of the typo: its record stays fresh
       'led-net-typo|schematic:block:MCU and stack header', 'led-net-typo|schematic:block:LEDs and button', 'led-net-typo|schematic:mate:m_v',
     ]);
-    expect(clean).toMatchObject([{ base: 'rs485-isolated.json', findings: ['REV.SCHEMATIC R2'], scopes: 2, tokens: 4400 }, { base: 'two-board-stack.json', findings: [], scopes: 4, tokens: 4400 }]);
+    expect(clean).toMatchObject([{ base: 'rs485-isolated.json', findings: ['REV.SCHEMATIC R2'], scopes: 3, tokens: 5500 }, { base: 'two-board-stack.json', findings: [], scopes: 4, tokens: 4400 }]);
     expect(scores.map((s) => [s.id, s.check, s.reviewer])).toEqual([['decoupling-missing', 'found', 'missed'], ['led-net-typo', 'found', 'found']]);
-    expect(scores[0]!.review).toMatchObject({ scopes: 1, findings: ['REV.SCHEMATIC U1'], tokens: 3300 });
+    expect(scores[0]!.review).toMatchObject({ scopes: 2, findings: ['REV.SCHEMATIC U1'], tokens: 4400 });
     expect(scores[1]!.review).toMatchObject({ scopes: 3, findings: ['REV.SCHEMATIC net:LED_1,R4.1'], tokens: 5500 });
     expect(scores[1]!.new_codes).not.toContain('REV.SCHEMATIC'); // the check column counts checks only
 
@@ -99,6 +100,6 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
     expect(table).toContain('reviewer findings on the clean originals: 1');
     expect(table).toContain('rs485-isolated.json: REV.SCHEMATIC R2');
     expect(table).toMatch(/led-net-typo: 3 scopes, 5\.5k tokens, [\d.]+ s: REV.SCHEMATIC net:LED_1,R4.1/);
-    expect(table).toMatch(/reviews: 10 scopes, 17\.6k tokens, [\d.]+ s in total/);
+    expect(table).toMatch(/reviews: 12 scopes, 19\.8k tokens, [\d.]+ s in total/);
   });
 });
