@@ -4,6 +4,9 @@
  * path strings they draw with.
  */
 
+import type { Box } from './viewMemory.ts';
+export type { Box };
+
 /** How far the pointer goes (screen pixels) before a press is a drag and no longer a click: the same at any zoom. */
 export const DRAG_PX = 3;
 
@@ -13,13 +16,6 @@ export const pastDrag = (from: { x: number; y: number }, e: At) => Math.abs(e.cl
 
 /** A key for the canvas, not a shortcut of the browser's (⌘R reloads) or a character being composed. */
 export const plainKey = (e: KeyboardEvent) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing;
-
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 
 /** A pan under way (the canvas keeps what else it needs to know about the press with it). */
 export interface Pan {

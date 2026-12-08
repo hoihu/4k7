@@ -1,6 +1,7 @@
 <script lang="ts">
   import { boardPolygon, type BoardView, type PanelSide, type PanelTab, type PanelView } from '@4k7/schema';
   import { Dropped, SvgView, linePath as path, pastDrag, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
+  import { ViewTracker, type ViewMemory } from '../viewMemory.ts';
 
   /**
    * The fabrication panel (mm, top view): the frame and the copies, the milled channels between
@@ -11,8 +12,12 @@
     board: BoardView;
     /** The panel's new tab list (set_panel tabs). Says whether the edit went through. */
     ontabs?: (tabs: PanelTab[]) => Promise<boolean>;
+    /** Shared view memory so switching away from the panel and back keeps the last pan and zoom. */
+    views?: ViewMemory;
+    /** Key in `views` for the current panel (includes project epoch). */
+    viewKey?: string;
   }
-  let { board, ontabs }: Props = $props();
+  let { board, ontabs, views, viewKey = '' }: Props = $props();
 
   const panel = $derived(board.panel!);
   const s = $derived(panel.settings);
@@ -24,14 +29,25 @@
   const outline = $derived(polyPath(poly));
 
   /* view: fitted to the panel, wheel zooms, drag pans */
-  const view = new SvgView({ x: -5, y: -5, w: 100, h: 80 }, 2, 3000);
-  let fitted = '';
-  $effect(() => {
-    const key = `${panel.w}x${panel.h}`;
-    if (key === fitted) return;
-    fitted = key;
+  const tracker = new ViewTracker();
+  const view = new SvgView({ x: -5, y: -5, w: 100, h: 80 }, 2, 3000, () => {
+    if (view.userMoved) tracker.remember(view.vb, views);
+  });
+  function fitBox() {
     const m = Math.max(panel.w, panel.h) * 0.06 + 2;
-    view.vb = { x: -m, y: -m, w: panel.w + 2 * m, h: panel.h + 2 * m };
+    return { x: -m, y: -m, w: panel.w + 2 * m, h: panel.h + 2 * m };
+  }
+  $effect.pre(() => {
+    const r = tracker.sync(viewKey || 'panel', `${panel.w}x${panel.h}`, fitBox, view.userMoved, views);
+    if (r.kind === 'restore') {
+      view.vb = r.vb;
+      view.userMoved = true;
+    } else if (r.kind === 'fit') {
+      view.vb = r.vb;
+      view.userMoved = false;
+    } else if (r.kind === 'reset') {
+      view.userMoved = false;
+    }
   });
 
   /* where the board edge is along a line across a side (board coordinates) */

@@ -4,11 +4,16 @@
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { currentLayer } from '../currentMap.ts';
   import type { TopView } from '../three-body.ts';
+  import { ViewTracker, type ViewMemory } from '../viewMemory.ts';
 
   /** 2D board view (mm, top view): outline, pads, tracks, vias, silkscreen, ratsnest, dimensions. */
   interface Props {
     board: BoardView | null;
     show: Record<string, boolean>;
+    /** Shared view memory so switching away from Layout and back keeps the last pan and zoom. */
+    views?: ViewMemory;
+    /** Key in `views` for the current board (includes project epoch). */
+    viewKey?: string;
     selection?: string[];
     hotNet?: string | null;
     marker?: { x: number; y: number } | null;
@@ -24,7 +29,7 @@
     /** A silkscreen graphic dragged by dx, dy (mm). Says whether the edit went through. */
     ongraphic?: (id: string, dx: number, dy: number) => Promise<boolean>;
   }
-  let { board, show, selection = [], hotNet = null, marker = null, onselect, onclear, onhovernet, onplace, onlock, onflip, ongraphic }: Props = $props();
+  let { board, show, views, viewKey = '', selection = [], hotNet = null, marker = null, onselect, onclear, onhovernet, onplace, onlock, onflip, ongraphic }: Props = $props();
 
   /* dragging a silkscreen graphic: like a part, it stays where it was dropped until the board shows it there */
   let gfxDrag = $state<{ id: string; at: { x: number; y: number }; sx: number; sy: number; dx: number; dy: number; moved: boolean } | null>(null);
@@ -82,6 +87,7 @@
   });
   const offset = (ref: string) => (partDrag?.ref === ref ? partDrag : dropped.value?.ref === ref && stillAtOld(ref) ? dropped.value : null);
 
+  const tracker = new ViewTracker();
   const view = new SvgView({ x: -2, y: -2, w: 40, h: 30 }, 2, 2000, viewMoved);
   let cw = $state(0);
   let ch = $state(0);
@@ -92,7 +98,6 @@
   const markTitle = (p: BoardView['parts'][number]) =>
     `${p.locked ? `Locked here${p.by === 'agent' ? ' by the agent' : ''}` : p.by === 'agent' ? 'Placed by the agent' : 'Your placement'}${!p.locked && p.intent?.anchor ? `, kept relative to ${p.intent.anchor}` : ''}`;
   const centreOf = (ref: string) => board?.parts.find((x) => x.refdes === ref);
-  let fittedFor = '';
   /**
    * Zooming or panning: pours are drawn from their cells instead of their exact (masked) shape
    * until the view rests. A mask is drawn again on every frame, which WebKit (Safari) makes slow.
@@ -100,19 +105,31 @@
   let moving = $state(false);
   let movingTimer: ReturnType<typeof setTimeout> | undefined;
   function viewMoved() {
+    if (view.userMoved) tracker.remember(view.vb, views);
     moving = true;
     clearTimeout(movingTimer);
     movingTimer = setTimeout(() => (moving = false), 150);
   }
 
-  $effect(() => {
-    if (!board) return;
-    const key = `${board.outline.w}x${board.outline.h}`;
-    if (key !== fittedFor && !view.userMoved) {
-      fittedFor = key;
-      // room around the board for the dimensions (shown or not, so turning them on does not move the view)
-      const m = Math.max(Math.max(board.outline.w, board.outline.h) * 0.08 + 2, (dimensions?.extent ?? 0) + 1);
-      view.vb = { x: -m, y: -m, w: board.outline.w + 2 * m, h: board.outline.h + 2 * m };
+  function fitBox() {
+    const b = board!;
+    // room around the board for the dimensions (shown or not, so turning them on does not move the view)
+    const m = Math.max(Math.max(b.outline.w, b.outline.h) * 0.08 + 2, (dimensions?.extent ?? 0) + 1);
+    return { x: -m, y: -m, w: b.outline.w + 2 * m, h: b.outline.h + 2 * m };
+  }
+
+  $effect.pre(() => {
+    const subject = viewKey || (board ? 'board' : '');
+    const fitKey = board ? `${board.outline.w}x${board.outline.h}` : '';
+    const r = tracker.sync(subject, fitKey, fitBox, view.userMoved, views);
+    if (r.kind === 'restore') {
+      view.vb = r.vb;
+      view.userMoved = true;
+    } else if (r.kind === 'fit') {
+      view.vb = r.vb;
+      view.userMoved = false;
+    } else if (r.kind === 'reset') {
+      view.userMoved = false;
     }
   });
 
@@ -133,6 +150,7 @@
     const aspect = view.aspect();
     view.vb = { x: v.cx - (v.visH * aspect) / 2, y: v.cy - v.visH / 2, w: v.visH * aspect, h: v.visH };
     view.userMoved = true;
+    tracker.remember(view.vb, views);
   }
 
   /** Bottom-side parts are drawn first, so the top side lies over them. */

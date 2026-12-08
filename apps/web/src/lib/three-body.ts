@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { boardBodies, type Body3D } from '@4k7/parts';
 import { enclosureFacts } from '@4k7/fab';
 import { boardPolygon, cutoutPolygon, type BoardPlace, type BoardView } from '@4k7/schema';
+import type { CameraPose } from './viewMemory.ts';
 
 export type ViewPreset = 'iso' | 'isoBelow' | 'top' | 'bottom' | 'front';
 
@@ -45,6 +46,10 @@ export interface BoardViewer {
   /** Every board of the design where the assembly puts it (docs/design/multi-board.md §6). */
   setAssembly(boards: { board: BoardView; bodies: Map<string, Body3D>; at: BoardPlace }[], opts?: { mating?: boolean }): void;
   view(preset: ViewPreset): void;
+  /** Current camera target and position (to restore after switching views). */
+  getPose(): CameraPose;
+  /** Restore a saved camera target and position. */
+  setPose(pose: CameraPose): void;
   /** Start exactly at this top-down view (the 2D view's), then fly into the 3D view. */
   flyFromTop(from: TopView): void;
   /** Fly back to straight above the current point; resolves with that top-down view. */
@@ -85,7 +90,7 @@ export type Res = ReturnType<typeof resources>;
 export const clippingAt = (planes: THREE.Plane[]) => planes.map((p) => new THREE.Plane(p.normal, p.constant - 0.01));
 
 /** A viewer core: renderer, lights, camera and orbit controls around one content group. */
-export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: number; background?: number } = {}) {
+export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: number; background?: number; onChange?: () => void } = {}) {
   // (the stencil: the faces a section cuts, enclosure3d.ts)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(opts.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2));
@@ -109,6 +114,7 @@ export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: numbe
   controls.maxPolarAngle = Math.PI * 0.95;
   /** Drawn after the content, unlit and never cut by the clipping planes (a section's frame). */
   const overlay = new THREE.Scene();
+  let flight = 0;
   const render = () => {
     renderer.render(scene, camera);
     if (!overlay.children.some((o) => o.visible)) return;
@@ -119,7 +125,11 @@ export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: numbe
     renderer.autoClear = true;
     renderer.clippingPlanes = planes;
   };
-  controls.addEventListener('change', render);
+  const onChange = () => {
+    render();
+    if (!flight) opts.onChange?.();
+  };
+  controls.addEventListener('change', onChange);
   const res = resources();
   let group = new THREE.Group();
   scene.add(group);
@@ -164,7 +174,6 @@ export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: numbe
    * Camera flights: target, distance and the angles around the target are eased from one pose to
    * the other (so the camera swings round the board instead of cutting through it).
    */
-  let flight = 0;
   function stopFlight() {
     if (flight) cancelAnimationFrame(flight);
     flight = 0;
@@ -273,9 +282,19 @@ export function viewerCore(canvas: HTMLCanvasElement, opts: { pixelRatio?: numbe
       stopFlight();
       place({ target, position });
     },
+    getPose(): CameraPose {
+      return {
+        target: [controls.target.x, controls.target.y, controls.target.z],
+        position: [camera.position.x, camera.position.y, camera.position.z],
+      };
+    },
+    setPose(p: CameraPose) {
+      stopFlight();
+      place({ target: new THREE.Vector3(...p.target), position: new THREE.Vector3(...p.position) });
+    },
     dispose() {
       stopFlight();
-      controls.removeEventListener('change', render);
+      controls.removeEventListener('change', onChange);
       controls.dispose();
       disposeGroup(group);
       for (const v of Object.values(res)) (v as { dispose(): void }).dispose();
@@ -787,8 +806,8 @@ function matingMarks(b: BoardView): THREE.Group {
   return g;
 }
 
-export function createBoardViewer(canvas: HTMLCanvasElement): BoardViewer {
-  const core = viewerCore(canvas);
+export function createBoardViewer(canvas: HTMLCanvasElement, onChange?: () => void): BoardViewer {
+  const core = viewerCore(canvas, onChange ? { onChange } : {});
   let size = '';
   return {
     setBoard(board, bodies, opts = {}) {
@@ -805,6 +824,8 @@ export function createBoardViewer(canvas: HTMLCanvasElement): BoardViewer {
       size = key;
     },
     view: core.view,
+    getPose: core.getPose,
+    setPose: core.setPose,
     flyFromTop: core.flyFromTop,
     flyToTop: core.flyToTop,
     resize: core.resize,

@@ -3,9 +3,14 @@
   import { PAGE, type LabelView, type PageView, type PaperId, type PinView, type Prim, type Rect, type SheetView, type SymbolView } from '@4k7/schema';
   import { Dropped, SvgView, pastDrag, plainKey, type Pan } from '../canvas.svelte.ts';
   import { schematicThemeStyle } from '../schematicThemes.ts';
+  import { ViewTracker, type ViewMemory } from '../viewMemory.ts';
 
   interface Props {
     sheet: SheetView | undefined;
+    /** Shared view memory so switching away from Schematic and back keeps the last pan and zoom. */
+    views?: ViewMemory;
+    /** Key in `views` for the current sheet (includes project epoch). */
+    viewKey?: string;
     /** For the title block of each page. */
     designName?: string;
     /** Pages in the whole design (the "of N" in the title block); defaults to this sheet's count. */
@@ -55,36 +60,49 @@
   type Dir = 'left' | 'right' | 'up' | 'down';
   type Spot = { page: number; x: number; y: number };
 
-  let { sheet, designName, pageCount, paper = 'A4', overlays = {}, hot = null, showDiff = true, selection = [], selectedNet = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
+  let { sheet, views, viewKey = '', designName, pageCount, paper = 'A4', overlays = {}, hot = null, showDiff = true, selection = [], selectedNet = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
 
   /** A dragged name or value moves in whole steps of this, finer than the wires' grid so it fits between them. */
   const TEXT_STEP = 25;
   const canEdit = $derived(editable && !compact);
   const themeStyle = $derived(schematicThemeStyle(theme));
 
-  const view = new SvgView({ x: 0, y: 0, w: 1000, h: 1000 }, 300, 200000, updateZoom);
-  let fittedFor = '';
+  const tracker = new ViewTracker();
+  const view = new SvgView({ x: 0, y: 0, w: 1000, h: 1000 }, 300, 200000, onViewMove);
   let zoomPct = $state(100);
 
-  function fit() {
-    if (!sheet) return;
-    const b = sheet.bbox;
-    view.vb = { x: b.w < 2000 ? b.x - (2000 - b.w) / 2 : b.x, y: b.h < 1400 ? b.y - (1400 - b.h) / 2 : b.y, w: Math.max(b.w, 2000), h: Math.max(b.h, 1400) };
-    updateZoom();
+  const fitKey = () => (sheet ? `${sheet.bbox.x},${sheet.bbox.y},${sheet.bbox.w},${sheet.bbox.h}` : '');
+
+  function fitBox() {
+    const b = sheet!.bbox;
+    return { x: b.w < 2000 ? b.x - (2000 - b.w) / 2 : b.x, y: b.h < 1400 ? b.y - (1400 - b.h) / 2 : b.y, w: Math.max(b.w, 2000), h: Math.max(b.h, 1400) };
   }
 
-  /** Follow the design as it grows until the user pans or zooms; switching sheets always refits. */
-  let lastSheet = '';
-  $effect(() => {
-    const key = sheet ? `${sheet.id}:${sheet.bbox.x},${sheet.bbox.y},${sheet.bbox.w},${sheet.bbox.h}` : '';
-    if (sheet && sheet.id !== lastSheet) {
-      lastSheet = sheet.id;
+  function resetFit() {
+    if (!sheet) return;
+    view.userMoved = false;
+    tracker.refit(fitKey(), views);
+    view.vb = fitBox();
+  }
+
+  /** Follow the design as it grows until the user pans or zooms; keep each sheet's last position across view or sheet switches. */
+  $effect.pre(() => {
+    const subject = viewKey || (sheet?.id ?? '');
+    const r = tracker.sync(subject, fitKey(), fitBox, view.userMoved, views);
+    if (r.kind === 'restore') {
+      view.vb = r.vb;
+      view.userMoved = true;
+    } else if (r.kind === 'fit') {
+      view.vb = r.vb;
+      view.userMoved = false;
+    } else if (r.kind === 'reset') {
       view.userMoved = false;
     }
-    if (key !== fittedFor && !view.userMoved) {
-      fittedFor = key;
-      fit();
-    }
+  });
+
+  $effect(() => {
+    void [view.svg, view.vb, sheet];
+    updateZoom();
   });
 
   /** The area on screen, in sheet coordinates. */
@@ -93,9 +111,15 @@
     return r && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
   }
 
+  function onViewMove() {
+    if (view.userMoved) tracker.remember(view.vb, views);
+    updateZoom();
+  }
+
   function updateZoom() {
     if (!view.svg || !sheet) return;
     const r = view.svg.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
     const scale = Math.min(r.width / view.vb.w, r.height / view.vb.h);
     zoomPct = Math.round(scale * 1000); // 100% = 1 px per mil × 10
   }
@@ -644,7 +668,7 @@
   {/if}
 </svg>
 {#if !compact}
-  <div class="zoom mono">{zoomPct}% <button class="ib" onclick={() => { view.userMoved = false; fit(); }} title="Fit to view">⤢</button></div>
+  <div class="zoom mono">{zoomPct}% <button class="ib" onclick={resetFit} title="Fit to view">⤢</button></div>
 {/if}
 
 <style>
