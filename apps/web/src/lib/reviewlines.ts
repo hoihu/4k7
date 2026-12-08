@@ -1,4 +1,6 @@
 import type { KernelState } from '@4k7/kernel';
+import type { Design } from '@4k7/schema';
+import { staleScopes } from '@4k7/agent';
 
 /** One line of the Issues tab per review scope, with what its run cost. See docs/design/ui.md and reviewers.md §5. */
 export interface ReviewLine {
@@ -45,11 +47,12 @@ export function reviewBlocked(provider: 'api' | 'agent', apiProblem: string | nu
 /**
  * Reviews scopes one after another, each by one run of the chat's coding agent on the server, which records it
  * (`run` resolves with the run's end). On abort the rest are not started and the scope then running is dropped:
- * the server records nothing for a run it stopped. As reviewStale does on an API.
+ * the server records nothing for a run it stopped. As reviewStale does on an API, and without `keys` on the same
+ * scopes: those stale or missing in the design (staleScopes), also before its first review.
  */
-export async function reviewEach(keys: string[], run: (key: string) => Promise<{ ok: boolean; error?: string }>, signal: AbortSignal, onStart?: (key: string) => void): Promise<{ recorded: string[]; dropped?: string }> {
+export async function reviewEach(keys: string[] | undefined, design: () => Design | Promise<Design>, run: (key: string) => Promise<{ ok: boolean; error?: string }>, signal: AbortSignal, onStart?: (key: string) => void): Promise<{ recorded: string[]; dropped?: string }> {
   const recorded: string[] = [];
-  for (const key of keys) {
+  for (const key of keys ?? staleScopes(await design())) {
     if (signal.aborted) break;
     onStart?.(key);
     const done = await run(key);

@@ -1840,9 +1840,8 @@ class AppState {
     const stop = (this.reviewStop = new AbortController());
     this.reviewing = '';
     try {
-      const stale = () => (this.k?.reviews ?? []).filter((s) => s.review !== 'fresh').map((s) => s.key);
       const onStart = (key: string) => (this.reviewing = key);
-      const r = this.settings.provider === 'agent' ? await reviewEach(keys ?? stale(), (key) => this.reviewByAgent(key, stop.signal), stop.signal, onStart) : await reviewStale({
+      const r = this.settings.provider === 'agent' ? await reviewEach(keys, () => this.kernel.draftDesign(), (key) => this.reviewByAgent(key, stop.signal), stop.signal, onStart) : await reviewStale({
         design: () => this.kernel.draftDesign(),
         diagnostics: () => this.kernel.diagnostics(),
         provider: this.agent.provider,

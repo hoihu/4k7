@@ -138,13 +138,18 @@ export interface ReviewStaleOptions extends Omit<ReviewOptions, 'diagnostics'> {
   onRecord: (op: RecordReviewOp) => unknown;
 }
 
+/** The scopes stale or missing in this design, in get_review_scopes order (also before its first review). */
+export function staleScopes(design: Design): string[] {
+  return reviewScopes(design).filter((s) => design.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
+}
+
 /**
  * Reviews scopes one after another (docs/design/reviewers.md §5, "On request"). On abort the rest are
  * not started and the scope then running is dropped: a run cut short is not recorded as reviewed.
  */
 export async function reviewStale(opts: ReviewStaleOptions): Promise<{ recorded: string[]; dropped?: string }> {
   const first = await opts.design();
-  const keys = opts.keys ?? reviewScopes(first).filter((s) => first.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
+  const keys = opts.keys ?? staleScopes(first);
   const recorded: string[] = [];
   for (const key of keys) {
     if (opts.signal?.aborted) break;

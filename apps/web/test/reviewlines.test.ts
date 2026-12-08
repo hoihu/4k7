@@ -66,9 +66,31 @@ describe('the Review button', () => {
       if (key === 'b') stop.abort(); // the user stops while b runs: the server answers Stopped.
       return key === 'b' ? { ok: false, error: 'Stopped.' } : { ok: true };
     };
-    expect(await reviewEach(['a', 'b', 'c'], run, stop.signal)).toEqual({ recorded: ['a'], dropped: 'b' });
+    const design = () => twoBoards().draftDesign();
+    expect(await reviewEach(['a', 'b', 'c'], design, run, stop.signal)).toEqual({ recorded: ['a'], dropped: 'b' });
     expect(started).toEqual(['a', 'b']);
-    await expect(reviewEach(['a'], async () => ({ ok: false, error: 'Claude Code exited (1)' }), new AbortController().signal)).rejects.toThrow('Claude Code exited (1)');
+    await expect(reviewEach(['a'], design, async () => ({ ok: false, error: 'Claude Code exited (1)' }), new AbortController().signal)).rejects.toThrow('Claude Code exited (1)');
+  });
+
+  it('through the coding agent before the first review: one review message per missing scope, as on an API', async () => {
+    const k = twoBoards();
+    expect(k.state().reviews).toEqual([]); // no stored review yet: the tab's lines are empty
+    const want = reviewScopes(k.draftDesign()).map((s) => s.key);
+    expect(want.length).toBeGreaterThan(0);
+    // A fake server: each review message ends its run a tick later; none may overlap.
+    const sent: { scope: string }[] = [];
+    let running = 0;
+    const sendReview = (msg: { scope: string }, on: (e: { kind: 'done'; ok: boolean }) => void) => {
+      expect(running).toBe(0);
+      running++;
+      sent.push(msg);
+      setTimeout(() => (running--, on({ kind: 'done', ok: true })), 1);
+      return true;
+    };
+    const run = (scope: string) => new Promise<{ ok: boolean }>((resolve) => sendReview({ scope }, resolve));
+    const r = await reviewEach(undefined, () => k.draftDesign(), run, new AbortController().signal);
+    expect(sent).toEqual(want.map((scope) => ({ scope })));
+    expect(r).toEqual({ recorded: want });
   });
 
   it('reviews the scopes not reviewed, and each line shows its findings, tokens and time (two boards)', async () => {
