@@ -319,5 +319,13 @@
     ],
     "at": ["SW1"],
     "expect": { "codes": [], "result": "missed", "why": "A switch between a net and a rail is a valid circuit, and no check knows that BTN is read with a pull-up on the other board.", "reviewer": "found" }
+  },
+  {
+    "id": "input-cap-far",
+    "base": "buck-12v.json",
+    "description": "The TPS54331's input capacitor C1 (on +12V with U1.VIN) was moved 15 mm from U1 to make room; its datasheet asks for it right at VIN, so the switching current runs a long loop.",
+    "plant": [{ "op": "place", "ref": "C1", "x_mm": 13.8, "y_mm": 26.7 }],
+    "at": ["C1"],
+    "expect": { "codes": [], "result": "missed", "why": "Nothing in the design says how close C1 must be to U1.VIN: the distance is in the datasheet's layout guidelines, and no near constraint holds it until a datasheet review proposes one." }
   }
 ]

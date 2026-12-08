@@ -6,7 +6,7 @@
 import type { Component, Constraint, Design, Diagnostic, ExplainAnswer, ExplainConstraintAnswer, ExplainNetAnswer, ExplainValueAnswer, HistoryEntry, Net, SpecAnswer } from '@4k7/schema';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
 import { describeConstraint, sameValue } from './netops.ts';
-import { cardOf, netMembers, valueOf } from './doc.ts';
+import { cardOf, datasheetPage, netMembers, valueOf } from './doc.ts';
 import { matePairs, pinLabel } from './mates.ts';
 import { entityTarget, partsCounted, type SpecFacts } from './spec.ts';
 
@@ -343,7 +343,7 @@ export function explainConstraint(d: Design, k: Constraint, commits: Commit[], s
     .map((c) => d.components[c])
     .filter((c): c is Component => !!c)
     .map((c) => ({ ref: c.refdes, ...(multi ? { board: boardName(boardOf(d, c)) } : {}) }));
-  const pins = k.kind === 'belongs' && k.b && k.key ? [pinText(d, k.b, k.key)] : [];
+  const pins = (k.kind === 'belongs' || k.kind === 'near') && k.b && k.key ? [pinText(d, k.b, k.key)] : [];
   // the nets its words name, as explainNet finds the ledger entries naming a net
   const members = netMembers(d);
   const nets = Object.values(d.nets)
@@ -370,7 +370,7 @@ export function explainConstraint(d: Design, k: Constraint, commits: Commit[], s
   const notRecorded = [
     !history.some((h) => h.change === 'added') && `no accepted changeset in this session's history added ${id} (the history starts when the project is opened)`,
     k.source.quote === undefined && `no quote: the words ${id} comes from are not recorded`,
-    'no datasheet page or spec item is recorded as its source (a ledger entry records who set it and their words)',
+    !k.source.datasheet && 'no datasheet page or spec item is recorded as its source (a ledger entry records who set it and their words)',
     !parts.length && `${id} is on no part`,
     !nets.length && `no net is named by ${id}`,
     !items.length && `no spec item names or verifies ${id}${d.spec ? '' : ' (the design has no spec)'}`,
@@ -387,6 +387,7 @@ export function explainConstraint(d: Design, k: Constraint, commits: Commit[], s
     ...(k.maxMm !== undefined ? { max_mm: k.maxMm } : {}),
     by: k.source.type,
     ...(k.source.quote !== undefined ? { quote: k.source.quote } : {}),
+    ...(k.source.datasheet ? { datasheet: datasheetPage(d, k) } : {}),
     history,
     parts,
     pins,

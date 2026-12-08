@@ -35,16 +35,18 @@ function scripted() {
 describe('seeded faults (docs/design/seeded-faults.md)', () => {
   const faults = loadFaults();
 
-  it('has twenty-five faults, six on a laid-out board, six on a two-board design, five missed by every check', () => {
+  it('has twenty-six faults, six on a laid-out board, six on a two-board design, six missed by every check', () => {
     expect(faults.map((f) => f.id)).toEqual([
       'i2c-pullup-missing', 'cap-under-rated', 'regulator-input-over', 'boot-pin-loaded', 'mate-socket-reversed',
       'decoupling-missing', 'regulator-outputs-shorted', 'shutdown-pin-floating', 'led-net-typo', 'usb-dp-dm-swapped',
       'track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board',
       'ldo-too-hot', 'strap-io8-pulled-down', 'swd-header-rotated', 'reset-button-off-header', 'connector-at-edge',
       'swd-header-mirrored', 'divider-sets-3v0', 'crystal-caps-mismatch', 'i2c-address-clash', 'button-to-rail',
+      'input-cap-far',
     ]);
     expect(faults.filter((f) => f.expect.result === 'missed').map((f) => [f.id, f.expect.codes, f.expect.reviewer])).toEqual([
       ['swd-header-mirrored', [], undefined], ['divider-sets-3v0', [], 'found'], ['crystal-caps-mismatch', [], 'found'], ['i2c-address-clash', [], undefined], ['button-to-rail', [], 'found'],
+      ['input-cap-far', [], undefined],
     ]);
     for (const id of ['mate-socket-reversed', 'led-net-typo', 'via-in-pad', 'led-off-board', 'reset-button-off-header', 'button-to-rail']) expect(faults.find((f) => f.id === id)!.base).toBe('two-board-stack.json');
     expect(faults.filter((f) => f.layout).map((f) => f.id)).toEqual(['track-too-narrow', 'plane-split-cuts-vin', 'track-too-close', 'via-in-pad', 'led-off-board', 'connector-at-edge']);
@@ -59,7 +61,7 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
     });
   }
 
-  // scores all twenty-five faults and the clean originals, the laid-out boards among them: about 2 s alone, past the
+  // scores all twenty-six faults and the clean originals, the laid-out boards among them: about 2 s alone, past the
   // default 5 s when CI runs the other test files beside it
   it('lists the findings on the clean originals, and prints the table', () => {
     const clean = cleanFindings(faults);
@@ -71,7 +73,7 @@ describe('seeded faults (docs/design/seeded-faults.md)', () => {
       'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM U3', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT U3', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
       'XCHK.NOT_IN_BOM U1', 'DRC.NO_FOOTPRINT U1', 'XCHK.NOT_IN_BOM U1', 'XCHK.NOT_IN_BOM Y1', 'DRC.NO_FOOTPRINT U1', 'DRC.NO_FOOTPRINT Y1',
     ]);
-    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 25; by a reviewer: not run; missed: 5/);
+    expect(faultTable(faults.map(scoreFault), clean)).toMatch(/found by a check: 20 of 26; by a reviewer: not run; missed: 6/);
   }, 60_000);
 
   it('reviews each clean original once and, after planting, only the scopes whose fingerprint changed', async () => {

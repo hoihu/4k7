@@ -328,7 +328,8 @@ export interface Constraint {
   bUnit?: string;
   /**
    * For `param`: the parameter name; for `layer`: "top" | "bottom". For `belongs` (the part `a`
-   * belongs with `b` on the board, at `b`'s pin `key` if set; no `b`: it stands on its own).
+   * belongs with `b` on the board, at `b`'s pin `key` if set; no `b`: it stands on its own). For
+   * `near`: `b`'s pin (its number) that `a` is kept near, if set (pad to pad instead of centre to centre).
    */
   key?: string;
   value?: string;
@@ -382,6 +383,8 @@ export interface ConstraintSource {
   type: 'user' | 'agent' | 'drag' | 'recipe';
   /** The words that produced this entry, for traceability. */
   quote?: string;
+  /** The datasheet page it comes from (constrain from): the part card's id and the page. See docs/design/datasheet-reviewer.md. */
+  datasheet?: { card: string; page: number };
 }
 
 /**

@@ -359,6 +359,13 @@ export function connectorRole(d: Design, c: Component, supplied: Set<string>): '
 
 /** Mark the diagnostics a waiver covers (same code, every entity listed in the waiver). */
 /** Who made a ledger entry, as the board tells it: the user (their drag, button or words) or the agent on its own. */
+/** The datasheet page a constraint comes from, as "TPS54331 datasheet p. 12" (the card's MPN, else its id). */
+export function datasheetPage(d: Design, k: Constraint): string | undefined {
+  const s = k.source.datasheet;
+  if (!s) return undefined;
+  return `${cardOf(d, s.card)?.mpn ?? s.card} datasheet p. ${s.page}`;
+}
+
 export function madeBy(k: Constraint): 'user' | 'agent' {
   return k.source.type === 'agent' || k.source.type === 'recipe' ? 'agent' : 'user';
 }

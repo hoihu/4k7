@@ -1,6 +1,6 @@
 # Datasheet reviewer
 
-> Package A4 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-08; nothing built. It builds on
+> Package A4 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-08; A4a built (§3). It builds on
 > [reviewers](reviewers.md) (A3: the run, the finding, the record, the Review button, the gate) and changes
 > none of it except where §2 says so.
 
@@ -35,7 +35,7 @@ and `text?`. There is no field for a datasheet page. The `constrain` op (`Constr
 | `param` | `ledgerChecks`, `packages/kernel/src/checks.ts` | `LEDGER.PARAM` (exact value, error when hard) |
 | `left_of` … `below`, `sch_position`, `sch_block` | `evaluateConstraints`, `packages/kernel/src/layout.ts` | `LEDGER.PLACEMENT` (schematic) |
 | `room` | `roomChecks`, `packages/kernel/src/board.ts`, per board in `placeBoard` | `DRC.ROOM` (warning) |
-| `near` | **nothing**: the placer pulls the two parts' centres together (`placer.ts`, `placerInputs` and the relax loop); `evaluateConstraints` marks it `not_applicable` | none |
+| `near` | **nothing** before A4a: the placer pulls the two parts' centres together (`placer.ts`, `placerInputs` and the relax loop); `evaluateConstraints` marks it `not_applicable`. Since A4a: `nearChecks`, `board.ts` | none; since A4a `DRC.NEAR` |
 | `layer`, `belongs`, `position` | carried out by the placer, not checked | none |
 
 `near` is part to part, centre to centre, default 3 mm, and refused between parts on two boards
@@ -143,7 +143,7 @@ reviewer (`ScriptedProvider`) and a stubbed `read_datasheet`; no real model.
 
 | Id | Size | What | Done when |
 |---|---|---|---|
-| A4a | S | `near` with `pin` and `from` (schema, `constrain`, placer pull by pad, `describeConstraint`, `get_ledger`, `explain`); `DRC.NEAR` in `board.ts`, in `CHECKS`; [ops-api](ops-api.md), [layout](layout.md), [data-model](data-model.md); CHANGELOG | Tests: within and beyond the limit, with and without pin, soft warning and hard error, the page in the message; refused across boards; on the second board of `two-board-stack` the finding is that board's only; a new fault `input-cap-far` stays `missed` until a ledger entry exists |
+| A4a | S | **Built** (PR: ). `near` with `pin` and `from` (schema, `constrain`, placer pull by pad, `describeConstraint`, `get_ledger`, `explain`); `DRC.NEAR` in `board.ts`, in `CHECKS`; [ops-api](ops-api.md), [layout](layout.md), [data-model](data-model.md); CHANGELOG | Tests: within and beyond the limit, with and without pin, soft warning and hard error, the page in the message; refused across boards; on the second board of `two-board-stack` the finding is that board's only; a new fault `input-cap-far` stays `missed` until a ledger entry exists. As built: `kernel/test/near.test.ts`, `agent/test/near-board.test.ts`; the placer pulls `a`'s pad on the pin's net to the pin's pad (one force among the others, no guarantee: [layout](layout.md) §17); `constrain` also refuses a pin `a` shares no net with; the fault's `place` is in `plant`, so the clean buck is its clean original |
 | A4b | S | Datasheet scopes: keys, parts, fingerprint with the document hash, `kind: 'datasheet'` records, `get_review_scopes`; [reviewers](reviewers.md) §4 | Tests: one scope per IC with a datasheet, none without; moving a part leaves it fresh; a value on the IC's net, a new datasheet, `assign_board` make it stale; scopes on both boards of `two-board-stack` |
 | A4c | M | `REV.DATASHEET`: `constraint` on `FindingInput`, its refusals in `checkFinding`, its `fixHints`, left out once in the ledger; the task text `review-datasheet.md` and `get_guide review_datasheet`; the runner's code and task by kind | Tests: each refusal; a scripted reviewer of U1 on the buck proposes `near(C1, U1.VIN, 3)` with its page; applying the hint pends a changeset; accepted, the finding goes and `DRC.NEAR` checks it; a proposal across boards refused |
 | A4d | S | The Issues tab's "Add constraint" on a finding with a hint; the gate card counts proposals not yet accepted; `cli` and `chat` review by kind; [ui](ui.md), [ai-loop](ai-loop.md); CHANGELOG | A test per engine with a scripted reviewer: a datasheet scope recorded, its hint applied as a changeset |

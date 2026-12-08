@@ -9,9 +9,9 @@ import { stableJson } from './canonical.ts';
 import { type Board as CongestionBoard, congestion } from './congestion.ts';
 import { boardInputs, Memo } from './derive.ts';
 import { currentCheck, currentDrc } from './current.ts';
-import { applyWaivers, boardCopy, cardOf, clone, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
+import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
 import { viewOf } from './drawing.ts';
-import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padShorts, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
+import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
 import { fabCopperDrc, fabPlacementDrc } from './fabdrc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { keepoutDrc } from './keepout.ts';
@@ -85,7 +85,7 @@ export function placeBoard(d: Design, sch: SchematicView): BoardView {
     return k.part && !host ? [] : [placeKeepout(k, layers, host)];
   });
   const diagnostics = placementChecks(parts, w, h, rules.edgeClearance, { outline: { w, h }, cornerRadius: cornerR, shape }, boardCutouts);
-  diagnostics.push(...roomChecks(d, parts));
+  diagnostics.push(...roomChecks(d, parts), ...nearChecks(d, parts));
   // silkscreen graphics: wholly on the board (the real outline, not its box), and clear of parts?
   const outlineOf = { outline: { w, h }, cornerRadius: cornerR, shape };
   const outlineKey = JSON.stringify([w, h, cornerR, shape, boardCutouts]);
@@ -757,6 +757,61 @@ function roomChecks(d: Design, parts: BoardPart[]): Diagnostic[] {
   }
   return out;
 }
+
+/**
+ * DRC.NEAR: each `near` constraint whose two parts are on this board, measured as placed. With a pin
+ * of `b` (`key`): from `a`'s nearest pad on that pin's net to the pin's pad, copper edge to copper
+ * edge; without one: part centre to part centre, as the placer pulls them. Warning when soft, error
+ * when hard. See docs/design/datasheet-reviewer.md and docs/design/layout.md.
+ */
+function nearChecks(d: Design, parts: BoardPart[]): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const pinName = (c: BoardPart, n: string) => {
+    const p = cardOf(d, d.components[c.componentId]?.part ?? '')?.pins.find((x) => x.number === n);
+    return p && p.name !== p.number ? p.name : n;
+  };
+  for (const k of Object.values(d.ledger)) {
+    if (k.kind !== 'near' || !k.a || !k.b) continue;
+    const a = parts.find((p) => p.componentId === k.a);
+    const b = parts.find((p) => p.componentId === k.b);
+    if (!a || !b) continue;
+    const max = k.maxMm ?? 3;
+    let dist: number;
+    let what: string;
+    let at: { x: number; y: number };
+    let bName = b.refdes;
+    if (k.key) {
+      const pad = b.pads.find((q) => padPins(q).includes(k.key!));
+      if (!pad) continue; // the pin has no pad (a footprint without it): nothing to measure
+      bName = `${b.refdes}.${pinName(b, k.key)}`;
+      const net = d.components[k.b]?.pins[k.key];
+      const own = a.pads.filter((q) => !q.npth && net && q.netId === net);
+      const mine = own.length ? own : a.pads.filter((q) => !q.npth);
+      if (!mine.length) continue;
+      const nearest = mine.map((q) => ({ q, gap: padGap(q, pad) })).reduce((m, x) => (x.gap < m.gap ? x : m));
+      dist = nearest.gap;
+      what = `${a.refdes}'s pad ${nearest.q.number}${own.length ? ` (${d.nets[net!]?.name ?? net})` : ''} is ${r2(dist)} mm from ${bName}'s pad, edge to edge`;
+      at = { x: (nearest.q.x + pad.x) / 2, y: (nearest.q.y + pad.y) / 2 };
+    } else {
+      dist = Math.hypot(a.x - b.x, a.y - b.y);
+      what = `${a.refdes} is ${r2(dist)} mm from ${b.refdes}, centre to centre`;
+      at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+    if (dist <= max + 1e-6) continue;
+    const page = datasheetPage(d, k);
+    out.push({
+      code: 'DRC.NEAR',
+      severity: k.strength === 'hard' ? 'error' : 'warning',
+      message: `${what}, more than the ${max} mm of ${k.id}${page ? ` (${page})` : ''}. Move ${a.refdes} closer (place, or propose_placement), or remove_constraint ${k.id}.`,
+      at,
+      entities: [a.refdes, bName, k.id],
+      ...(d.focus ? { board: d.focus.name } : {}),
+    });
+  }
+  return out;
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
 
 function placementChecks(parts: BoardPart[], w: number, h: number, edge: number, outline: { outline: { w: number; h: number }; cornerRadius: number; shape: number[] | null }, cutouts: BoardCutout[] = []): Diagnostic[] {
   const shaped = outline.cornerRadius > 0 || !!outline.shape;

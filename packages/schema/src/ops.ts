@@ -210,14 +210,19 @@ export const ConstrainOp = z.object({
   b: componentRef.optional().describe('Reference component (left_of/right_of/above/below/near), or a unit such as "U3A"'),
   key: z.string().optional().describe('param: parameter name; layer: omit'),
   value: z.string().optional().describe('param: required value; layer: "top"|"bottom"; arrangement: see kind; note: free text'),
-  max_mm: z.number().positive().optional().describe('near: maximum distance on the board in mm'),
+  max_mm: z.number().positive().optional().describe('near: maximum distance on the board in mm (default 3)'),
+  pin: z.string().optional().describe('near only: a pin of b ("VIN" or its number); a\'s pad on that pin\'s net is kept within max_mm of the pin\'s pad, pad edge to pad edge. Without it, part centre to part centre'),
+  from: z
+    .object({ part: componentRef.describe('The part whose datasheet says so (its refdes)'), page: z.number().int().positive().describe('The datasheet page, as read_datasheet numbers it') })
+    .optional()
+    .describe('The datasheet page this constraint comes from: recorded as the agent\'s, with the page, and shown as "<MPN> datasheet p. N"'),
   block: z.string().optional().describe('room: the functional block\'s title, as in the description (describe) and get_schematic'),
   rect: z
     .object({ x: z.number().describe('Left edge, mm from the board\'s left edge'), y: z.number().describe('Top edge, mm from the board\'s top edge'), w: z.number().positive(), h: z.number().positive() })
     .optional()
     .describe('room: the area on the board in mm (top-left corner, width, height)'),
   strength: z.enum(['hard', 'soft']).default('soft'),
-  quote: z.string().optional().describe("The user's words this constraint comes from"),
+  quote: z.string().optional().describe("The user's words this constraint comes from (with from: the datasheet's sentence)"),
 });
 
 export const RemoveConstraintOp = z.object({

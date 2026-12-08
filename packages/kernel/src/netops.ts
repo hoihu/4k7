@@ -5,7 +5,7 @@ import { closestPackages, isBoxSymbol, isTwoPin, packageChoice, packageOf, packa
 import { approxEqual, ASSEMBLY_HOUSES, type BoardSettings, type Component, type CalcGiven, type Constraint, DEFAULT_BOARD, FIRST_BOARD, type Design, type EditOp, type OpResult, parseQuantity, type PartCard, type PlaneArea, type SwapGroup } from '@4k7/schema';
 import { keepPlacement } from './board.ts';
 import { boardList, boardOf, multiBoard, onBoard, resolveBoard, settingsOf } from './boards.ts';
-import { allocRefdes, cardOf, closest, createNet, findComponent, findNet, isAutoNet, mergeNet, natCmp, nextId, paramsOf, type PinHandle, pinLabel, reject, requireCard, resolveComponent, resolvePins, resolveUnitRef } from './doc.ts';
+import { allocRefdes, cardOf, closest, createNet, datasheetPage, findComponent, findNet, isAutoNet, mergeNet, natCmp, nextId, paramsOf, type PinHandle, pinLabel, reject, requireCard, resolveComponent, resolvePins, resolveUnitRef } from './doc.ts';
 import { isDrawn } from './drawing.ts';
 import { drawNet } from './netdraw.ts';
 import { sheetByName } from './sheets.ts';
@@ -664,11 +664,15 @@ export function constrain(d: Design, op: Extract<EditOp, { op: 'constrain' }>): 
   const need = (v: unknown, what: string): void => {
     if (v === undefined || v === '') reject({ code: 'CONSTRAINT_INVALID', message: `${op.kind} needs ${what}.` });
   };
+  if (op.pin !== undefined && op.kind !== 'near') reject({ code: 'CONSTRAINT_INVALID', message: `pin applies to near only (a part kept near a pin of b), not to ${op.kind}.` });
+  // a datasheet page: the agent's reading of that part's datasheet (docs/design/datasheet-reviewer.md)
+  let datasheet: { card: string; page: number } | undefined;
+  if (op.from) datasheet = { card: resolveComponent(d, op.from.part).part, page: op.from.page };
   const k: Omit<Constraint, 'id'> = {
     kind: op.kind,
     domain: 'placement',
     strength: op.strength ?? 'soft',
-    source: { type: 'user', ...(op.quote ? { quote: op.quote } : {}) },
+    source: { type: datasheet ? 'agent' : 'user', ...(op.quote ? { quote: op.quote } : {}), ...(datasheet ? { datasheet } : {}) },
   };
 
   if (DIRECTIONAL.has(op.kind) || op.kind === 'near') {
@@ -694,6 +698,16 @@ export function constrain(d: Design, op: Extract<EditOp, { op: 'constrain' }>): 
         reject({ code: 'BOARD_INVALID', message: `near: ${a.comp.refdes} is on board "${name(ba)}", ${b.comp.refdes} on board "${name(bb)}": parts near each other are on one board.` });
       }
       k.maxMm = op.max_mm ?? 3;
+      if (op.pin !== undefined) {
+        // a's pad on the pin's net is kept near the pin's pad (DRC.NEAR measures pad edge to pad edge)
+        const pins = resolvePins(d, `${b.comp.refdes}.${op.pin}`);
+        if (pins.length > 1) reject({ code: 'PIN_UNKNOWN', message: `near: ${b.comp.refdes}.${op.pin} is ${pins.length} pins (${pins.map((h) => h.pin.number).join(', ')}): give the number of the one ${a.comp.refdes} is kept near.`, candidates: pins.map((h) => `${b.comp.refdes}.${h.pin.number}`) });
+        const net = b.comp.pins[pins[0]!.pin.number];
+        if (!net || !Object.values(a.comp.pins).includes(net)) {
+          reject({ code: 'CONSTRAINT_INVALID', message: `near: ${a.comp.refdes} is not connected to ${pinLabel(pins[0]!)}${net ? ` (${d.nets[net]?.name ?? net})` : ''}: a part is kept near a pin it shares a net with.` });
+        }
+        k.key = pins[0]!.pin.number;
+      }
     }
   } else if (op.kind === 'param') {
     need(op.a, '"a"');
@@ -798,6 +812,13 @@ export function constrain(d: Design, op: Extract<EditOp, { op: 'constrain' }>): 
   };
 }
 
+/** A component's pin as "U1.VIN" (its name; its number where it has none or the card is gone). */
+function pinOf(d: Design, compId: string, number: string): string {
+  const c = d.components[compId];
+  const p = c && cardOf(d, c.part)?.pins.find((x) => x.number === number);
+  return `${c?.refdes ?? compId}.${p && p.name !== p.number ? p.name : number}`;
+}
+
 export function describeConstraint(d: Design, k: Constraint): string {
   const ref = (id?: string) => (id ? d.components[id]?.refdes ?? id : '?');
   const n = ref;
@@ -805,7 +826,7 @@ export function describeConstraint(d: Design, k: Constraint): string {
     case 'param':
       return `${n(k.a)}.${k.key} = ${k.value}`;
     case 'near':
-      return `near(${n(k.a)}, ${n(k.b)}, ≤${k.maxMm}mm)`;
+      return `near(${n(k.a)}, ${k.key && k.b ? pinOf(d, k.b, k.key) : n(k.b)}, ≤${k.maxMm}mm)${k.source.datasheet ? ` (${datasheetPage(d, k)})` : ''}`;
     case 'layer':
       return `layer(${n(k.a)}) = ${k.value}`;
     case 'room':

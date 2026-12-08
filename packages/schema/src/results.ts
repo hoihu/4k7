@@ -32,6 +32,8 @@ export interface Diagnostic {
   source?: string;
   /** Set when a waiver covers this diagnostic. */
   waivedBy?: string;
+  /** A board check on a design of several boards (DRC.NEAR): the board whose finding this is, by name. */
+  board?: string;
   /** A reviewer's finding (REV.*) only: why it is so, as the run recorded it (docs/design/reviewers.md §3). */
   evidence?: Evidence[];
 }
@@ -548,6 +550,8 @@ export interface ExplainConstraintAnswer {
   /** Its source: who set it (user, agent, drag, recipe) and their words. */
   by: string;
   quote?: string;
+  /** The datasheet page it comes from (constrain from): "TPS54331 datasheet p. 12". */
+  datasheet?: string;
   /**
    * The changesets that added it or changed it, oldest first, then the pending change. An entry a
    * changeset replaced with this one (constrain on the same subject) comes first with its own history;
@@ -556,7 +560,7 @@ export interface ExplainConstraintAnswer {
   history: ExplainAnswer['history'];
   /** The parts it is on (a, b, and the part a position is relative to); on a design of several boards with their board. */
   parts: { ref: string; board?: string }[];
-  /** The pin it names (belongs: "U1.VIN"). */
+  /** The pin it names (belongs, near: "U1.VIN"). */
   pins: string[];
   /** Nets its text or quote names (as explain { net } matches ledger entries); on several boards with their boards. */
   nets: { name: string; boards?: string[] }[];

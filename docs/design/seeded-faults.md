@@ -70,8 +70,9 @@ finds a `missed` fault fails the test until the fault says `found`: that is the 
 | `crystal-caps-mismatch` | STM32 USB | C10, C11 made 6.8 pF, for a 6 pF crystal; Y1 is an 18 pF part | none: the load capacitance is only in the card's description | missed; the scripted reviewer finds it |
 | `i2c-address-clash` | ESP32-C3 sensor | a second SHT40 U4 on the same SDA/SCL: both at 0x44 | none: no card states its I²C address as data | missed |
 | `button-to-rail` | two-board stack | on the LED board, SW1 between BTN and +3V3 instead of GND; BTN is read with the ATtiny's pull-up on the main board | none: a switch to a rail is valid, and no check knows the pull across the mate | missed; the scripted reviewer finds it |
+| `input-cap-far` | 12 V buck | the input cap C1 (+12V, U1.VIN) placed 15 mm from U1 | none: no ledger entry says how close C1 must be; `DRC.NEAR` finds it once `near(C1, U1.VIN, 3)` is there ([datasheet reviewer](datasheet-reviewer.md), A4e) | missed |
 
-Totals: 20 found by a check, 5 missed (by every check; three of them found by the scripted reviewer, which cites
+Totals: 20 found by a check, 6 missed (by every check; three of them found by the scripted reviewer, which cites
 the calc or design_query it ran and names the planted part); 14 findings on the clean originals, all
 parts without a footprint (`XCHK.NOT_IN_BOM`, `DRC.NO_FOOTPRINT`). `swd-header-rotated` is caught only because SWCLK lands
 on the key pin; mirrored the other way (`swd-header-mirrored`) it is missed. `i2c-address-clash` brings
