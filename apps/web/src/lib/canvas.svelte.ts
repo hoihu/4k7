@@ -90,6 +90,19 @@ export class SvgView {
     const h = aspect > vb.w / vb.h ? vb.h : vb.w / aspect;
     return { x: vb.x + vb.w / 2 - w / 2, y: vb.y + vb.h / 2 - h / 2, w, h };
   }
+
+  /** Frame `rect` centred in the element, matching its aspect ratio and zoom bounds. */
+  fitRect(rect: Box) {
+    const aspect = this.aspect() || 1;
+    let w = Math.max(rect.w, rect.h * aspect);
+    w = Math.min(Math.max(w, this.#minW), this.#maxW);
+    const h = w / aspect;
+    const cx = rect.x + rect.w / 2;
+    const cy = rect.y + rect.h / 2;
+    this.vb = { x: cx - w / 2, y: cy - h / 2, w, h };
+    this.userMoved = true;
+    this.#onmove?.();
+  }
 }
 
 /** How long something dropped stays shown when the design never comes to show it, ms. */

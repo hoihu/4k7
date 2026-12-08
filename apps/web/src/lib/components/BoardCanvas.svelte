@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { boardPolygon, bodyOutline, cutoutPolygon, type BoardView, type CopperLayer } from '@4k7/schema';
+  import { boardPolygon, bodyOutline, cutoutPolygon, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
   import { Dropped, SvgView, linePath as path, pastDrag, plainKey, points, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { currentLayer } from '../currentMap.ts';
+  import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
   import { ViewTracker, type ViewMemory } from '../viewMemory.ts';
 
@@ -17,6 +18,10 @@
     selection?: string[];
     hotNet?: string | null;
     marker?: { x: number; y: number } | null;
+    /** Active focus highlight from a changeset or ledger item. */
+    focus?: BoardFocus | null;
+    /** Gentle hover highlight from a changeset or ledger row. */
+    hover?: BoardFocus | null;
     onselect?: (refdes: string, additive: boolean) => void;
     onclear?: () => void;
     onhovernet?: (netId: string | null) => void;
@@ -29,7 +34,7 @@
     /** A silkscreen graphic dragged by dx, dy (mm). Says whether the edit went through. */
     ongraphic?: (id: string, dx: number, dy: number) => Promise<boolean>;
   }
-  let { board, show, views, viewKey = '', selection = [], hotNet = null, marker = null, onselect, onclear, onhovernet, onplace, onlock, onflip, ongraphic }: Props = $props();
+  let { board, show, views, viewKey = '', selection = [], hotNet = null, marker = null, focus = null, hover = null, onselect, onclear, onhovernet, onplace, onlock, onflip, ongraphic }: Props = $props();
 
   /* dragging a silkscreen graphic: like a part, it stays where it was dropped until the board shows it there */
   let gfxDrag = $state<{ id: string; at: { x: number; y: number }; sx: number; sy: number; dx: number; dy: number; moved: boolean } | null>(null);
@@ -152,6 +157,17 @@
     view.userMoved = true;
     tracker.remember(view.vb, views);
   }
+  /** Zoom & centre on `rect` (mm), or fit the whole board when null. */
+  export function focusBox(rect: Rect | null) {
+    if (!board) return;
+    if (!rect) {
+      view.userMoved = false;
+      tracker.refit(`${board.outline.w}x${board.outline.h}`, views);
+      view.vb = fitBox();
+      return;
+    }
+    view.fitRect(rect);
+  }
 
   /** Bottom-side parts are drawn first, so the top side lies over them. */
   const partsInOrder = $derived(board ? [...board.parts.filter((p) => p.side === 'bottom'), ...board.parts.filter((p) => p.side !== 'bottom')] : []);
@@ -261,6 +277,44 @@
   const heat = $derived(show.current && board ? currentLayer(board) : null);
   /** Drawn copper's id (t3, v1): shown on hover, so the user can name it to the agent. */
   const copperId = (x: object) => (x as { id?: string }).id;
+  const activeNet = $derived(hotNet ?? focus?.netId ?? hover?.netId ?? null);
+  const focusRefs = $derived(new Set([...(focus?.refs ?? []), ...(hover?.refs ?? [])]));
+  const focusTrackIds = $derived(new Set([...(focus?.trackIds ?? []), ...(hover?.trackIds ?? [])]));
+  const focusViaIds = $derived(new Set([...(focus?.viaIds ?? []), ...(hover?.viaIds ?? [])]));
+  const focusTracks = $derived.by(() => {
+    if (!board || !focusTrackIds.size) return [];
+    const seen = new Set<string>();
+    const out: BoardView['tracks'] = [];
+    for (const t of board.tracks) {
+      const id = copperId(t);
+      if ((id && focusTrackIds.has(id)) || (t.laid && focusTrackIds.has(t.laid))) {
+        if (id) seen.add(id);
+        out.push(t);
+      }
+    }
+    for (const t of board.drawn?.tracks ?? []) {
+      if (focusTrackIds.has(t.id) && !seen.has(t.id)) out.push(t);
+    }
+    return out;
+  });
+  const focusVias = $derived.by(() => {
+    if (!board || !focusViaIds.size) return [];
+    const seen = new Set<string>();
+    const out: BoardView['vias'] = [];
+    for (const v of board.vias) {
+      const id = copperId(v);
+      if (id && focusViaIds.has(id)) {
+        seen.add(id);
+        out.push(v);
+      }
+    }
+    for (const v of board.drawn?.vias ?? []) {
+      if (focusViaIds.has(v.id) && !seen.has(v.id)) out.push(v);
+    }
+    return out;
+  });
+  const focusSpot = $derived(focus?.spot ?? hover?.spot ?? null);
+  const focusArea = $derived(focus?.area ?? hover?.area ?? null);
 </script>
 
 <!-- an interactive canvas: pointer and keyboard (R = rotate, L = lock, F = flip) are the point -->
@@ -310,7 +364,7 @@
             {/if}
           {/each}
           {#each tracksOn(layer) as t, i (i)}
-            <path d={path(t.pts)} stroke-width={t.width} data-net={t.netId} class:hot={hotNet === t.netId}>{#if copperId(t)}<title>{copperId(t)} · {board.netNames[t.netId] ?? t.netId} · {t.width} mm · {layer}</title>{/if}</path>
+            <path d={path(t.pts)} stroke-width={t.width} data-net={t.netId} class:hot={activeNet === t.netId}>{#if copperId(t)}<title>{copperId(t)} · {board.netNames[t.netId] ?? t.netId} · {t.width} mm · {layer}</title>{/if}</path>
           {/each}
         </g>
       {/if}
@@ -388,6 +442,7 @@
         class="part"
         class:bottom={p.side === 'bottom'}
         class:sel={selection.includes(p.refdes)}
+        class:foc={focusRefs.has(p.refdes)}
         class:locked={p.locked}
         class:free={show.placement && stateOf(p) === 'free' && !p.componentId.startsWith('hole:')}
         class:dragging={partDrag?.ref === p.refdes}
@@ -406,7 +461,7 @@
           <rect
             class="pad"
             class:tht={!!pad.drill}
-            class:hot={!!pad.netId && hotNet === pad.netId}
+            class:hot={!!pad.netId && activeNet === pad.netId}
             x={pad.x - pad.w / 2}
             y={pad.y - pad.h / 2}
             width={pad.w}
@@ -444,7 +499,7 @@
     {/each}
 
     {#each anyCopper ? board.vias : [] as v, i (i)}
-      <g class="via" data-net={v.netId} class:hot={hotNet === v.netId}>
+      <g class="via" data-net={v.netId} class:hot={activeNet === v.netId}>
         <circle cx={v.x} cy={v.y} r={v.pad / 2} />
         <circle class="drill" cx={v.x} cy={v.y} r={v.drill / 2} />
         {#if copperId(v)}<title>{copperId(v)} · {board.netNames[v.netId] ?? v.netId} · via {v.drill}/{v.pad} mm</title>{/if}
@@ -464,7 +519,7 @@
 
     {#if show.ratsnest}
       {#each board.ratsnest as l, i (i)}
-        <line class="rats" class:hot={hotNet === l.netId} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+        <line class="rats" class:hot={activeNet === l.netId} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
       {/each}
     {/if}
 
@@ -480,6 +535,27 @@
           <text x={d.tx} y={d.ty} transform={d.dir === 'v' ? `rotate(-90 ${d.tx} ${d.ty})` : undefined}>{d.text}</text>
         {/each}
         {#each dimensions.notes as t, i (i)}<text class="note" x={t.x} y={t.y} style:text-anchor={t.anchor}>{t.text}</text>{/each}
+      </g>
+    {/if}
+    {#if focusArea}
+      <rect class="foc-area" x={focusArea.x} y={focusArea.y} width={focusArea.w} height={focusArea.h} stroke-width={px * 2} stroke-dasharray="{px * 6} {px * 4}" />
+    {/if}
+    {#each focusTracks as t, i (i)}
+      <path class="foc-track-glow" d={path(t.pts)} stroke-width={Math.max(t.width + px * 8, t.width * 2.2)} />
+      <path class="foc-track" d={path(t.pts)} stroke-width={Math.max(t.width, px * 2.5)} />
+    {/each}
+    {#each focusVias as v, i (i)}
+      <circle class="foc-via" cx={v.x} cy={v.y} r={Math.max(v.pad / 2 + px * 5, v.pad * 0.9)} stroke-width={px * 2.2} />
+    {/each}
+    {#if focusSpot}
+      {@const r = px * 14}
+      {@const tick = px * 6}
+      <g class="foc-spot" transform="translate({focusSpot.x} {focusSpot.y})" stroke-width={px * 2}>
+        <circle {r} />
+        <line x1={-r - tick} y1="0" x2={-r + px * 3} y2="0" />
+        <line x1={r - px * 3} y1="0" x2={r + tick} y2="0" />
+        <line x1="0" y1={-r - tick} x2="0" y2={-r + px * 3} />
+        <line x1="0" y1={r - px * 3} x2="0" y2={r + tick} />
       </g>
     {/if}
     {#if marker}<circle class="marker" cx={marker.x} cy={marker.y} r="1.2" />{/if}
@@ -544,6 +620,13 @@
   .part:hover .silk { stroke: #9fd2ff; opacity: 1; }
   .part.sel .silk { stroke: #6fb5ff; stroke-width: 0.2; opacity: 1; }
   .part.sel .hit { fill: rgba(111, 181, 255, 0.12); }
+  .part.foc .silk { stroke: #ffd866; stroke-width: 0.24; opacity: 1; }
+  .part.foc .hit { fill: rgba(255, 216, 102, 0.16); }
+  .foc-track-glow { fill: none; stroke: #fff27a; stroke-opacity: 0.35; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .foc-track { fill: none; stroke: #fff799; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .foc-via { fill: rgba(255, 242, 122, 0.2); stroke: #fff27a; pointer-events: none; }
+  .foc-area { fill: rgba(255, 216, 102, 0.12); stroke: #ffd866; pointer-events: none; }
+  .foc-spot { fill: none; stroke: #ffd866; pointer-events: none; }
   .dims { pointer-events: none; }
   .dims .dl { fill: none; stroke: #7fdcb4; }
   .dims .da { fill: #7fdcb4; stroke: none; }

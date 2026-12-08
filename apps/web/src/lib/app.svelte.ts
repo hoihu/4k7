@@ -27,7 +27,7 @@ import {
 } from '@4k7/agent';
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
-import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
+import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
 import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
@@ -73,6 +73,7 @@ import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 import { ViewMemory } from './viewMemory.ts';
+import { chooseFocusView } from './focus.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
 const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide, review_datasheet: reviewDatasheetGuide };
@@ -165,6 +166,16 @@ export interface EnclosureRender {
   boards: { board: BoardView; at: BoardPlace }[] | null;
 }
 
+export interface FocusRequest {
+  /** Monotonic sequence so clicking the same item again re-zooms to it. */
+  seq: number;
+  /** Row key (hunk id or `ledger:<id>`), for active styling in the review list. */
+  key: string;
+  /** Workspace the item focuses in. */
+  target: 'sch' | 'lay';
+  hint: FocusHint;
+}
+
 class AppState {
   view = $state<View>('sch');
   tab = $state<InspectorTab>('issues');
@@ -203,6 +214,14 @@ class AppState {
   /** The spec_open text of each proposing chat item (by id), shown on its changeset card while it is pending; not saved. */
   specOpen = $state<Record<number, string>>({});
   hoverHunk = $state<string | null>(null);
+  /** Hovered changeset or ledger item's focus hint (gentle highlight, never moves the camera). */
+  hoverFocus = $state.raw<FocusHint | null>(null);
+  /** Active focus request from clicking a changeset or ledger row (zooms and highlights on schematic or layout). */
+  focusRequest = $state.raw<FocusRequest | null>(null);
+  private focusCounter = 0;
+  /** Last board focus request already zoomed in LayoutView (persists across Layout unmount/remount so returning keeps the user's pan/zoom). */
+  appliedBoardFocusSeq = 0;
+  appliedBoardNeedsRouted = false;
   showDiff = $state(true);
   chatOpen = $state(true);
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
@@ -438,6 +457,7 @@ class AppState {
     this.chat = [];
     this.hunkOff = {};
     this.specOpen = {};
+    this.clearFocus();
     this.rememberProject(id);
     await this.ingest.adoptParts(design).catch(() => {});
     await this.refresh();
@@ -847,6 +867,7 @@ class AppState {
     const res = await this.kernel.accept(ids, 'user');
     this.markChangeset('accepted', `${ids.length} of ${p.hunks.length} committed as #${res.entry?.id ?? '?'}` + (res.notes.length ? ` · ${res.notes.join('; ')}` : ''));
     this.hunkOff = {};
+    this.clearFocus();
     await this.persist();
     await this.refresh();
   }
@@ -855,6 +876,7 @@ class AppState {
     await this.kernel.reject();
     this.markChangeset('rejected', 'Rejected. Tell the agent what to change.');
     this.hunkOff = {};
+    this.clearFocus();
     this.conversationChanged();
     await this.refresh();
   }
@@ -1815,6 +1837,7 @@ class AppState {
     this.agentPlan = null;
     this.chat = [];
     this.hunkOff = {};
+    this.clearFocus();
     await this.persist();
     await this.refresh();
   }
@@ -2257,9 +2280,42 @@ class AppState {
     if (this.selectedNet) this.tab = 'sel';
   }
 
+  /** The row key currently focused from a changeset card or the ledger, if any. */
+  get focusedKey(): string | null {
+    return this.focusRequest?.key ?? null;
+  }
+
+  /** Zoom and highlight a changeset or ledger item on the schematic or layout (switching view/board if needed). */
+  focusItem(key: string, hint: FocusHint) {
+    const target = chooseFocusView(hint, this.view, this.board, this.shownBoard);
+    this.hoverFocus = null;
+    this.hoverHunk = null;
+    this.focusRequest = { seq: ++this.focusCounter, key, target, hint };
+    if (target === 'lay') {
+      if (hint.board && hint.board !== this.shownBoard && this.k?.boards.some((b) => b.id === hint.board)) {
+        this.shownBoard = hint.board;
+        this.board = null;
+        this.boardCounts = null;
+        this.boardRev = -1;
+        this.boardReq = null;
+        if (this.view === 'lay') void this.refreshBoard();
+      }
+      if (this.view !== 'lay') this.view = 'lay';
+    } else if (this.view !== 'sch') {
+      this.view = 'sch';
+    }
+  }
+
+  clearFocus() {
+    this.focusRequest = null;
+    this.appliedBoardFocusSeq = 0;
+    this.appliedBoardNeedsRouted = false;
+  }
+
   clearSelection() {
     this.selection = [];
     this.selectedNet = null;
+    this.clearFocus();
   }
 
   toggleSelect(refdes: string, additive: boolean) {

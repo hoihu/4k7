@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { FocusHint } from '@4k7/schema';
   import { app, type ChatItem } from '../app.svelte.ts';
   import { hunkLines, specLine } from '../specdoc.ts';
   import { stepLabel } from '../plan.ts';
@@ -13,6 +14,7 @@
   // the plan step the in-app agent was doing when it made these changes (docs/design/agent-workflows.md §5)
   const step = $derived(stepLabel(item.changeset?.step, readonly ? null : app.agentPlan));
   const sign = (n: number) => (n > 0 ? `+${n}` : String(n));
+  const whereLabel = (v: FocusHint['view']) => (v === 'board' ? 'layout' : v === 'schematic' ? 'schematic' : 'canvas');
 </script>
 
 {#if item.changeset}
@@ -28,15 +30,40 @@
       <ul class="rows">
         {#each live.hunks as h (h.id)}
           {@const off = !!app.hunkOff[h.id]}
+          {@const focus = h.focus}
+          {@const active = app.focusedKey === h.id}
           <li
             class="r"
             class:rej={off}
+            class:focused={active}
             title={h.details.join('\n')}
-            onmouseenter={() => (app.hoverHunk = h.entityId)}
-            onmouseleave={() => (app.hoverHunk = null)}
+            onmouseenter={() => {
+              app.hoverHunk = h.entityId;
+              app.hoverFocus = focus ?? null;
+            }}
+            onmouseleave={() => {
+              app.hoverHunk = null;
+              app.hoverFocus = null;
+            }}
           >
-            <span class="gl {h.change}">{h.change === 'add' ? '+' : h.change === 'remove' ? '−' : '~'}</span>
-            <span class="grow trunc">{h.title}{#if h.kind !== 'component'}&nbsp;<span class="d">· {h.kind}</span>{/if}</span>
+            {#if focus}
+              <button
+                type="button"
+                class="rowhit"
+                aria-label="Focus {h.title} on {whereLabel(focus.view)}"
+                title={[...h.details, `Click to focus on the ${whereLabel(focus.view)}`].filter(Boolean).join('\n')}
+                onclick={() => app.focusItem(h.id, focus)}
+              >
+                <span class="gl {h.change}">{h.change === 'add' ? '+' : h.change === 'remove' ? '−' : '~'}</span>
+                <span class="grow trunc">{h.title}{#if h.kind !== 'component'}&nbsp;<span class="d">· {h.kind}</span>{/if}</span>
+                <span class="loc" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="4.5" /><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2" /></svg>
+                </span>
+              </button>
+            {:else}
+              <span class="gl {h.change}">{h.change === 'add' ? '+' : h.change === 'remove' ? '−' : '~'}</span>
+              <span class="grow trunc">{h.title}{#if h.kind !== 'component'}&nbsp;<span class="d">· {h.kind}</span>{/if}</span>
+            {/if}
             <span class="yn">
               <button class="y" aria-pressed={!off} aria-label="Accept {h.title}" onclick={() => delete app.hunkOff[h.id]}>✓</button>
               <button class="n" aria-pressed={off} aria-label="Reject {h.title}" onclick={() => (app.hunkOff[h.id] = true)}>✕</button>
@@ -56,7 +83,7 @@
         <button class="btn pri" onclick={() => app.accept()} disabled={app.running || app.acceptedCount === 0}>Accept {app.acceptedCount}</button>
         <button class="btn" onclick={() => app.reject()} disabled={app.running}>Reject</button>
         <span class="grow"></span>
-        <span class="muted" style="font-size:11px">hover a row to see it on the canvas</span>
+        <span class="muted" style="font-size:11px">click a row to focus it on the canvas</span>
       </div>
     {:else}
       <div class="cs-h"><span class="muted">{item.changeset.state === 'accepted' ? '✓' : item.changeset.state === 'rejected' ? '✕' : item.changeset.state === 'superseded' ? '↓' : '–'} {item.changeset.note ?? 'Still to review when this conversation ended.'}</span></div>
@@ -70,6 +97,10 @@
   .cs-h { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--panel-2); font-size: 12px; }
   .cs.done .cs-h { background: var(--panel-2); }
   .cs .r { min-height: 24px; padding: 0 6px 0 8px; font-size: 12px; cursor: default; }
+  .cs .r.focused { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+  .rowhit { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; border: 0; background: transparent; padding: 2px 0; text-align: left; cursor: pointer; }
+  .loc { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; color: var(--txt-3); opacity: 0.65; transition: color .12s, background .12s, opacity .12s; }
+  .rowhit:hover .loc, .rowhit:focus-visible .loc, .r.focused .loc { color: var(--accent-txt); background: var(--accent-soft); opacity: 1; }
   .r .d { color: var(--txt-3); font-size: 11px; }
   .r.rej .grow { text-decoration: line-through; color: var(--txt-3); }
   .cs .r:has(+ .hl), .cs .hl:has(+ .hl) { border-bottom: 0; }
