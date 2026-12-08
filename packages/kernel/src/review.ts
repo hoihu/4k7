@@ -7,7 +7,7 @@ import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QU
 import { hash } from './board.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { canonicalJson, stableJson } from './canonical.ts';
-import { applyWaivers, cardOf, closest, findComponent, findNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
+import { applyWaivers, cardOf, closest, findComponent, findNet, isGroundNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
 import { formatZod } from './kernel.ts';
 import { blockAssignment } from './layout.ts';
 
@@ -19,7 +19,7 @@ export interface ReviewScope {
 /** A scope as reviewScopes lists it: its record key ("schematic:block:Power in"), what it is, its boards and its fingerprint. */
 export interface ReviewScopeEntry extends ReviewScope {
   key: string;
-  scope: { block: string } | { mate: string } | { loose: true } | { design: true };
+  scope: ReviewRecord['scope'];
   /** The ids of its parts' boards, in the order of its parts. */
   boards: string[];
   fingerprint: string;
@@ -28,7 +28,9 @@ export interface ReviewScopeEntry extends ReviewScope {
 /**
  * The design's review scopes (docs/design/reviewers.md §4): a scope per functional block (with the
  * parts the layout guesses into it), one for the parts in no block, one per mate; a design without
- * blocks is one design scope. Each part is in one block or loose scope, whatever its board.
+ * blocks is one design scope. Each part is in one block or loose scope, whatever its board. After them
+ * a datasheet scope per IC whose card has a datasheet (docs/design/datasheet-reviewer.md §2): the IC and
+ * the parts sharing a non-ground net with it, within its block when it is in one.
  */
 export function reviewScopes(d: Design): ReviewScopeEntry[] {
   const inBlock = new Map<string, string[]>();
@@ -41,9 +43,23 @@ export function reviewScopes(d: Design): ReviewScopeEntry[] {
     ? [...[...inBlock].map(([title, parts]) => ({ key: `schematic:block:${title}`, scope: { block: title }, parts })), ...(rest.length ? [{ key: 'schematic:loose', scope: { loose: true as const }, parts: rest }] : [])]
     : [{ key: 'schematic:design', scope: { design: true }, parts: rest }];
   for (const m of Object.values(d.mates ?? {})) scopes.push({ key: `schematic:mate:${m.id}`, scope: { mate: m.id }, parts: [m.a, m.b].filter((id) => d.components[id]) });
+  const members = netMembers(d);
+  const byRefdes = (a: string, b: string) => natCmp(d.components[a]!.refdes, d.components[b]!.refdes);
+  for (const c of Object.values(d.components).sort((a, b) => natCmp(a.refdes, b.refdes))) {
+    const card = cardOf(d, c.part);
+    if (card?.category !== 'ic' || !card.datasheet) continue;
+    const block = [...inBlock.values()].find((ids) => ids.includes(c.id));
+    const near = new Set<string>();
+    for (const n of new Set(Object.values(c.pins))) {
+      if (d.nets[n] && isGroundNet(d.nets[n])) continue;
+      for (const m of members.get(n) ?? []) if (m.comp.id !== c.id && (!block || block.includes(m.comp.id))) near.add(m.comp.id);
+    }
+    scopes.push({ key: `datasheet:part:${c.id}`, scope: { part: c.id }, parts: [c.id, ...[...near].sort(byRefdes)] });
+  }
   return scopes.map((s) => {
     const mate = 'mate' in s.scope ? d.mates![s.scope.mate]! : undefined;
-    const extra = mate ? { kind: mate.kind, cable: mate.cable ?? null, map: mate.map ?? null } : null;
+    const doc = 'part' in s.scope ? (cardOf(d, d.components[s.scope.part]!.part)?.provenance.document ?? null) : null;
+    const extra = mate ? { kind: mate.kind, cable: mate.cable ?? null, map: mate.map ?? null } : 'part' in s.scope ? { document: doc } : null;
     return { ...s, boards: [...new Set(s.parts.map((id) => boardOf(d, d.components[id]!)))], fingerprint: fingerprint(d, s.parts, extra) };
   });
 }
@@ -74,7 +90,10 @@ function fingerprint(d: Design, parts: string[], extra: unknown): string {
   return hash(stableJson({ comps: comps.sort(by((c) => c.id)), nets: netList.sort(by((n) => n.name)), spec: spec.sort(by((q) => q.id)), extra }));
 }
 
-/** get_review_scopes: each scope with its parts by refdes, on several boards its boards by name, and its record: fresh, stale or missing. */
+/** True for a datasheet scope's key: listed and fingerprinted, but no reviewer runs one yet (A4c). */
+export const isDatasheetScope = (key: string) => key.startsWith('datasheet:');
+
+/** get_review_scopes: each scope with its kind, its parts by refdes, on several boards its boards by name, and its record: fresh, stale or missing. */
 export function reviewScopesAnswer(d: Design) {
   const multi = multiBoard(d);
   return {
@@ -83,7 +102,8 @@ export function reviewScopesAnswer(d: Design) {
       const review = !r ? 'missing' : r.fingerprint === s.fingerprint ? 'fresh' : 'stale';
       return {
         key: s.key,
-        ...s.scope,
+        kind: isDatasheetScope(s.key) ? ('datasheet' as const) : ('schematic' as const),
+        ...('part' in s.scope ? { part: d.components[s.scope.part]!.refdes } : s.scope),
         parts: s.parts.map((id) => d.components[id]!.refdes).sort(natCmp),
         ...(multi ? { boards: s.boards.map((b) => boardNameOf(d, b)) } : {}),
         fingerprint: s.fingerprint,
@@ -92,7 +112,7 @@ export function reviewScopesAnswer(d: Design) {
         ...(r?.cost ? { cost: r.cost } : {}),
       };
     }),
-    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed).",
+    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed). kind datasheet: one IC with its datasheet and the parts on its nets (ground left out); its fingerprint also holds the datasheet document. Datasheet reviews are not built yet: these are listed, not reviewed.",
   };
 }
 
@@ -120,6 +140,7 @@ export function recordReview(d: Design, op: Extract<EditOp, { op: 'record_review
   const scopes = reviewScopes(d);
   const s = scopes.find((x) => x.key === op.scope);
   if (!s) reject({ code: 'REF_UNKNOWN', message: `No review scope "${op.scope}"; get_review_scopes lists them.`, candidates: closest(op.scope, scopes.map((x) => x.key)) });
+  if (isDatasheetScope(s.key)) reject({ code: 'INVALID_OP', message: `${s.key}: datasheet reviews are not built yet (A4c); record a schematic scope.` });
   const findings: ReviewFinding[] = [];
   op.findings.forEach((input, i) => {
     const code = ReviewFinding.shape.code.safeParse(input.code);

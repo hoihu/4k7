@@ -33,6 +33,14 @@ describe('reviewLines', () => {
     expect(reviewLines(twoBoards().state().reviews)).toEqual([]);
   });
 
+  it('leaves out the datasheet scopes: nothing reviews them yet (datasheet-reviewer.md, A4c)', () => {
+    const k = reviewed();
+    expect(k.state().reviews.some((s) => s.key.startsWith('datasheet:'))).toBe(true); // U1's, from get_review_scopes
+    const lines = reviewLines(k.state().reviews);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter((l) => l.key.startsWith('datasheet:'))).toEqual([]);
+  });
+
   it('shows each scope with its findings, tokens (or unknown) and time, with its boards on two boards', () => {
     const lines = reviewLines(reviewed().state().reviews);
     expect(lines).toContainEqual({ key: 'schematic:block:LED', text: 'LED: reviewed, 2 findings, 14.2k tokens, 38 s', state: 'fresh', boards: ['LED board'] });
@@ -75,7 +83,7 @@ describe('the Review button', () => {
   it('through the coding agent before the first review: one review message per missing scope, as on an API', async () => {
     const k = twoBoards();
     expect(k.state().reviews).toEqual([]); // no stored review yet: the tab's lines are empty
-    const want = reviewScopes(k.draftDesign()).map((s) => s.key);
+    const want = reviewScopes(k.draftDesign()).map((s) => s.key).filter((key) => key.startsWith('schematic:'));
     expect(want.length).toBeGreaterThan(0);
     // A fake server: each review message ends its run a tick later; none may overlap.
     const sent: { scope: string }[] = [];

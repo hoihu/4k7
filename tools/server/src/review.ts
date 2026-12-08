@@ -50,7 +50,8 @@ export class ReviewSession {
     }
     const listed = await this.#json<{ scopes: Scope[] }>({ op: 'get_review_scopes' });
     if ('error' in listed) return text(listed.error, true);
-    const scopes = key ? listed.scopes.filter((s) => s.key === key) : listed.scopes.filter((s) => s.review !== 'fresh');
+    if (key?.startsWith('datasheet:')) return text(`${key}: datasheet reviews are not built yet (A4c).`, true);
+    const scopes = key ? listed.scopes.filter((s) => s.key === key) : listed.scopes.filter((s) => s.review !== 'fresh' && !s.key.startsWith('datasheet:'));
     if (key && !scopes.length) return text(`No review scope "${key}". Scopes: ${listed.scopes.map((s) => s.key).join(', ')}.`, true);
     if (!scopes.length) return text('Every scope has a fresh review: nothing to review. Give a scope to review one again.');
     const task = await this.#call('design_query', { op: 'get_guide', topic: 'review_schematic' });

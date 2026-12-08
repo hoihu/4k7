@@ -21,6 +21,8 @@ const blocks: EditOp = {
 };
 /** The buck in two blocks; C3, R3 and C5 are in none (the layout may guess them into one). */
 const described = () => ok(buck(), [blocks]);
+/** The schematic scopes; the datasheet scopes (U1's) have tests of their own (review-datasheet-scopes.test.ts). */
+const schematic = (k: Kernel) => reviewScopes(k.draftDesign()).filter((s) => s.key.startsWith('schematic:'));
 const prints = (k: Kernel) => Object.fromEntries(reviewScopes(k.draftDesign()).map((s) => [s.key, s.fingerprint]));
 const refs = (k: Kernel, key: string) => {
   const d = k.draftDesign();
@@ -30,7 +32,7 @@ const refs = (k: Kernel, key: string) => {
 describe('reviewScopes', () => {
   it('lists a scope per block, with its parts, the guessed ones included, and 8 hex digits', () => {
     const k = described();
-    const scopes = reviewScopes(k.draftDesign());
+    const scopes = schematic(k);
     expect(scopes.map((s) => s.key)).toEqual(expect.arrayContaining(['schematic:block:Regulator', 'schematic:block:Feedback']));
     expect(scopes.find((s) => s.key === 'schematic:block:Regulator')).toMatchObject({ scope: { block: 'Regulator' }, fingerprint: expect.stringMatching(/^[0-9a-f]{8}$/) });
     expect(refs(k, 'schematic:block:Feedback')).toEqual(expect.arrayContaining(['R1', 'R2']));
@@ -48,7 +50,7 @@ describe('reviewScopes', () => {
 
   it('reviews a design without blocks as one design scope', () => {
     const k = buck();
-    const scopes = reviewScopes(k.draftDesign());
+    const scopes = schematic(k);
     expect(scopes.map((s) => s.key)).toEqual(['schematic:design']);
     expect(scopes[0]!.parts.length).toBe(Object.keys(k.draftDesign().components).length);
   });
@@ -70,7 +72,7 @@ describe('reviewScopes', () => {
       const before = prints(k);
       ok(k, ops);
       const after = prints(k);
-      return Object.keys(before).filter((key) => after[key] !== before[key]);
+      return Object.keys(before).filter((key) => key.startsWith('schematic:') && after[key] !== before[key]);
     };
     expect(changed([{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }])).toContain('schematic:block:Feedback');
     expect(changed([{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }])).not.toContain('schematic:block:Regulator');

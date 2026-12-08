@@ -4,7 +4,7 @@
  * (checkFinding) against what this run read; a refusal goes back to the model to fix. The run returns
  * the record_review op and does not apply it. See docs/design/reviewers.md §2, §5.
  */
-import { boardList, boardOf, checkFinding, multiBoard, reviewScopes, type ReviewSeen } from '@4k7/kernel';
+import { boardList, boardOf, checkFinding, isDatasheetScope, multiBoard, reviewScopes, type ReviewSeen } from '@4k7/kernel';
 import { CalcCall, DatasheetInput, QueryOp, REVIEW_QUERY_EXCLUDED, TOOL_NAMES, TOOL_RESULT_CHARS, reviewerTools, type Design, type Diagnostic, type EditOp, type GateReview, type ReviewFinding } from '@4k7/schema';
 import type { ToolExecutor, ToolOutcome } from './tools.ts';
 import type { Block, Message, Provider, Usage } from './types.ts';
@@ -33,6 +33,7 @@ const CODE = 'REV.SCHEMATIC';
 export async function reviewScope(design: Design, key: string, opts: ReviewOptions): Promise<RecordReviewOp> {
   const scope = reviewScopes(design).find((s) => s.key === key);
   if (!scope) throw new Error(`No review scope "${key}"; get_review_scopes lists them.`);
+  if (isDatasheetScope(key)) throw new Error(`${key}: datasheet reviews are not built yet (A4c).`);
   const now = opts.now ?? Date.now;
   const started = now();
   const tools = reviewerTools(opts.engine === 'chat' || opts.engine === 'cli' ? opts.engine : 'app');
@@ -138,9 +139,9 @@ export interface ReviewStaleOptions extends Omit<ReviewOptions, 'diagnostics'> {
   onRecord: (op: RecordReviewOp) => unknown;
 }
 
-/** The scopes stale or missing in this design, in get_review_scopes order (also before its first review). */
+/** The schematic scopes stale or missing in this design, in get_review_scopes order (also before its first review); datasheet scopes wait for A4c. */
 export function staleScopes(design: Design): string[] {
-  return reviewScopes(design).filter((s) => design.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
+  return reviewScopes(design).filter((s) => !isDatasheetScope(s.key) && design.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
 }
 
 /**

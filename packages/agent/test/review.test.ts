@@ -180,7 +180,7 @@ describe('reviewStale', () => {
     expect(await run).toEqual({ recorded: [FEEDBACK, 'schematic:loose'] });
     expect(started).toEqual([FEEDBACK, 'schematic:loose']);
     expect(recorded).toEqual([FEEDBACK, 'schematic:loose']);
-    expect((k.query({ op: 'get_review_scopes' }) as { scopes: { review: string }[] }).scopes.map((s) => s.review)).toEqual(['fresh', 'fresh', 'fresh']);
+    expect((k.query({ op: 'get_review_scopes' }) as { scopes: { kind: string; review: string }[] }).scopes.filter((s) => s.kind === 'schematic').map((s) => s.review)).toEqual(['fresh', 'fresh', 'fresh']);
   });
 
   it('stops the rest on abort and drops the scope that was running', async () => {
@@ -208,7 +208,7 @@ describe('reviewStale', () => {
       [use('report_finding', { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] })],
       [{ type: 'text', text: 'Done.' }],
     ];
-    const order = reviewScopes(k.draftDesign()).map((s) => s.key);
+    const order = reviewScopes(k.draftDesign()).map((s) => s.key).filter((key) => key.startsWith('schematic:'));
     expect(order).toContain('schematic:block:LED');
     expect(order.some((key) => key.startsWith('schematic:mate:'))).toBe(true);
     const { run } = tab(k, model(steps));

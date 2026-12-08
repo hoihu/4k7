@@ -4,8 +4,8 @@
  */
 import { readFileSync } from 'node:fs';
 import type { Design, Diagnostic, EditOp } from '@4k7/schema';
-import { boardList, Kernel, reviewScopes } from '@4k7/kernel';
-import { reviewScope, type RecordReviewOp } from '../src/review.ts';
+import { boardList, Kernel } from '@4k7/kernel';
+import { reviewScope, staleScopes, type RecordReviewOp } from '../src/review.ts';
 import { runKernelTool, unknownTool } from '../src/tools.ts';
 import type { Provider } from '../src/types.ts';
 import { kernelPort, type EvalTask } from './run.ts';
@@ -123,10 +123,10 @@ async function review(kernel: Kernel, reviewer: Reviewer, base: string, fault?: 
   const design = kernel.draftDesign();
   const port = kernelPort(kernel);
   const ops: RecordReviewOp[] = [];
-  for (const s of reviewScopes(design).filter((s) => design.reviews?.[s.key]?.fingerprint !== s.fingerprint)) {
-    const provider = reviewer({ base, scope: s.key, ...(fault ? { fault } : {}) });
+  for (const key of staleScopes(design)) {
+    const provider = reviewer({ base, scope: key, ...(fault ? { fault } : {}) });
     try {
-      ops.push(await reviewScope(design, s.key, { provider, exec: async (name, input) => (await runKernelTool(port, name, input)) ?? unknownTool(name), task: TASK, diagnostics: kernel.diagnostics(), engine: 'eval' }));
+      ops.push(await reviewScope(design, key, { provider, exec: async (name, input) => (await runKernelTool(port, name, input)) ?? unknownTool(name), task: TASK, diagnostics: kernel.diagnostics(), engine: 'eval' }));
     } finally {
       await provider.stop?.();
     }
