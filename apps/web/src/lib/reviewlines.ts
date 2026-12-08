@@ -30,7 +30,8 @@ function cost(c: Scope['cost']): string {
 
 /** The lines for the scopes of KernelState.reviews (empty while the design has no review record). */
 export function reviewLines(scopes: KernelState['reviews']): ReviewLine[] {
-  return scopes.map((s) => {
+  // datasheet scopes are listed by get_review_scopes but nothing reviews them yet (datasheet-reviewer.md, A4c)
+  return scopes.filter((s) => s.kind !== 'datasheet').map((s) => {
     const state = s.review as ReviewLine['state'];
     const n = s.findings ?? 0;
     const what = state === 'missing' ? 'not reviewed' : state === 'stale' ? 'not reviewed since it changed' : `reviewed, ${n === 0 ? 'nothing found' : n === 1 ? '1 finding' : `${n} findings`}`;

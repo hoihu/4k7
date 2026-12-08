@@ -35,9 +35,9 @@ export type ReviewFinding = z.infer<typeof ReviewFinding>;
 
 /** A reviewer run as the design keeps it, by scope key (Design.reviews). See docs/design/reviewers.md §3. */
 export interface ReviewRecord {
-  kind: 'schematic';
-  /** What was reviewed: a block by title, a mate by id, the loose parts, or the whole design. */
-  scope: { block: string } | { mate: string } | { loose: true } | { design: true };
+  kind: 'schematic' | 'datasheet';
+  /** What was reviewed: a block by title, a mate by id, the loose parts, the whole design, or one IC by component id (datasheet). */
+  scope: { block: string } | { mate: string } | { loose: true } | { design: true } | { part: string };
   /** The scope's fingerprint when the run started: the record is fresh while it is the scope's now. */
   fingerprint: string;
   findings: ReviewFinding[];

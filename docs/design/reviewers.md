@@ -163,12 +163,18 @@ the record's `kind` keeps the two apart.
 | Mate | On a design of several boards, each mate: its two connectors and the nets that cross | `schematic:mate:<id>` |
 | Loose parts | The parts in no block and not guessed into one, on a design with blocks | `schematic:loose` |
 | Design | Everything, for a design with no blocks, and for later reviewers that read the whole (the brief) | `schematic:design` |
+| Datasheet | One IC (`category: 'ic'`) whose card has a `datasheet`: the IC and the parts that share a non-ground net with it, within its block when it is in one (else all of them). Its fingerprint also holds the card's `provenance.document`. See [datasheet-reviewer](datasheet-reviewer.md) §2 | `datasheet:part:<component id>` |
 
 A design with blocks is reviewed block by block; parts in no block and not guessed into one form one more
 scope, "Loose parts". A block that spans sheets is one scope (by title). A design without `description.blocks` is reviewed as one design scope until the agent
 describes blocks (the schematic guide already asks it to).
 
-A new query, `get_review_scopes`, lists each scope with its key, its parts, its boards on a design of several, and its
+Datasheet scopes come after the schematic ones. Until the datasheet reviewer is built (A4c) they are listed
+and fingerprinted only: `get_review_scopes` lists them (`kind: 'datasheet'`, `part` by refdes, their record
+state), while `staleScopes` (so the Review button, the gate and the coding agent's `review`), the Issues tab's
+lines and the eval leave them out, and `record_review` and `reviewScope` refuse them.
+
+A new query, `get_review_scopes`, lists each scope with its key, its `kind` (`schematic` or `datasheet`), its parts, its boards on a design of several, and its
 fingerprint, and whether its record is fresh (with its count of findings), stale or missing (`review`), with the record's `cost` when it has one. It is `reviewScopes`
 (`packages/kernel/src/review.ts`), and `checkFinding` takes its entries as the scope. The app and the runners use it to decide what to review; it is also how a
 reviewer is told its scope.
