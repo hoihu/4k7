@@ -4,6 +4,7 @@
 import {
   Agent,
   ScriptedProvider,
+  reviewStale,
   apiProblem,
   apiProvider,
   boardViewInfo,
@@ -38,6 +39,7 @@ import reviewSchematicGuide from '../../../../docs/design/review-schematic.md?ra
 import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
+import { reviewBlocked } from './reviewlines.ts';
 import { FIRST_BOARD_NAME, type ImportSources, type QueryContext } from '@4k7/kernel';
 import { BoardClient, type BoardStage, type RouteProgress } from './boardClient.ts';
 import { IngestState } from './ingest.svelte.ts';
@@ -1815,6 +1817,53 @@ class AppState {
   private makeProvider(): Provider {
     if (this.settings.provider === 'api' && !this.apiProblem) return apiProvider(this.apiChoice);
     return new ScriptedProvider([], { fallback: 'No chat provider is set up. Connect a coding agent or set up an API in Settings.', label: 'No model' });
+  }
+
+  /** The Issues tab's review run: the scope under way ('' before the first), null when none runs. */
+  reviewing = $state<string | null>(null);
+  private reviewStop: AbortController | null = null;
+
+  /** Why the Review button cannot run, or null (it needs the API the chat uses). */
+  get reviewBlocked() {
+    return reviewBlocked(this.settings.provider, this.apiProblem);
+  }
+
+  /**
+   * Review the stale and missing scopes (or `keys` again), one after another, on the chat's API and
+   * model, each record committed at once. Not counted in the chat's run budget: that is the gate's
+   * (A3f). See docs/design/reviewers.md §5.
+   */
+  async review(keys?: string[]) {
+    if (this.reviewing !== null || this.reviewBlocked) return;
+    const stop = (this.reviewStop = new AbortController());
+    this.reviewing = '';
+    try {
+      const r = await reviewStale({
+        design: () => this.kernel.draftDesign(),
+        diagnostics: () => this.kernel.diagnostics(),
+        provider: this.agent.provider,
+        exec: (tool, input) => this.runTool(tool, input),
+        task: reviewSchematicGuide,
+        ...(keys ? { keys } : {}),
+        signal: stop.signal,
+        onStart: (key) => (this.reviewing = key),
+        onRecord: async (op) => {
+          const t = await this.editPort.transact({ summary: `Review ${op.scope}`, ops: [op] });
+          if (t.status !== 'ok') throw new Error(t.rejection?.message ?? 'the record was refused');
+          await this.refresh();
+        },
+      });
+      if (r.dropped) this.flash(`Review stopped: ${r.dropped.replace(/^schematic:(block:)?/, '')} was not finished and is not recorded.`);
+    } catch (e) {
+      this.flash(`Review stopped: ${(e as Error).message}`);
+    } finally {
+      this.reviewing = null;
+      this.reviewStop = null;
+    }
+  }
+
+  stopReview() {
+    this.reviewStop?.abort();
   }
 
   /** The coding agent chosen for the chat. */

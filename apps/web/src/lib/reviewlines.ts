@@ -35,3 +35,9 @@ export function reviewLines(scopes: KernelState['reviews']): ReviewLine[] {
     return { key: s.key, text: `${title(s)}: ${what}${cost(s.cost)}`, state, ...(s.boards ? { boards: s.boards } : {}) };
   });
 }
+
+/** Why the Review button cannot run, or null: it runs on the API the chat uses (reviewers.md §5). */
+export function reviewBlocked(provider: 'api' | 'agent', apiProblem: string | null): string | null {
+  if (provider === 'agent') return 'Needs an API key; a review through your coding agent comes later.';
+  return apiProblem ? `Needs an API key: set one up in Settings (${apiProblem}).` : null;
+}

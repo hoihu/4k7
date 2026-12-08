@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EditOp } from '@4k7/schema';
-import { reviewLines } from '../src/lib/reviewlines.ts';
+import { ScriptedProvider, reviewStale, runKernelTool, type Provider, type ScriptStep } from '@4k7/agent';
+import { reviewBlocked, reviewLines } from '../src/lib/reviewlines.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 import { reviewScopes } from '../../../packages/kernel/src/review.ts';
 import type { Kernel } from '../../../packages/kernel/src/index.ts';
@@ -46,5 +47,32 @@ describe('reviewLines', () => {
     expect(lines).toContainEqual(expect.objectContaining({ text: 'LED: not reviewed since it changed, 14.2k tokens, 38 s', state: 'stale' }));
     expect(lines).toContainEqual(expect.objectContaining({ text: 'Power in: reviewed, nothing found, tokens unknown, 4 s', state: 'fresh' }));
     expect(lines).toContainEqual(expect.objectContaining({ text: 'Loose parts: not reviewed', state: 'missing' }));
+  });
+});
+
+describe('the Review button', () => {
+  it('needs the API the chat uses, set up', () => {
+    expect(reviewBlocked('agent', null)).toBe('Needs an API key; a review through your coding agent comes later.');
+    expect(reviewBlocked('api', 'no key')).toBe('Needs an API key: set one up in Settings (no key).');
+    expect(reviewBlocked('api', null)).toBeNull();
+  });
+
+  it('reviews the scopes not reviewed, and each line shows its findings, tokens and time (two boards)', async () => {
+    const k = twoBoards();
+    edit(k, [{ op: 'describe', blocks: [{ title: 'Power in', refs: ['J1', 'U1', 'C1', 'C2', 'C4', 'L1', 'D1', 'R1', 'R2'] }, { title: 'LED', refs: ['J3', 'R4', 'D2'] }] } as EditOp]);
+    const q = { op: 'get_net', net: 'LED_A' };
+    const use = (name: string, input: unknown) => ({ type: 'tool_use' as const, id: '', name, input });
+    const steps: ScriptStep[] = [
+      ({ messages }) => ((messages[0]!.content[0] as { text: string }).text.includes('block:LED') ? [use('design_query', q)] : [{ type: 'text', text: 'Nothing.' }]),
+      [use('report_finding', { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] })],
+    ];
+    const s = new ScriptedProvider([{ name: 'review', match: /./, steps }]);
+    const provider: Provider = { id: 'scripted', label: 'scripted', step: async (r) => ({ ...(await s.step(r)), usage: { input: 1000, cacheRead: 200, cacheWrite: 0, output: 100 } }) };
+    const port = { transact: async (tx: unknown) => k.transact(tx as never), query: async (x: unknown) => k.query(x as never), snapshot: async () => ({}) as never };
+    let t = 0;
+    await reviewStale({ design: () => k.draftDesign(), provider, exec: async (n, i) => (await runKernelTool(port, n, i))!, task: 'Review.', now: () => (t += 1000), onRecord: (op) => void k.transact({ summary: 'review', ops: [op] }) });
+    const lines = reviewLines(k.state().reviews);
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'LED: reviewed, 1 finding, 3.9k tokens, 1 s', state: 'fresh', boards: ['LED board'] }));
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'Power in: reviewed, nothing found, 1.3k tokens, 1 s', state: 'fresh' }));
   });
 });

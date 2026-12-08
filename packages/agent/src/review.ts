@@ -126,3 +126,41 @@ export function reviewPrompt(d: Design, key: string, parts: string[], diagnostic
   ];
   return lines.join('\n');
 }
+
+export interface ReviewStaleOptions extends Omit<ReviewOptions, 'diagnostics'> {
+  /** The design as it is now (the working copy), read again before each scope. */
+  design: () => Design | Promise<Design>;
+  diagnostics?: () => Diagnostic[] | Promise<Diagnostic[]>;
+  /** The scopes to review (again); default those stale or missing, in get_review_scopes order. */
+  keys?: string[];
+  onStart?: (key: string) => void;
+  /** Applies a scope's record as soon as its run ends (a transaction of it alone commits at once). */
+  onRecord: (op: RecordReviewOp) => unknown;
+}
+
+/**
+ * Reviews scopes one after another (docs/design/reviewers.md §5, "On request"). On abort the rest are
+ * not started and the scope then running is dropped: a run cut short is not recorded as reviewed.
+ */
+export async function reviewStale(opts: ReviewStaleOptions): Promise<{ recorded: string[]; dropped?: string }> {
+  const first = await opts.design();
+  const keys = opts.keys ?? reviewScopes(first).filter((s) => first.reviews?.[s.key]?.fingerprint !== s.fingerprint).map((s) => s.key);
+  const recorded: string[] = [];
+  for (const key of keys) {
+    if (opts.signal?.aborted) break;
+    const design = await opts.design();
+    if (!reviewScopes(design).some((s) => s.key === key)) continue; // gone since (a block renamed or emptied)
+    opts.onStart?.(key);
+    let op: RecordReviewOp;
+    try {
+      op = await reviewScope(design, key, { ...opts, diagnostics: (await opts.diagnostics?.()) ?? [] });
+    } catch (e) {
+      if (opts.signal?.aborted) return { recorded, dropped: key };
+      throw e;
+    }
+    if (opts.signal?.aborted) return { recorded, dropped: key };
+    await opts.onRecord(op);
+    recorded.push(key);
+  }
+  return { recorded };
+}
