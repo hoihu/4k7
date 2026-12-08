@@ -2,6 +2,7 @@
   import { GRID, RAIL_STEM, textRect } from '@4k7/parts';
   import { PAGE, type LabelView, type PageView, type PaperId, type PinView, type Prim, type Rect, type SheetView, type SymbolView } from '@4k7/schema';
   import { Dropped, SvgView, pastDrag, plainKey, type Pan } from '../canvas.svelte.ts';
+  import type { SchematicFocus } from '../focus.ts';
   import { schematicThemeStyle } from '../schematicThemes.ts';
 
   interface Props {
@@ -19,6 +20,10 @@
     selection?: string[];
     /** The selected net (id): its wires and labels are highlighted. */
     selectedNet?: string | null;
+    /** Active focus highlight from a changeset or ledger item. */
+    focus?: SchematicFocus | null;
+    /** Gentle hover highlight from a changeset or ledger row. */
+    hover?: SchematicFocus | null;
     onselect?: (refdes: string, additive: boolean) => void;
     /** A click on a wire or a net label. */
     onselectnet?: (netId: string) => void;
@@ -55,7 +60,7 @@
   type Dir = 'left' | 'right' | 'up' | 'down';
   type Spot = { page: number; x: number; y: number };
 
-  let { sheet, designName, pageCount, paper = 'A4', overlays = {}, hot = null, showDiff = true, selection = [], selectedNet = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
+  let { sheet, designName, pageCount, paper = 'A4', overlays = {}, hot = null, showDiff = true, selection = [], selectedNet = null, focus = null, hover = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
 
   /** A dragged name or value moves in whole steps of this, finer than the wires' grid so it fits between them. */
   const TEXT_STEP = 25;
@@ -92,6 +97,25 @@
     const r = view.visibleRect();
     return r && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
   }
+
+  /** Zoom & centre on `rect` (mils), or fit the whole sheet when null. */
+  export function focusBox(rect: Rect | null) {
+    if (!sheet) return;
+    lastSheet = sheet.id;
+    fittedFor = `${sheet.id}:${sheet.bbox.x},${sheet.bbox.y},${sheet.bbox.w},${sheet.bbox.h}`;
+    if (!rect) {
+      view.userMoved = false;
+      fit();
+      return;
+    }
+    view.fitRect(rect);
+    updateZoom();
+  }
+
+  const activeNet = $derived(selectedNet ?? focus?.netId ?? hover?.netId ?? null);
+  const focusRefs = $derived(new Set([...(focus?.refs ?? []), ...(hover?.refs ?? [])]));
+  const focusPin = $derived(focus?.pin ?? hover?.pin ?? null);
+  const focusBlock = $derived(focus?.blockRect ?? hover?.blockRect ?? null);
 
   function updateZoom() {
     if (!view.svg || !sheet) return;
@@ -508,7 +532,7 @@
     <!-- wires -->
     {#each sheet.wires as w, i (i)}
       <!-- (a wide invisible stroke makes the thin wire easy to click) -->
-      <g class="net" class:hl={w.netId === selectedNet} data-net={w.netId} data-wire={i}>
+      <g class="net" class:hl={w.netId === activeNet} data-net={w.netId} data-wire={i}>
         {#if onselectnet}<polyline class="wire-hit" points={w.pts.join(',')} />{/if}
         <polyline class="wire" points={w.pts.join(',')} />
       </g>
@@ -521,7 +545,7 @@
     {#each sheet.labels as l0, i (i)}
       {@const l = swung(l0, i)}
       {@const moved = supplyShift(i)}
-      <g class="net" class:hl={l.netId === selectedNet} class:swing={canEdit && (swingable(l0) || l0.kind !== 'net')} class:dragging={!!moved} data-net={l.netId} data-label={i} transform={moved ? `translate(${moved.dx} ${moved.dy})` : undefined}>
+      <g class="net" class:hl={l.netId === activeNet} class:swing={canEdit && (swingable(l0) || l0.kind !== 'net')} class:dragging={!!moved} data-net={l.netId} data-label={i} transform={moved ? `translate(${moved.dx} ${moved.dy})` : undefined}>
       {#if l.kind === 'ground' || l.kind === 'rail'}
         <!-- supplies are always vertical; on a horizontal lead a stub comes first -->
         {@const sx = l.x + (l.stub === 'left' ? -1 : l.stub === 'right' ? 1 : 0) * (l.stubLen ?? 100)}
@@ -632,7 +656,17 @@
         {@const b = box(s)}
         <rect class="selbox" x={b.x - 20} y={b.y - 20} width={b.w + 40} height={b.h + 40} rx="50" transform={b.transform} />
       {/if}
+      {#if focusRefs.has(s.refdes)}
+        {@const b = box(s)}
+        <rect class="focbox" x={b.x - 35} y={b.y - 35} width={b.w + 70} height={b.h + 70} rx="55" transform={b.transform} />
+      {/if}
     {/each}
+    {#if focusBlock}
+      <rect class="focbox" x={focusBlock.x} y={focusBlock.y} width={focusBlock.w} height={focusBlock.h} rx="40" />
+    {/if}
+    {#if focusPin}
+      <circle class="focpin" cx={focusPin.x} cy={focusPin.y} r="130" />
+    {/if}
     {#if picked?.kind === 'wire'}
       <polyline class="picked" points={picked.pts.join(',')} />
     {:else if picked?.kind === 'label'}
@@ -710,5 +744,7 @@
   .ov.hot { fill-opacity: .25; stroke-width: 26; }
   .scope { fill: none; stroke: var(--accent); stroke-width: 24; stroke-dasharray: 120 70; pointer-events: none; }
   .selbox { fill: var(--accent); fill-opacity: .06; stroke: var(--accent); stroke-width: 16; stroke-dasharray: 50 30; pointer-events: none; }
+  .focbox { fill: var(--warn); fill-opacity: .12; stroke: var(--warn); stroke-width: 24; pointer-events: none; }
+  .focpin { fill: none; stroke: var(--warn); stroke-width: 26; pointer-events: none; }
   .zoom { position: absolute; right: 8px; bottom: 26px; font-size: 11px; color: var(--txt-3); display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0 2px 0 8px; z-index: 2; }
 </style>

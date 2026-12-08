@@ -2,16 +2,145 @@
  * Changesets: entity-level diff between the committed design and the agent's working
  * copy, and merging of a user-selected subset of hunks.
  */
-import { openQuestions, planeStyleText, scriptPieces, type Component, type Design, type DrawnCopper, type Hunk } from '@4k7/schema';
+import { openQuestions, planeStyleText, scriptPieces, type Component, type Constraint, type Design, type DrawnCopper, type FocusHint, type Hunk, type SpecItem, type Waiver } from '@4k7/schema';
 import { layoutText } from '@4k7/parts';
 import { describeConstraint } from './netops.ts';
 import { clone, gcNets, gcParts, natCmp, valueOf } from './doc.ts';
 import { FIRST_BOARD, type BoardEntry, type BoardSettings } from '@4k7/schema';
-import { boardNameOf, boardsNow, FIRST_BOARD_NAME, formatFor, leftBoard, multiBoard, tidyBoards, tidyPlacements } from './boards.ts';
+import { boardList, boardNameOf, boardOf, boardsNow, findBoard, FIRST_BOARD_NAME, formatFor, leftBoard, multiBoard, settingsOf, tidyBoards, tidyPlacements } from './boards.ts';
 import { tidyMates } from './mates.ts';
 import { describeVerifier } from './spec.ts';
 
 const netName = (d: Design, id?: string) => (id ? d.nets[id]?.name ?? '?' : '∅');
+/** Board-side check codes: waivers and spec checks for these belong on the layout view. */
+const isBoardCode = (code: string) => /^(DRC|DRAW|FAB|PANEL|IMP|ASM|PLANE)\./.test(code);
+const SCHEMATIC_CONSTRAINT = new Set<Constraint['kind']>(['left_of', 'right_of', 'above', 'below', 'arrangement', 'sch_position', 'sch_block']);
+const BOARD_CONSTRAINT = new Set<Constraint['kind']>(['position', 'near', 'layer', 'room', 'belongs']);
+
+/** Where a constraint sits on the schematic or the board (for ChangesetCard and Inspector → Ledger). */
+export function constraintFocus(d: Design, k: Constraint): FocusHint | undefined {
+  const view: FocusHint['view'] = SCHEMATIC_CONSTRAINT.has(k.kind) ? 'schematic' : BOARD_CONSTRAINT.has(k.kind) ? 'board' : 'either';
+  if (k.kind === 'room') {
+    const blk = d.description?.blocks.find((b) => b.title === k.key);
+    const first = blk?.components.map((id) => d.components[id]).find((c): c is Component => !!c);
+    const boardRect = k.xMm !== undefined && k.yMm !== undefined && k.wMm !== undefined && k.hMm !== undefined ? { x: k.xMm, y: k.yMm, w: k.wMm, h: k.hMm } : undefined;
+    if (!boardRect && !k.key) return undefined;
+    return {
+      view: 'board',
+      ...(k.key ? { block: k.key } : {}),
+      ...(boardRect ? { boardRect } : {}),
+      ...(first ? { board: boardOf(d, first) } : {}),
+    };
+  }
+  if (k.kind === 'sch_block') {
+    const sheet = k.sheet && d.sheets[k.sheet] ? k.sheet : undefined;
+    if (!sheet && !k.key) return undefined;
+    return { view: 'schematic', ...(sheet ? { sheet } : {}), ...(k.key ? { block: k.key } : {}) };
+  }
+  const ca = k.a ? d.components[k.a] : undefined;
+  const cb = k.b ? d.components[k.b] : undefined;
+  const entities: string[] = [];
+  if (k.kind === 'near' && cb && k.key) {
+    if (ca) entities.push(ca.refdes);
+    entities.push(`${cb.refdes}.${k.key}`);
+  }
+  // for pin-level `near`, entities carries the exact pad so zooming does not drag in a whole IC courtyard
+  const refs = entities.length ? [] : [...new Set([ca, cb].filter((c): c is Component => !!c).map((c) => c.refdes))];
+  const boardAt = k.kind === 'position' && !k.rel && k.xMm !== undefined && k.yMm !== undefined ? { x: k.xMm, y: k.yMm } : undefined;
+  if (!refs.length && !entities.length && !boardAt) return undefined;
+  const first = ca ?? cb;
+  return {
+    view,
+    ...(refs.length ? { refs } : {}),
+    ...(entities.length ? { entities } : {}),
+    ...(first && d.sheets[first.sheet] ? { sheet: first.sheet } : {}),
+    ...(first ? { board: boardOf(d, first) } : {}),
+    ...(boardAt ? { boardAt } : {}),
+  };
+}
+
+/** Which board a waiver's entities sit on, when the waiver itself does not name one (multi-board designs). */
+function waiverBoard(d: Design, w: Waiver): string | undefined {
+  if (w.board && (!multiBoard(d) || d.boards?.[w.board])) return w.board;
+  if (!multiBoard(d)) return undefined;
+  const byRef = new Map(Object.values(d.components).map((c) => [c.refdes, c]));
+  for (const e of w.entities) {
+    const comp = byRef.get(e) ?? (e.includes('.') ? byRef.get(e.slice(0, e.indexOf('.'))) : undefined);
+    if (comp) return boardOf(d, comp);
+    const named = findBoard(d, e);
+    if (named) return named.id;
+    if (/^[tv]\d+$/.test(e)) {
+      for (const bd of boardList(d)) {
+        const s = settingsOf(d, bd.id);
+        if (s?.drawn?.tracks.some((t) => t.id === e) || s?.drawn?.vias.some((v) => v.id === e) || s?.laid?.some((t) => t.id === e)) return bd.id;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Where a waiver sits on the layout or schematic. */
+function waiverFocus(d: Design, w: Waiver, liveId?: string): FocusHint {
+  const board = waiverBoard(d, w);
+  return {
+    view: isBoardCode(w.code) ? 'board' : 'schematic',
+    ...(liveId ? { waiver: liveId } : {}),
+    ...(w.entities.length ? { entities: [...w.entities] } : {}),
+    ...(board ? { board } : {}),
+  };
+}
+
+/** Where a spec item's verifiers point, when any names a net, board or entity. */
+function specFocus(d: Design, it: SpecItem): FocusHint | undefined {
+  let fallback: FocusHint | undefined;
+  for (const v of it.verify) {
+    if (v.kind === 'check' && v.entities?.length) {
+      const ents: string[] = [];
+      for (const e of v.entities) {
+        if (e.startsWith('net:')) {
+          const n = d.nets[e.slice(4)];
+          if (n) ents.push(`net:${n.name}`);
+        } else {
+          const dot = e.indexOf('.');
+          const comp = d.components[dot >= 0 ? e.slice(0, dot) : e];
+          if (comp) ents.push(dot >= 0 ? `${comp.refdes}${e.slice(dot)}` : comp.refdes);
+          else ents.push(e);
+        }
+      }
+      if (ents.length) return { view: isBoardCode(v.code) ? 'board' : 'schematic', entities: ents };
+    }
+    if (v.kind === 'measure') {
+      if (v.net && d.nets[v.net]) return { view: 'either', net: v.net, ...(v.board ? { board: v.board } : {}) };
+      if (v.of.startsWith('board.')) fallback ??= { view: 'board', ...(v.board ? { board: v.board } : {}) };
+    }
+    if (v.kind === 'part' && v.board) fallback ??= { view: 'board', board: v.board };
+  }
+  return fallback;
+}
+
+/** Where a review scope sits (schematic block, mate or datasheet IC). */
+function reviewFocus(d: Design, key: string): FocusHint | undefined {
+  if (key.startsWith('schematic:block:')) return { view: 'schematic', block: key.slice('schematic:block:'.length) };
+  if (key.startsWith('schematic:mate:')) {
+    const m = d.mates?.[key.slice('schematic:mate:'.length)];
+    const refs = m ? [d.components[m.a]?.refdes, d.components[m.b]?.refdes].filter((r): r is string => !!r) : [];
+    return refs.length ? { view: 'schematic', refs } : undefined;
+  }
+  if (key.startsWith('datasheet:part:')) {
+    const c = d.components[key.slice('datasheet:part:'.length)];
+    return c ? { view: 'either', refs: [c.refdes], sheet: c.sheet, board: boardOf(d, c) } : undefined;
+  }
+  if (key === 'schematic:design' || key === 'schematic:loose') return { view: 'schematic' };
+  return undefined;
+}
+
+/** The single board a net belongs to when it only touches parts on one board of a multi-board design. */
+function netBoard(d: Design, netId: string): string | undefined {
+  if (!multiBoard(d)) return undefined;
+  const boards = new Set<string>();
+  for (const c of Object.values(d.components)) if (Object.values(c.pins).includes(netId)) boards.add(boardOf(d, c));
+  return boards.size === 1 ? [...boards][0] : undefined;
+}
 
 export function computeHunks(base: Design, draft: Design): Hunk[] {
   const hunks: Hunk[] = [];
@@ -21,6 +150,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
   for (const id of ids) {
     const a = base.components[id];
     const b = draft.components[id];
+    const compFocus = (c: Component): FocusHint => ({ view: 'either', refs: [c.refdes], sheet: c.sheet, board: boardOf(draft, c) });
     if (!a && b) {
       const conns = Object.entries(b.pins)
         .sort(([x], [y]) => natCmp(x, y))
@@ -32,6 +162,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
         entityId: id,
         title: `${b.refdes} ${valueOf(draft, b)}`,
         details: [b.part, ...paramsList(b), ...(b.dnp ? ['do not populate'] : []), ...(conns.length ? [conns.join(', ')] : [])],
+        focus: compFocus(b),
       });
     } else if (a && !b) {
       hunks.push({ id: `component:${id}`, kind: 'component', change: 'remove', entityId: id, title: `${a.refdes} ${valueOf(base, a)}`, details: [a.part] });
@@ -41,7 +172,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
         const va = valueOf(base, a);
         const vb = valueOf(draft, b);
         const title = a.refdes !== b.refdes ? `${a.refdes} → ${b.refdes}` : va !== vb ? `${b.refdes} ${va} → ${vb}` : `${b.refdes} ${details[0]}`;
-        hunks.push({ id: `component:${id}`, kind: 'component', change: 'change', entityId: id, title, details });
+        hunks.push({ id: `component:${id}`, kind: 'component', change: 'change', entityId: id, title, details, focus: compFocus(b) });
       }
     }
   }
@@ -51,7 +182,8 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
     const a = base.parts[id];
     const b = draft.parts[id]!;
     if (!a || JSON.stringify(a) === JSON.stringify(b)) continue;
-    const users = Object.values(draft.components).filter((c) => c.part === id).map((c) => c.refdes).sort(natCmp);
+    const userComps = Object.values(draft.components).filter((c) => c.part === id).sort((x, y) => natCmp(x.refdes, y.refdes));
+    const users = userComps.map((c) => c.refdes);
     const what: string[] = [];
     const details: string[] = [id];
     const ua = a.units?.length ?? 0;
@@ -77,6 +209,8 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
     if ((a.mpn ?? '') !== (b.mpn ?? '')) what.push(`name: ${a.mpn ?? a.id} → ${b.mpn ?? b.id}`);
     if ((a.title ?? '') !== (b.title ?? '')) what.push(`title: ${b.title ?? 'none'}`);
     if (!what.length) what.push('part card changed');
+    const first = userComps[0];
+    const partBoards = new Set(userComps.map((c) => boardOf(draft, c)));
     hunks.push({
       id: `part:${id}`,
       kind: 'part',
@@ -84,6 +218,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       entityId: id,
       title: `${users.join(', ') || id} ${what.join('; ')}`,
       details,
+      ...(first ? { focus: { view: 'either', refs: users, sheet: first.sheet, ...(partBoards.size === 1 ? { board: [...partBoards][0] } : {}) } } : {}),
     });
   }
 
@@ -123,6 +258,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       entityId: 'paper',
       title: `schematic paper: ${draft.paper ?? 'A4'}`,
       details: [],
+      focus: { view: 'schematic' },
     });
   }
 
@@ -152,6 +288,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       entityId: 'board',
       title: `${named} ${b?.width && b?.height ? `${b.width} × ${b.height} mm` : 'sized to fit'}, ${b?.layers ?? 2} layers`,
       details: boardDetails(draft, base.board, b),
+      focus: { view: 'board', board: FIRST_BOARD },
     });
   }
 
@@ -174,6 +311,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
           ? `board "${a?.name ?? FIRST_BOARD_NAME}" renamed "${e.name}"`
           : `board "${e.name}"${a && a.name !== e.name ? ` (was "${a.name}")` : ''} ${b?.width && b?.height ? `${b.width} × ${b.height} mm` : 'sized to fit'}, ${b?.layers ?? 2} layers`,
       details: e && id !== FIRST_BOARD ? boardDetails(draft, a?.settings, b) : [],
+      ...(e ? { focus: { view: 'board', board: id } } : {}),
     });
   }
 
@@ -191,7 +329,8 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       if (va !== vb) details.push(`${k}: ${va ?? '∅'} → ${vb ?? '∅'}`);
     }
     if (details.length) {
-      hunks.push({ id: `net:${id}`, kind: 'net', change: a ? 'change' : 'add', entityId: id, title: `net ${b.name}`, details });
+      const board = netBoard(draft, id);
+      hunks.push({ id: `net:${id}`, kind: 'net', change: a ? 'change' : 'add', entityId: id, title: `net ${b.name}`, details, focus: { view: 'either', net: id, ...(board ? { board } : {}) } });
     }
   }
 
@@ -199,16 +338,22 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
   for (const id of new Set([...Object.keys(base.ledger), ...Object.keys(draft.ledger)])) {
     const a = base.ledger[id];
     const b = draft.ledger[id];
-    if (!a && b) hunks.push({ id: `constraint:${id}`, kind: 'constraint', change: 'add', entityId: id, title: describeConstraint(draft, b), details: [b.strength, ...(b.source.quote ? [`“${b.source.quote}”`] : [])] });
-    if (a && !b) hunks.push({ id: `constraint:${id}`, kind: 'constraint', change: 'remove', entityId: id, title: describeConstraint(base, a), details: [] });
+    if (!a && b) {
+      const focus = constraintFocus(draft, b);
+      hunks.push({ id: `constraint:${id}`, kind: 'constraint', change: 'add', entityId: id, title: describeConstraint(draft, b), details: [b.strength, ...(b.source.quote ? [`“${b.source.quote}”`] : [])], ...(focus ? { focus } : {}) });
+    }
+    if (a && !b) {
+      const focus = constraintFocus(draft, a);
+      hunks.push({ id: `constraint:${id}`, kind: 'constraint', change: 'remove', entityId: id, title: describeConstraint(base, a), details: [], ...(focus ? { focus } : {}) });
+    }
   }
   for (const id of new Set([...Object.keys(base.waivers), ...Object.keys(draft.waivers)])) {
     const a = base.waivers[id];
     const b = draft.waivers[id];
-    if (!a && b) hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'add', entityId: id, title: `waive ${b.code}`, details: [b.entities.join(', '), b.reason] });
-    if (a && !b) hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'remove', entityId: id, title: `waive ${a.code}`, details: [] });
+    if (!a && b) hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'add', entityId: id, title: `waive ${b.code}`, details: [b.entities.join(', '), b.reason], focus: waiverFocus(draft, b, id) });
+    if (a && !b) hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'remove', entityId: id, title: `waive ${a.code}`, details: [], focus: waiverFocus(draft, a) });
     if (a && b && a.entities.join(',') !== b.entities.join(',')) {
-      hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'change', entityId: id, title: `waive ${b.code}`, details: [`${a.entities.join(', ')} → ${b.entities.join(', ')}`] });
+      hunks.push({ id: `waiver:${id}`, kind: 'waiver', change: 'change', entityId: id, title: `waive ${b.code}`, details: [`${a.entities.join(', ')} → ${b.entities.join(', ')}`], focus: waiverFocus(draft, b, id) });
     }
   }
   /* the spec: what the product must do (docs/design/spec.md §4) */
@@ -216,8 +361,14 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
     const a = base.spec?.[id];
     const b = draft.spec?.[id];
     const who = (q: NonNullable<typeof b>) => (q.source.type === 'agent' ? ['assumed: not confirmed by the user'] : q.source.quote ? [`“${q.source.quote}”`] : []);
-    if (!a && b) hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'add', entityId: id, title: `spec: ${b.text}`, details: [...(b.verify.length ? b.verify.map((v) => describeVerifier(draft, v)) : ['nothing verifies it yet']), ...who(b)] });
-    if (a && !b) hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'remove', entityId: id, title: `spec: ${a.text}`, details: [] });
+    if (!a && b) {
+      const focus = specFocus(draft, b);
+      hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'add', entityId: id, title: `spec: ${b.text}`, details: [...(b.verify.length ? b.verify.map((v) => describeVerifier(draft, v)) : ['nothing verifies it yet']), ...who(b)], ...(focus ? { focus } : {}) });
+    }
+    if (a && !b) {
+      const focus = specFocus(draft, a);
+      hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'remove', entityId: id, title: `spec: ${a.text}`, details: [], ...(focus ? { focus } : {}) });
+    }
     if (a && b && JSON.stringify(a) !== JSON.stringify(b)) {
       const was = a.verify.map((v) => describeVerifier(base, v));
       const now = b.verify.map((v) => describeVerifier(draft, v));
@@ -227,7 +378,8 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
         ...was.filter((x) => !now.includes(x)).map((x) => `− ${x}`),
         ...(a.source.type === 'agent' && b.source.type === 'user' ? [`confirmed by the user${b.source.quote ? `: “${b.source.quote}”` : ''}`] : []),
       ];
-      hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'change', entityId: id, title: `spec: ${b.text}`, details });
+      const focus = specFocus(draft, b);
+      hunks.push({ id: `spec:${id}`, kind: 'spec', change: 'change', entityId: id, title: `spec: ${b.text}`, details, ...(focus ? { focus } : {}) });
     }
   }
   /* reviewer runs, one hunk per scope key (docs/design/reviewers.md §3) */
@@ -236,18 +388,32 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
     const b = draft.reviews?.[key];
     if (JSON.stringify(a ?? null) === JSON.stringify(b ?? null)) continue;
     const n = (r: NonNullable<typeof b>) => `${r.findings.length} finding${r.findings.length === 1 ? '' : 's'}`;
-    hunks.push({ id: `review:${key}`, kind: 'review', change: !a ? 'add' : !b ? 'remove' : 'change', entityId: key, title: `review ${key}`, details: b ? [n(b)] : [] });
+    const focus = reviewFocus(draft, key);
+    hunks.push({ id: `review:${key}`, kind: 'review', change: !a ? 'add' : !b ? 'remove' : 'change', entityId: key, title: `review ${key}`, details: b ? [n(b)] : [], ...(focus ? { focus } : {}) });
   }
   for (const id of new Set([...Object.keys(base.mates ?? {}), ...Object.keys(draft.mates ?? {})])) {
     const a = base.mates?.[id];
     const b = draft.mates?.[id];
     const refs = (d: Design, m: { a: string; b: string }) => `${d.components[m.a]?.refdes ?? '?'} ↔ ${d.components[m.b]?.refdes ?? '?'}`;
-    if (!a && b) hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'add', entityId: id, title: `mate ${refs(draft, b)}`, details: [b.kind, ...(b.map ? ['pins as mapped'] : [])] });
-    if (a && !b) hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'remove', entityId: id, title: `mate ${refs(base, a)}`, details: [] });
-    if (a && b && JSON.stringify(a) !== JSON.stringify(b)) hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'change', entityId: id, title: `mate ${refs(draft, b)}`, details: [`${a.kind} → ${b.kind}`] });
+    const mateFocus = (m: { a: string; b: string }): FocusHint | undefined => {
+      const rs = [draft.components[m.a]?.refdes, draft.components[m.b]?.refdes].filter((r): r is string => !!r);
+      return rs.length ? { view: 'either', refs: rs } : undefined;
+    };
+    if (!a && b) {
+      const focus = mateFocus(b);
+      hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'add', entityId: id, title: `mate ${refs(draft, b)}`, details: [b.kind, ...(b.map ? ['pins as mapped'] : [])], ...(focus ? { focus } : {}) });
+    }
+    if (a && !b) {
+      const focus = mateFocus(a);
+      hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'remove', entityId: id, title: `mate ${refs(base, a)}`, details: [], ...(focus ? { focus } : {}) });
+    }
+    if (a && b && JSON.stringify(a) !== JSON.stringify(b)) {
+      const focus = mateFocus(b);
+      hunks.push({ id: `mate:${id}`, kind: 'mate', change: 'change', entityId: id, title: `mate ${refs(draft, b)}`, details: [`${a.kind} → ${b.kind}`], ...(focus ? { focus } : {}) });
+    }
   }
   for (const id of Object.keys(draft.sheets)) {
-    if (!base.sheets[id]) hunks.push({ id: `sheet:${id}`, kind: 'sheet', change: 'add', entityId: id, title: `sheet ${draft.sheets[id]!.name}`, details: [] });
+    if (!base.sheets[id]) hunks.push({ id: `sheet:${id}`, kind: 'sheet', change: 'add', entityId: id, title: `sheet ${draft.sheets[id]!.name}`, details: [], focus: { view: 'schematic', sheet: id } });
   }
   for (const id of Object.keys(base.sheets)) {
     if (!draft.sheets[id]) hunks.push({ id: `sheet:${id}`, kind: 'sheet', change: 'remove', entityId: id, title: `sheet ${base.sheets[id]!.name}`, details: [] });
@@ -255,7 +421,7 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
   for (const [id, b] of Object.entries(draft.sheets)) {
     const a = base.sheets[id];
     if (a && (a.board ?? FIRST_BOARD) !== (b.board ?? FIRST_BOARD)) {
-      hunks.push({ id: `sheet:${id}`, kind: 'sheet', change: 'change', entityId: id, title: `sheet ${b.name} on board "${boardNameOf(draft, b.board)}"`, details: [`was on "${boardNameOf(base, a.board)}"`] });
+      hunks.push({ id: `sheet:${id}`, kind: 'sheet', change: 'change', entityId: id, title: `sheet ${b.name} on board "${boardNameOf(draft, b.board)}"`, details: [`was on "${boardNameOf(base, a.board)}"`], focus: { view: 'schematic', sheet: id } });
     }
   }
 
@@ -271,15 +437,19 @@ export function computeHunks(base: Design, draft: Design): Hunk[] {
       const [comp, unit] = k.split('#') as [string, string];
       return `${(draft.components[comp] ?? base.components[comp])?.refdes ?? comp}${unit}`;
     };
-    const moved = [...wb].filter(([k, v]) => wa.has(k) && wa.get(k) !== v).map(([k]) => ref(k)).sort(natCmp);
-    const added = [...wb.keys()].filter((k) => !wa.has(k)).map(ref).sort(natCmp);
+    const movedKeys = [...wb].filter(([k, v]) => wa.has(k) && wa.get(k) !== v).map(([k]) => k);
+    const addedKeys = [...wb.keys()].filter((k) => !wa.has(k));
+    const moved = movedKeys.map(ref).sort(natCmp);
+    const added = addedKeys.map(ref).sort(natCmp);
     // a part's text as it stands to the part, so a moved part's does not count
     const texts = (x: typeof a) => new Map((x?.symbols ?? []).map((s) => [`${s.comp}#${s.unit ?? ''}`, JSON.stringify([s.ref.x - s.x, s.ref.y - s.y, s.ref.anchor, s.value.x - s.x, s.value.y - s.y, s.value.anchor])]));
     const [ta, tb] = [texts(a), texts(b)];
-    const text = [...tb].filter(([k, v]) => ta.has(k) && ta.get(k) !== v && wa.get(k) === wb.get(k)).map(([k]) => ref(k)).sort(natCmp);
+    const textKeys = [...tb].filter(([k, v]) => ta.has(k) && ta.get(k) !== v && wa.get(k) === wb.get(k)).map(([k]) => k);
+    const text = textKeys.map(ref).sort(natCmp);
     const details = [moved.length ? `moved: ${moved.join(', ')}` : '', text.length ? `name or value moved: ${text.join(', ')}` : '', a && added.length ? `drawn in free space: ${added.join(', ')}` : ''].filter(Boolean);
     const title = !a ? `schematic ${sheet}: arranged by the agent from here on` : !b ? `schematic ${sheet}: drawn by the auto-layout again` : `schematic ${sheet}: drawing`;
-    hunks.push({ id: `drawing:${id}`, kind: 'drawing', change: 'change', entityId: id, title, details: details.length ? details : ['wires and labels'] });
+    const changedRefs = a && b ? [...new Set([...movedKeys, ...addedKeys, ...textKeys].map((k) => draft.components[k.split('#')[0]!]?.refdes).filter((r): r is string => !!r))] : [];
+    hunks.push({ id: `drawing:${id}`, kind: 'drawing', change: 'change', entityId: id, title, details: details.length ? details : ['wires and labels'], focus: { view: 'schematic', sheet: id, ...(changedRefs.length ? { refs: changedRefs } : {}) } });
   }
 
   /* the enclosure: its brief and its script, each a hunk of its own */

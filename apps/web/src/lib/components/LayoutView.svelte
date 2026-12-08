@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, mergeFindings, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
   import { checkExport } from '../netcheckClient.ts';
   import { fabExportWarning } from '../fabExportWarning.ts';
   import { FIRST_BOARD, planeNames, userPlaced, whose, type Diagnostic, type CopperLayer, type HousePlacement } from '@4k7/schema';
   import { app } from '../app.svelte.ts';
+  import { resolveBoardFocus, type BoardFocus } from '../focus.ts';
   import Board3DView from './Board3DView.svelte';
   import BoardCanvas from './BoardCanvas.svelte';
   import type { TopView } from '../three-body.ts';
@@ -291,6 +293,53 @@
     marker = d.at ?? null;
     app.selection = d.entities.filter((e) => b?.parts.some((p) => p.refdes === e));
   }
+
+  let boardFocus = $state.raw<BoardFocus | null>(null);
+  let appliedFocusSeq = 0;
+  let appliedNeedsRouted = false;
+  const boardHover = $derived.by(() => {
+    const h = app.hoverFocus;
+    if (!h || h.view === 'schematic' || !shown) return null;
+    if (h.board && h.board !== app.shownBoard) return null;
+    return resolveBoardFocus(h, shown, app.boardStage);
+  });
+
+  $effect(() => {
+    const req = app.focusRequest;
+    const board = shown;
+    const stage = app.boardStage;
+    const busy = app.boardBusy;
+    const cv = canvas2d;
+    if (!req || req.target !== 'lay') {
+      boardFocus = null;
+      return;
+    }
+    if (!board || !cv) return;
+    if (req.hint.board && req.hint.board !== app.shownBoard) return;
+    const fresh = !busy && stage === 'routed' && app.boardCurrent;
+    if (req.seq === appliedFocusSeq && (!appliedNeedsRouted || !fresh)) return;
+    const res = resolveBoardFocus(req.hint, board, stage);
+    appliedFocusSeq = req.seq;
+    appliedNeedsRouted = !fresh || !!res?.needsRouted;
+    if (!res) {
+      boardFocus = null;
+      return;
+    }
+    boardFocus = res;
+    for (const l of res.layers) {
+      if (!untrack(() => show[l])) show[l] = true;
+    }
+    const wasHidden = untrack(() => mode !== '2d' || !show2d);
+    if (wasHidden) {
+      mode = '2d';
+      show2d = true;
+      void tick().then(() => {
+        if (app.focusRequest?.seq === req.seq) canvas2d?.focusBox(res.rect);
+      });
+    } else {
+      cv.focusBox(res.rect);
+    }
+  });
 </script>
 
 <section class="lay" class:nochat={!app.chatOpen}>
@@ -306,9 +355,11 @@
       show={canvasShow}
       {hotNet}
       {marker}
+      focus={boardFocus}
+      hover={boardHover}
       selection={app.selection}
       onselect={(r, add) => app.toggleSelect(r, add)}
-      onclear={() => ((app.selection = []), (marker = null))}
+      onclear={() => ((app.selection = []), (marker = null), app.clearFocus())}
       onhovernet={(n) => (hotNet = n)}
       onplace={(ref, x, y, rot) => app.userEdit(`Place ${ref}`, [{ op: 'place', ref, x_mm: x, y_mm: y, rot }])}
       onlock={toggleLock}

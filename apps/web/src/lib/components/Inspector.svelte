@@ -447,8 +447,30 @@
       {/if}
       <ul class="rows">
         {#each app.k?.ledger ?? [] as k (k.id)}
-          <li class="r" title={k.quote ? `“${k.quote}”` : k.id}>
-            <span class="grow trunc mono">{k.text}</span>
+          {@const active = app.focusedKey === `ledger:${k.id}`}
+          <li
+            class="r"
+            class:focused={active}
+            title={k.quote ? `“${k.quote}”` : k.id}
+            onmouseenter={() => (app.hoverFocus = k.focus ?? null)}
+            onmouseleave={() => (app.hoverFocus = null)}
+          >
+            {#if k.focus}
+              <button
+                type="button"
+                class="rowhit"
+                aria-label="Focus {k.text}"
+                title={[k.quote ? `“${k.quote}”` : k.id, `Click to focus on the ${k.focus.view === 'board' ? 'layout' : k.focus.view === 'schematic' ? 'schematic' : 'canvas'}`].filter(Boolean).join('\n')}
+                onclick={() => app.focusItem(`ledger:${k.id}`, k.focus!)}
+              >
+                <span class="grow trunc mono">{k.text}</span>
+                <span class="loc" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="4.5" /><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2" /></svg>
+                </span>
+              </button>
+            {:else}
+              <span class="grow trunc mono">{k.text}</span>
+            {/if}
             {#if k.status === 'violated'}<span class="tag err">violated</span>{/if}
             <span class="tag" class:hard={k.strength === 'hard'}>{k.strength}</span>
             <button class="ib x" aria-label="Remove {k.text}" onclick={() => app.userEdit(`Remove constraint ${k.text}`, [{ op: 'remove_constraint', id: k.id }])}>✕</button>
@@ -707,4 +729,8 @@
   .jl .l2 { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .jl .grow { min-width: 0; }
   .tag.ok { color: var(--ok, var(--accent-txt)); border-color: currentColor; }
+  .r.focused { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+  .rowhit { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 2px 0; text-align: left; cursor: pointer; }
+  .loc { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; color: var(--txt-3); opacity: 0.65; transition: color .12s, background .12s, opacity .12s; }
+  .rowhit:hover .loc, .rowhit:focus-visible .loc, .r.focused .loc { color: var(--accent-txt); background: var(--accent-soft); opacity: 1; }
 </style>

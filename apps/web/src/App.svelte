@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app, type View } from './lib/app.svelte.ts';
+  import { resolveSchematicFocus, type SchematicFocus } from './lib/focus.ts';
   import { server } from './lib/server.svelte.ts';
   import Chat from './lib/components/Chat.svelte';
   import Inspector from './lib/components/Inspector.svelte';
@@ -34,6 +35,43 @@
 
   let pane = $state<'chat' | 'canvas' | 'insp'>('canvas');
 
+  let schFocus = $state.raw<SchematicFocus | null>(null);
+  let appliedFocusSeq = 0;
+  const schHover = $derived.by(() => {
+    const h = app.hoverFocus;
+    if (!h || h.view === 'board' || !app.k) return null;
+    const r = resolveSchematicFocus(h, app.k.view.sheets, app.sheet, app.k.diagnostics);
+    return r && r.sheetIndex === app.sheet ? r : null;
+  });
+
+  $effect(() => {
+    const req = app.focusRequest;
+    const k = app.k;
+    const cv = canvas;
+    if (!req || req.target !== 'sch') {
+      schFocus = null;
+      return;
+    }
+    if (!k || !cv || req.seq === appliedFocusSeq) return;
+    appliedFocusSeq = req.seq;
+    const curSheet = untrack(() => app.sheet);
+    const res = resolveSchematicFocus(req.hint, k.view.sheets, curSheet, k.diagnostics);
+    if (!res) {
+      schFocus = null;
+      return;
+    }
+    schFocus = res;
+    pane = 'canvas';
+    if (res.sheetIndex !== curSheet) {
+      app.sheet = res.sheetIndex;
+      void tick().then(() => {
+        if (app.focusRequest?.seq === req.seq) canvas?.focusBox(res.rect);
+      });
+    } else {
+      cv.focusBox(res.rect);
+    }
+  });
+
   // the update banner, once dismissed, stays away for that version
   let updateDismissed = $state(sessionStorage.getItem('4k7.update.dismissed'));
   const update = $derived(server.update && server.update.version !== updateDismissed ? server.update : null);
@@ -65,7 +103,7 @@
         e.preventDefault();
         print();
       }
-      if (e.key === 'Escape') app.selection = [];
+      if (e.key === 'Escape') app.clearSelection();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -194,6 +232,8 @@
             showDiff={app.showDiff}
             selection={app.selection}
             selectedNet={app.selectedNet}
+            focus={schFocus && schFocus.sheetIndex === app.sheet ? schFocus : null}
+            hover={schHover}
             onselect={(r, add) => app.toggleSelect(r, add)}
             onselectnet={(n) => app.selectNet(n)}
             onclear={() => app.clearSelection()}
