@@ -7,13 +7,15 @@ import { BoardImageInput, CalcCall, FindingInput, ImageInput, QueryOp, REVIEW_QU
 import { hash } from './board.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { canonicalJson, stableJson } from './canonical.ts';
-import { applyWaivers, cardOf, closest, findComponent, findNet, isGroundNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins } from './doc.ts';
+import { applyWaivers, cardOf, closest, findComponent, findNet, isGroundNet, natCmp, netMembers, pinLabel, reject, RejectError, resolvePins, type PinHandle } from './doc.ts';
 import { formatZod } from './kernel.ts';
 import { blockAssignment } from './layout.ts';
 
 /** What the run reviews: the ids of its parts (a block's, a mate's connectors, or every part). */
 export interface ReviewScope {
   parts: string[];
+  /** What it is; a datasheet scope's `{ part }` is the IC whose datasheet the run reads. */
+  scope?: ReviewRecord['scope'];
 }
 
 /** A scope as reviewScopes lists it: its record key ("schematic:block:Power in"), what it is, its boards and its fingerprint. */
@@ -90,7 +92,7 @@ function fingerprint(d: Design, parts: string[], extra: unknown): string {
   return hash(stableJson({ comps: comps.sort(by((c) => c.id)), nets: netList.sort(by((n) => n.name)), spec: spec.sort(by((q) => q.id)), extra }));
 }
 
-/** True for a datasheet scope's key: listed and fingerprinted, but no reviewer runs one yet (A4c). */
+/** True for a datasheet scope's key: recorded by record_review, but no reviewer runs one yet (A4c part 2). */
 export const isDatasheetScope = (key: string) => key.startsWith('datasheet:');
 
 /** get_review_scopes: each scope with its kind, its parts by refdes, on several boards its boards by name, and its record: fresh, stale or missing. */
@@ -112,23 +114,54 @@ export function reviewScopesAnswer(d: Design) {
         ...(r?.cost ? { cost: r.cost } : {}),
       };
     }),
-    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed). kind datasheet: one IC with its datasheet and the parts on its nets (ground left out); its fingerprint also holds the datasheet document. Datasheet reviews are not built yet: these are listed, not reviewed.",
+    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed). kind datasheet: one IC with its datasheet and the parts on its nets (ground left out); its fingerprint also holds the datasheet document. Datasheet reviews are not run yet: these are listed, not reviewed.",
   };
 }
 
 /**
  * The findings of the fresh records (their fingerprint is the scope's now) as diagnostics, with their
  * evidence and marked where a waiver covers them; a stale record's are left out, and come back when
- * undo brings its scope back. See docs/design/reviewers.md §3.
+ * undo brings its scope back. See docs/design/reviewers.md §3. A finding's proposed constraint is its
+ * fix hint, a `constrain` op; once the ledger holds it the finding is left out
+ * (docs/design/datasheet-reviewer.md §2).
  */
 export function reviewDiagnostics(d: Design): Diagnostic[] {
   if (!d.reviews) return [];
   const now = new Map(reviewScopes(d).map((s) => [s.key, s.fingerprint]));
   const out: Diagnostic[] = Object.entries(d.reviews)
     .filter(([key, r]) => now.get(key) === r.fingerprint)
-    .flatMap(([, r]) => r.findings.map((f) => ({ code: f.code, severity: f.severity, message: f.message, entities: [...f.entities], evidence: structuredClone(f.evidence) })));
+    .flatMap(([, r]) =>
+      r.findings.flatMap((f) => {
+        const hint = f.constraint && proposal(d, f);
+        if (hint === null) return [];
+        return [{ code: f.code, severity: f.severity, message: f.message, entities: [...f.entities], evidence: structuredClone(f.evidence), ...(hint ? { fixHints: [hint] } : {}) }];
+      }),
+    );
   applyWaivers(d, out);
   return out;
+}
+
+/**
+ * A finding's proposed near constraint as a `constrain` op, with the page of its datasheet evidence on
+ * b; null when the ledger holds it already (same a, b and pin, a limit no larger); undefined when its
+ * parts or pin are no longer in the design.
+ */
+function proposal(d: Design, f: ReviewFinding): EditOp | null | undefined {
+  const k = f.constraint!;
+  const a = findComponent(d, k.a);
+  const b = findComponent(d, k.b);
+  if (!a || !b) return undefined;
+  let pin: string;
+  try {
+    pin = resolvePins(d, `${b.refdes}.${k.pin}`)[0]!.pin.number;
+  } catch (e) {
+    if (e instanceof RejectError) return undefined;
+    throw e;
+  }
+  if (Object.values(d.ledger).some((c) => c.kind === 'near' && c.a === a.id && c.b === b.id && c.key === pin && (c.maxMm ?? 3) <= k.max_mm)) return null;
+  const page = f.evidence.find((e) => e.kind === 'datasheet' && findComponent(d, e.part)?.id === b.id) as { page: number } | undefined;
+  if (!page) return undefined;
+  return { op: 'constrain', kind: 'near', a: a.refdes, b: b.refdes, pin: k.pin, max_mm: k.max_mm, strength: 'soft', from: { part: b.refdes, page: page.page }, ...(k.quote ? { quote: k.quote } : {}) };
 }
 
 /**
@@ -140,7 +173,6 @@ export function recordReview(d: Design, op: Extract<EditOp, { op: 'record_review
   const scopes = reviewScopes(d);
   const s = scopes.find((x) => x.key === op.scope);
   if (!s) reject({ code: 'REF_UNKNOWN', message: `No review scope "${op.scope}"; get_review_scopes lists them.`, candidates: closest(op.scope, scopes.map((x) => x.key)) });
-  if (isDatasheetScope(s.key)) reject({ code: 'INVALID_OP', message: `${s.key}: datasheet reviews are not built yet (A4c); record a schematic scope.` });
   const findings: ReviewFinding[] = [];
   op.findings.forEach((input, i) => {
     const code = ReviewFinding.shape.code.safeParse(input.code);
@@ -158,7 +190,7 @@ export function recordReview(d: Design, op: Extract<EditOp, { op: 'record_review
   });
   const kept = new Set(scopes.map((x) => x.key));
   const reviews: Record<string, ReviewRecord> = Object.fromEntries(Object.entries(d.reviews ?? {}).filter(([key]) => kept.has(key)));
-  reviews[s.key] = { kind: 'schematic', scope: s.scope, fingerprint: op.fingerprint, findings, ...(op.cost ? { cost: op.cost } : {}), ...(op.model ? { model: op.model } : {}) };
+  reviews[s.key] = { kind: isDatasheetScope(s.key) ? 'datasheet' : 'schematic', scope: s.scope, fingerprint: op.fingerprint, findings, ...(op.cost ? { cost: op.cost } : {}), ...(op.model ? { model: op.model } : {}) };
   d.reviews = reviews;
   const stale = op.fingerprint !== s.fingerprint ? ' (the scope has changed since: stale)' : '';
   return { op: op.op, effect: `recorded the review of ${s.key}: ${findings.length} finding${findings.length === 1 ? '' : 's'}${stale}`, ids: [s.key] };
@@ -176,6 +208,8 @@ export type Refusal = Omit<Rejection, 'opIndex'>;
 export type FindingCheck = { ok: true; finding: ReviewFinding } | { ok: false; refusal: Refusal };
 
 export function checkFinding(d: Design, input: unknown, run: { code: string; scope: ReviewScope; seen: ReviewSeen; reported: ReviewFinding[] }): FindingCheck {
+  const kind = (input as { constraint?: { kind?: unknown } } | null)?.constraint?.kind;
+  if (kind !== undefined && kind !== 'near') return refuse('CONSTRAINT_INVALID', `constraint: kind ${JSON.stringify(kind)} is not proposed by a reviewer; only near (a part kept within max_mm of a pin of the IC). Report other advice as an info finding with its page.`);
   const parsed = FindingInput.safeParse(input);
   if (!parsed.success) return refuse('INVALID_OP', `${formatZod(parsed.error.issues)}. Report severity (warning or info), a message of at most 400 characters, at least one entity and one piece of evidence.`);
   const f = parsed.data;
@@ -188,15 +222,50 @@ export function checkFinding(d: Design, input: unknown, run: { code: string; sco
     }
     const entities = named.map((n) => n.name);
     const evidence = f.evidence.map((e) => resolve(d, e, run.seen));
+    const constraint = f.constraint && proposed(d, f.constraint, run, evidence);
     const key = (x: { entities: string[]; message: string }) => canonicalJson([[...x.entities].sort(), x.message]);
     if (run.reported.some((r) => key(r) === key({ entities, message: f.message }))) {
       return refuse('FINDING_REPEATED', 'This run reported the same finding already. Report something new, or stop.');
     }
-    return { ok: true, finding: { code: run.code, severity: f.severity, message: f.message, entities, evidence } };
+    return { ok: true, finding: { code: run.code, severity: f.severity, message: f.message, entities, evidence, ...(constraint ? { constraint } : {}) } };
   } catch (e) {
     if (e instanceof RejectError) return { ok: false, refusal: e.rejection };
     throw e;
   }
+}
+
+/**
+ * A finding's proposed near constraint, checked as `constrain` would check it and against the run: b is
+ * the scope's IC, a has a pin on the pin's net, both on one board, max_mm in (0, 50], and the finding
+ * has datasheet evidence on b. Kept with a and b by refdes and the pin as given.
+ * See docs/design/datasheet-reviewer.md §2.
+ */
+function proposed(d: Design, k: NonNullable<FindingInput['constraint']>, run: { code: string; scope: ReviewScope }, evidence: Evidence[]): NonNullable<ReviewFinding['constraint']> {
+  if (run.code !== 'REV.DATASHEET') fail('CONSTRAINT_INVALID', `constraint: only a datasheet review (REV.DATASHEET) proposes a constraint, not ${run.code}. Leave it out and say in the message what should be done.`);
+  const ic = run.scope.scope && 'part' in run.scope.scope ? d.components[run.scope.scope.part] : undefined;
+  const b = findComponent(d, k.b);
+  if (!ic || !b || b.id !== ic.id) fail('CONSTRAINT_INVALID', `constraint: b must be the IC this review reads the datasheet of${ic ? ` (${ic.refdes})` : ''}, not "${k.b}".`, ic ? [ic.refdes] : undefined);
+  const a = findComponent(d, k.a);
+  if (!a) fail('REF_UNKNOWN', `constraint: no component "${k.a}".`, closest(k.a, Object.values(d.components).map((x) => x.refdes)));
+  if (a.id === b.id) fail('CONSTRAINT_INVALID', `constraint: a and b are the same component (${b.refdes}).`);
+  let pins: PinHandle[];
+  try {
+    pins = resolvePins(d, `${b.refdes}.${k.pin}`);
+  } catch (e) {
+    if (e instanceof RejectError) fail('PIN_UNKNOWN', `constraint: ${e.rejection.message.replace(/\.$/, '')}: pin must be a pin of ${b.refdes}.`, e.rejection.candidates);
+    throw e;
+  }
+  if (pins.length > 1) fail('PIN_UNKNOWN', `constraint: ${b.refdes}.${k.pin} is ${pins.length} pins (${pins.map((h) => h.pin.number).join(', ')}): give the number of the one ${a.refdes} is kept near.`, pins.map((h) => `${b.refdes}.${h.pin.number}`));
+  const net = b.pins[pins[0]!.pin.number];
+  if (!net || !Object.values(a.pins).includes(net)) {
+    fail('CONSTRAINT_INVALID', `constraint: ${a.refdes} has no pin on ${pinLabel(pins[0]!)}'s net${net ? ` (${d.nets[net]?.name ?? net})` : ''}: a part is kept near a pin it shares a net with.`);
+  }
+  const ba = boardOf(d, a);
+  const bb = boardOf(d, b);
+  if (ba !== bb) fail('BOARD_INVALID', `constraint: ${a.refdes} is on board "${boardNameOf(d, ba)}", ${b.refdes} on board "${boardNameOf(d, bb)}": parts near each other are on one board.`);
+  if (!(k.max_mm > 0 && k.max_mm <= 50)) fail('CONSTRAINT_INVALID', `constraint: max_mm ${k.max_mm} is outside (0, 50] mm. Give the datasheet's distance; "as close as possible" with no number is 3.`);
+  if (!evidence.some((e) => e.kind === 'datasheet' && e.part === b.refdes)) fail('CONSTRAINT_INVALID', `constraint: give the page of ${b.refdes}'s datasheet this comes from as datasheet evidence (part ${b.refdes}).`);
+  return { kind: 'near', a: a.refdes, b: b.refdes, pin: k.pin, max_mm: k.max_mm, ...(k.quote ? { quote: k.quote } : {}) };
 }
 
 const refuse = (code: Refusal['code'], message: string, candidates?: string[]): FindingCheck => ({ ok: false, refusal: { code, message, ...(candidates ? { candidates } : {}) } });

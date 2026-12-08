@@ -47,6 +47,8 @@ export interface ReviewFinding {
   entities: string[];
   /** Why it is so. At least one. */
   evidence: Evidence[];
+  /** REV.DATASHEET only: a near constraint the finding proposes ([datasheet-reviewer](datasheet-reviewer.md) §2). */
+  constraint?: { kind: 'near'; a: string; b: string; pin: string; max_mm: number; quote?: string };
 }
 
 export type Evidence =
@@ -75,7 +77,10 @@ A finding is refused when:
   - `calc`: it does not parse, or the run did not make that call (the run keeps the calls that did not
     fail, with their results); the result stored is the one the run got;
   - `picture`: the run was not shown that picture (same tool and input).
-- the message is empty or too long, or the same entities and message were reported already in this run.
+- the message is empty or too long, or the same entities and message were reported already in this run;
+- it proposes a `constraint` and is not `REV.DATASHEET`, or the constraint cannot hold: a kind other than
+  `near`, `b` not the scope's IC, `pin` not a pin of `b`, `a` with no pin on its net, `a` and `b` on two
+  boards (`BOARD_INVALID`), `max_mm` outside (0, 50], no `datasheet` evidence on `b`.
 
 The check is one pure function in the kernel, `checkFinding` (`packages/kernel/src/review.ts`), given the
 design, the scope (an entry of `reviewScopes`, §4, or any list of part ids), what the run saw and the findings it reported. A net
@@ -132,7 +137,11 @@ findings are added to `Kernel.diagnostics()` (`packages/kernel/src/kernel.ts`) a
 unchanged (`add_waiver` with the code and entities; marked as in `packages/kernel/src/doc.ts`). `mustFix`
 (`packages/schema/src/rules.ts`) leaves `REV.*` out as it leaves out `SPEC.*`: a wrong finding must not stop
 the author's turn. The evidence goes with the finding (a new optional `evidence` on `Diagnostic`), so the
-Issues tab can open the datasheet page, run the query again or show the picture.
+Issues tab can open the datasheet page, run the query again or show the picture. A finding with a
+`constraint` gets it as its `fixHints`: one soft `constrain` near op with `from: { part: b, page }` (the page of
+its datasheet evidence on `b`) and the sentence as `quote` when the finding gave one. Applied, it is a
+changeset the user accepts like any other; a finding whose constraint is in the ledger (same `a`, `b`, pin and a
+`maxMm` no larger) is left out: it has been acted on.
 
 **Stale.** A record whose fingerprint does not match is stale: its findings are not listed, and the scope is
 listed as "not reviewed since it changed". It stays in the file until its scope is reviewed again, so undo
@@ -169,10 +178,11 @@ A design with blocks is reviewed block by block; parts in no block and not guess
 scope, "Loose parts". A block that spans sheets is one scope (by title). A design without `description.blocks` is reviewed as one design scope until the agent
 describes blocks (the schematic guide already asks it to).
 
-Datasheet scopes come after the schematic ones. Until the datasheet reviewer is built (A4c) they are listed
-and fingerprinted only: `get_review_scopes` lists them (`kind: 'datasheet'`, `part` by refdes, their record
-state), while `staleScopes` (so the Review button, the gate and the coding agent's `review`), the Issues tab's
-lines and the eval leave them out, and `record_review` and `reviewScope` refuse them.
+Datasheet scopes come after the schematic ones. Until the datasheet reviewer's run is built (A4c part 2)
+they are listed, fingerprinted and recorded only: `get_review_scopes` lists them (`kind: 'datasheet'`, `part`
+by refdes, their record state) and `record_review` records them (`kind: 'datasheet'`, `scope: { part }`),
+while `staleScopes` (so the Review button, the gate and the coding agent's `review`), the Issues tab's lines
+and the eval leave them out, and `reviewScope` refuses them.
 
 A new query, `get_review_scopes`, lists each scope with its key, its `kind` (`schematic` or `datasheet`), its parts, its boards on a design of several, and its
 fingerprint, and whether its record is fresh (with its count of findings), stale or missing (`review`), with the record's `cost` when it has one. It is `reviewScopes`

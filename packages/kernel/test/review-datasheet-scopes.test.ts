@@ -80,14 +80,15 @@ describe('datasheet scopes', () => {
     expect(after.boards).toHaveLength(2);
   });
 
-  it('get_review_scopes lists it as a datasheet scope with its record state; record_review refuses it until A4c', () => {
+  it('get_review_scopes lists it as a datasheet scope with its record state; record_review records it (A4c)', () => {
     const k = buck();
     const s = datasheet(k)[0]!;
     const listed = (k.query({ op: 'get_review_scopes' }) as { scopes: { key: string; kind: string; part?: string; review: string }[] }).scopes;
     expect(listed.find((x) => x.key === s.key)).toMatchObject({ kind: 'datasheet', part: 'U1', review: 'missing' });
     expect(listed.find((x) => x.key === 'schematic:design')).toMatchObject({ kind: 'schematic' });
     const r = k.transact({ summary: 'review', ops: [{ op: 'record_review', scope: s.key, fingerprint: s.fingerprint, findings: [] }] });
-    expect(r.status).toBe('rejected');
-    expect(r.rejection!.message).toMatch(/datasheet reviews are not built yet \(A4c\)/);
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    k.accept();
+    expect(k.committedDesign().reviews![s.key]).toMatchObject({ kind: 'datasheet', scope: s.scope, findings: [] });
   });
 });

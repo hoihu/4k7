@@ -24,6 +24,18 @@ export const FindingInput = z.object({
   message: z.string().trim().min(1).max(400).describe('One to three sentences: what is wrong and what follows from it'),
   entities: z.array(z.string().min(1)).min(1).describe('What it is about: "U1", "U1.GPIO9", "net:LED"'),
   evidence: z.array(Evidence).min(1).describe('Why it is so'),
+  /** REV.DATASHEET only: a constraint the finding proposes, turned into a fix hint, never written. See docs/design/datasheet-reviewer.md §2. */
+  constraint: z
+    .object({
+      kind: z.literal('near'),
+      a: z.string().min(1).describe('The part to keep close ("C1"); it has a pin on the pin\'s net'),
+      b: z.string().min(1).describe('The IC this review reads the datasheet of ("U1")'),
+      pin: z.string().min(1).describe('A pin of b ("VIN" or its number)'),
+      max_mm: z.number().describe('The datasheet\'s distance in mm, more than 0 and at most 50; "as close as possible" with no number: 3'),
+      quote: z.string().trim().min(1).max(300).optional().describe('The datasheet\'s sentence, word for word'),
+    })
+    .optional()
+    .describe('Datasheet reviews only, for layout advice that names a part and a distance to a pin of the IC: proposed to the user as a near constraint, with the page of the datasheet evidence on b'),
 });
 export type FindingInput = z.infer<typeof FindingInput>;
 
