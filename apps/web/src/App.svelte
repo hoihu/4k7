@@ -222,6 +222,8 @@
           <SchematicCanvas
             bind:this={canvas}
             {sheet}
+            views={app.views}
+            viewKey={sheet ? `${app.viewEpoch}:sch:${sheet.id}` : ''}
             theme={app.settings.schematicTheme}
             scopeRect={app.scope && sheet && app.scope.scope.sheet === sheet.id ? app.scope.scope.rect : null}
             designName={app.k?.summary.name}

@@ -72,6 +72,7 @@ import { fitConversation, projectJson, readProject, restoredSessions } from './c
 import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
+import { ViewMemory } from './viewMemory.ts';
 import { chooseFocusView } from './focus.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
@@ -198,6 +199,12 @@ class AppState {
   scope = $state.raw<ScopeInfo | null>(null);
   /** The canvases on screen say which area they show (schematic: sheet mils, board: mm); null when closed. */
   visibleArea: { sch: (() => Rect | null) | null; board: (() => Rect | null) | null } = { sch: null, board: null };
+  /** Last pan/zoom of each schematic sheet, board, panel and 3D camera, kept across view switches until another project opens. */
+  views = new ViewMemory();
+  /** Bumped when another project opens, so any mounted canvas forgets the previous project's position and refits. */
+  viewEpoch = $state(0);
+  /** Which canvas the Layout workspace shows (kept when switching between Layout and Schematic). */
+  layoutMode = $state<'2d' | '3d' | 'panel'>('2d');
   /** The Enclosure view says which cut through the box it shows (null: none, or closed). */
   enclosureCut: (() => EnclosureViewInfo | null) | null = null;
   /** What the user had on screen when they sent the message being answered (the agent may switch views meanwhile). */
@@ -212,6 +219,9 @@ class AppState {
   /** Active focus request from clicking a changeset or ledger row (zooms and highlights on schematic or layout). */
   focusRequest = $state.raw<FocusRequest | null>(null);
   private focusCounter = 0;
+  /** Last board focus request already zoomed in LayoutView (persists across Layout unmount/remount so returning keeps the user's pan/zoom). */
+  appliedBoardFocusSeq = 0;
+  appliedBoardNeedsRouted = false;
   showDiff = $state(true);
   chatOpen = $state(true);
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
@@ -268,9 +278,10 @@ class AppState {
   enclosureBusy = $state(false);
   /** The working copy's enclosure (brief and script), kept while the Enclosure view is open. */
   encDraft = $state.raw<EnclosureSettings | null>(null);
-  /** Design revision (bumped on every refresh) and the revision the shown board was computed for. */
+  /** Design revision (bumped on every refresh), the revision the shown board was computed for, and the request in flight. */
   private rev = 0;
   private boardRev = -1;
+  private boardReq: { rev: number; board: string } | null = null;
 
   private kernel = createKernel();
   /** Datasheet import (Parts view). */
@@ -440,6 +451,7 @@ class AppState {
       }
     });
     if (!design) return false;
+    this.resetViews();
     this.agent.reset();
     this.agentPlan = null;
     this.chat = [];
@@ -450,6 +462,22 @@ class AppState {
     await this.ingest.adoptParts(design).catch(() => {});
     await this.refresh();
     return true;
+  }
+
+  /** Forget the previous project's remembered canvas positions and cached board. */
+  private resetViews() {
+    this.views.clear();
+    this.viewEpoch++;
+    this.layoutMode = '2d';
+    if (this.boardBusy) {
+      this.boards.fail();
+      this.boardBusy = false;
+      this.routeProgress = null;
+    }
+    this.board = null;
+    this.boardRev = -1;
+    this.boardReq = null;
+    this.shownBoard = FIRST_BOARD;
   }
 
   /** The conversation a project file keeps, as earlier conversations; the chat starts afresh, as the agent does. */
@@ -568,21 +596,32 @@ class AppState {
     if (!this.board || this.boardRev !== this.rev) void this.refreshBoard();
   }
 
+  /** Compute the board if it is not already current or in flight for this design revision and board. */
+  ensureBoard() {
+    if (this.boardCurrent) return;
+    if (this.boardReq?.rev === this.rev && this.boardReq.board === this.shownBoard) return;
+    void this.refreshBoard();
+  }
+
   /** The board anew: its placement from the kernel at once, then routing, pours and DRC in the board worker. */
   async refreshBoard() {
     const rev = this.rev;
     // a board that is gone (remove_board, undo) leaves its place to the first
     if (this.k && !this.k.boards.some((b) => b.id === this.shownBoard)) this.shownBoard = this.k.boards[0]?.id ?? FIRST_BOARD;
     const shownBoard = this.shownBoard;
+    const req = { rev, board: shownBoard };
+    this.boardReq = req;
     const request = await this.kernel.boardRequest(shownBoard).catch((e: Error) => {
+      if (this.boardReq !== req) return null;
       this.boardBusy = false;
+      this.boardReq = null;
       this.routeProgress = null;
       this.boardCounts = null;
       this.boards.fail();
       this.flash(`Board layout failed: ${e.message}`);
       return null;
     });
-    if (!request) return;
+    if (!request || this.boardReq !== req) return;
     this.boardBusy = true;
     this.boardStage = 'placed';
     this.routeProgress = null;
@@ -598,6 +637,7 @@ class AppState {
         this.fab.update(shown, stage === 'routed');
         if (stage === 'routed') {
           this.boardBusy = false;
+          if (this.boardReq === req) this.boardReq = null;
           this.boardRev = rev;
           if (rev === this.rev) this.boardCounts = countDiagnostics(mergeFindings(board.diagnostics, this.fabDiagnostics));
           // routed here, not taken from the design: keep it, so it is not routed again
@@ -606,6 +646,7 @@ class AppState {
       },
       (msg) => {
         this.boardBusy = false;
+        if (this.boardReq === req) this.boardReq = null;
         this.routeProgress = null;
         this.boardCounts = null;
         this.flash(`Board layout failed: ${msg}`);
@@ -622,6 +663,7 @@ class AppState {
     const best = this.boards.stop();
     this.routeProgress = null;
     this.boardBusy = false;
+    this.boardReq = null;
     if (!best) return;
     this.flash(best.passes ? `Routing stopped: kept the best pass, ${best.open.length} connection${best.open.length === 1 ? '' : 's'} open` : 'Routing stopped before its first pass finished');
     await this.keepCopper(best);
@@ -1254,7 +1296,8 @@ class AppState {
         if (elsewhere) return fail('board image', elsewhere);
         const noBoard = await this.showBoard(args.board);
         if (noBoard) return fail('board image', noBoard);
-        if (this.view !== 'lay') {
+        if (this.view !== 'lay' || this.layoutMode !== '2d') {
+          this.layoutMode = '2d';
           this.view = 'lay';
           await tick();
         }
@@ -1789,6 +1832,7 @@ class AppState {
       this.restoreConversation(conversation);
       this.planStep = planStep;
     });
+    this.resetViews();
     this.agent.reset();
     this.agentPlan = null;
     this.chat = [];
@@ -2253,6 +2297,7 @@ class AppState {
         this.board = null;
         this.boardCounts = null;
         this.boardRev = -1;
+        this.boardReq = null;
         if (this.view === 'lay') void this.refreshBoard();
       }
       if (this.view !== 'lay') this.view = 'lay';
@@ -2263,6 +2308,8 @@ class AppState {
 
   clearFocus() {
     this.focusRequest = null;
+    this.appliedBoardFocusSeq = 0;
+    this.appliedBoardNeedsRouted = false;
   }
 
   clearSelection() {

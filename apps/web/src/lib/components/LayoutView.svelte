@@ -20,7 +20,7 @@
 
   /** Layout workspace: agent chat, the board, and a panel with checks, layers and outputs. */
   $effect(() => {
-    void app.refreshBoard();
+    untrack(() => app.ensureBoard());
   });
 
   const b = $derived(app.board);
@@ -32,7 +32,7 @@
   const secs = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
   let show = $state<Record<string, boolean>>({ board: true, 'F.Cu': true, 'In1.Cu': true, 'In2.Cu': true, 'B.Cu': true, silk: true, courtyard: false, ratsnest: true, placement: false, dims: true });
   let hotNet = $state<string | null>(null);
-  let mode = $state<'2d' | '3d' | 'panel'>('2d');
+  const mode = $derived(app.layoutMode);
   // switching views: the 3D view starts from the 2D view's area and flies into 3D; back, it flies
   // to straight above and the 2D view takes over that area. The 2D view stays up until 3D is drawn.
   let canvas2d: BoardCanvas | undefined = $state();
@@ -43,7 +43,7 @@
     app.visibleArea.board = () => (mode === '2d' ? (canvas2d?.getVisibleRect() ?? null) : null);
     return () => (app.visibleArea.board = null);
   });
-  let show2d = $state(true);
+  let show2d = $state(false);
   let switching = false;
   // several boards: the 3D view shows them all, where the assembly puts them
   let assembly = $state.raw<Awaited<ReturnType<typeof app.assemblyBoards>>>(null);
@@ -60,27 +60,26 @@
   function to3d() {
     if (mode === '3d' || switching) return;
     from2d = mode === '2d' ? (canvas2d?.getView() ?? null) : null;
-    show2d = true;
-    mode = '3d';
+    app.views.clearPose();
+    show2d = mode === '2d';
+    app.layoutMode = '3d';
   }
   async function to2d() {
     if (mode === '2d' || switching) return;
     if (mode === 'panel') {
-      mode = '2d';
-      show2d = true;
+      app.layoutMode = '2d';
       return;
     }
     switching = true;
     const v = await view3d?.flyToTop();
     if (v) canvas2d?.setView(v);
-    show2d = true;
-    mode = '2d';
+    app.layoutMode = '2d';
     switching = false;
   }
   /** The panel: the copies in their frame, with tabs edited on it. */
   function toPanel() {
     if (mode === 'panel' || switching) return;
-    mode = 'panel';
+    app.layoutMode = 'panel';
   }
   let marker = $state<{ x: number; y: number } | null>(null);
   const netName = (id: string | null) => (id ? (b?.netNames[id] ?? id) : '');
@@ -295,8 +294,6 @@
   }
 
   let boardFocus = $state.raw<BoardFocus | null>(null);
-  let appliedFocusSeq = 0;
-  let appliedNeedsRouted = false;
   const boardHover = $derived.by(() => {
     const h = app.hoverFocus;
     if (!h || h.view === 'schematic' || !shown) return null;
@@ -317,10 +314,15 @@
     if (!board || !cv) return;
     if (req.hint.board && req.hint.board !== app.shownBoard) return;
     const fresh = !busy && stage === 'routed' && app.boardCurrent;
-    if (req.seq === appliedFocusSeq && (!appliedNeedsRouted || !fresh)) return;
+    const alreadyZoomed = req.seq === app.appliedBoardFocusSeq && (!app.appliedBoardNeedsRouted || !fresh);
+    if (alreadyZoomed) {
+      // keep the highlight when returning to Layout without overriding the user's last pan/zoom
+      if (!untrack(() => boardFocus)) boardFocus = resolveBoardFocus(req.hint, board, stage);
+      return;
+    }
     const res = resolveBoardFocus(req.hint, board, stage);
-    appliedFocusSeq = req.seq;
-    appliedNeedsRouted = !fresh || !!res?.needsRouted;
+    app.appliedBoardFocusSeq = req.seq;
+    app.appliedBoardNeedsRouted = !fresh || !!res?.needsRouted;
     if (!res) {
       boardFocus = null;
       return;
@@ -329,10 +331,9 @@
     for (const l of res.layers) {
       if (!untrack(() => show[l])) show[l] = true;
     }
-    const wasHidden = untrack(() => mode !== '2d' || !show2d);
+    const wasHidden = untrack(() => mode !== '2d');
     if (wasHidden) {
-      mode = '2d';
-      show2d = true;
+      app.layoutMode = '2d';
       void tick().then(() => {
         if (app.focusRequest?.seq === req.seq) canvas2d?.focusBox(res.rect);
       });
@@ -345,14 +346,16 @@
 <section class="lay" class:nochat={!app.chatOpen}>
   <div class="col chatcol">{#if app.chatOpen}<Chat /><Splitter pane="chat" />{/if}</div>
   <div class="col canvas">
-    {#if mode === 'panel' && b?.panel}<div class="stagep"><PanelCanvas board={b} ontabs={(tabs) => app.userEdit('Panel tabs', [{ op: 'set_panel', tabs }])} /></div>
+    {#if mode === 'panel' && b?.panel}<div class="stagep"><PanelCanvas board={b} views={app.views} viewKey="{app.viewEpoch}:panel:{app.shownBoard}" ontabs={(tabs) => app.userEdit('Panel tabs', [{ op: 'set_panel', tabs }])} /></div>
     {:else if mode === 'panel' && b?.parts.length}<div class="blank"><p><b>No panel yet.</b> A panel holds copies of the board in a frame, milled apart except at tabs with mouse bites. Make one in the side panel, or ask the agent.</p></div>{/if}
-    {#if mode === '3d' && b}<Board3DView bind:this={view3d} board={b} {assembly} from={assembly && app.shownBoard !== FIRST_BOARD ? null : from2d} onready={() => (show2d = false)} />{/if}
-    <div class="stage2d" class:hidden={!show2d || mode === 'panel'}>
+    {#if mode === '3d' && b}<Board3DView bind:this={view3d} board={b} {assembly} from={assembly && app.shownBoard !== FIRST_BOARD ? null : from2d} views={app.views} viewKey="{app.viewEpoch}:3d:{assembly && assembly.length > 1 ? 'all' : app.shownBoard}" onready={() => (show2d = false)} />{/if}
+    <div class="stage2d" class:hidden={mode === 'panel' || (mode === '3d' && !show2d)}>
     <BoardCanvas
       bind:this={canvas2d}
       board={shown}
       show={canvasShow}
+      views={app.views}
+      viewKey="{app.viewEpoch}:board:{app.shownBoard}"
       {hotNet}
       {marker}
       focus={boardFocus}

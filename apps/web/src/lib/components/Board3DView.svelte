@@ -2,6 +2,7 @@
   import { boardBodies } from '@4k7/parts';
   import type { BoardPlace, BoardView } from '@4k7/schema';
   import type { BoardViewer, TopView, ViewPreset } from '../three-body.ts';
+  import type { ViewMemory } from '../viewMemory.ts';
 
   /**
    * The assembled board in 3D (three.js, loaded when first shown). With `from` (the 2D view's
@@ -9,8 +10,10 @@
    * frame is drawn (so the 2D view can step aside without a blank moment). `assembly`: a design of
    * several boards, every board where it stands (docs/design/multi-board.md §6).
    */
-  let { board, assembly = null, from = null, onready }: { board: BoardView; assembly?: { board: BoardView; at: BoardPlace }[] | null; from?: TopView | null; onready?: () => void } = $props();
+  let { board, assembly = null, from = null, views, viewKey = '', onready }: { board: BoardView; assembly?: { board: BoardView; at: BoardPlace }[] | null; from?: TopView | null; views?: ViewMemory; viewKey?: string; onready?: () => void } = $props();
   let started = false;
+  let poseKey = '';
+  let syncing = false;
 
   /** Fly back to straight above the current point (before switching to 2D). */
   export async function flyToTop(): Promise<TopView | null> {
@@ -24,6 +27,10 @@
   /** Draw where connectors are plugged from (faint orange boxes); off by default, they clutter the board. */
   let plugs = $state(false);
 
+  function savePose() {
+    if (!syncing && viewer && poseKey) views?.setPose(poseKey, viewer.getPose());
+  }
+
   $effect(() => {
     const c = canvas;
     if (!c) return;
@@ -32,7 +39,7 @@
     void import('../three-body.ts')
       .then(({ createBoardViewer }) => {
         if (gone) return;
-        v = createBoardViewer(c);
+        v = createBoardViewer(c, savePose);
         viewer = v;
       })
       .catch((e: Error) => {
@@ -48,12 +55,26 @@
 
   $effect(() => {
     if (!viewer) return;
-    if (assembly && assembly.length > 1) viewer.setAssembly(assembly.map((x) => ({ ...x, bodies: boardBodies(x.board, { fitted: true }) })), { mating: plugs });
-    else viewer.setBoard(board, boardBodies(board, { fitted: true }), { mating: plugs });
-    if (!started) {
-      started = true;
-      if (from) viewer.flyFromTop(from);
-      requestAnimationFrame(() => onready?.());
+    const nextKey =
+      viewKey
+        ? assembly && assembly.length > 1
+          ? `${viewKey}:assembly:${assembly.map((b) => `${b.board.outline.w}x${b.board.outline.h}@${b.at.x},${b.at.y},${b.at.z},${b.at.rot},${b.at.flipped}`).join('|')}`
+          : `${viewKey}:${board.outline.w}x${board.outline.h}`
+        : '';
+    const saved = nextKey && nextKey !== poseKey ? views?.getPose(nextKey) : null;
+    syncing = true;
+    try {
+      if (assembly && assembly.length > 1) viewer.setAssembly(assembly.map((x) => ({ ...x, bodies: boardBodies(x.board, { fitted: true }) })), { mating: plugs });
+      else viewer.setBoard(board, boardBodies(board, { fitted: true }), { mating: plugs });
+      poseKey = nextKey;
+      if (saved) viewer.setPose(saved);
+      else if (!started && from) viewer.flyFromTop(from);
+      if (!started) {
+        started = true;
+        requestAnimationFrame(() => onready?.());
+      }
+    } finally {
+      syncing = false;
     }
   });
 
@@ -65,13 +86,13 @@
     return () => ro.disconnect();
   });
 
-  const views: [ViewPreset, string][] = [['iso', 'reset'], ['top', 'top'], ['bottom', 'bottom'], ['front', 'front']];
+  const presets: [ViewPreset, string][] = [['iso', 'reset'], ['top', 'top'], ['bottom', 'bottom'], ['front', 'front']];
 </script>
 
 <div class="b3" bind:this={host}>
   <canvas bind:this={canvas}></canvas>
   <div class="views">
-    {#each views as [v, label] (v)}<button onclick={() => viewer?.view(v)}>{label}</button>{/each}
+    {#each presets as [v, label] (v)}<button onclick={() => viewer?.view(v)}>{label}</button>{/each}
     <button class:on={plugs} title="Show where connectors are plugged from" onclick={() => (plugs = !plugs)}>plugs</button>
   </div>
   {#if error}<div class="err">{error}</div>{/if}
