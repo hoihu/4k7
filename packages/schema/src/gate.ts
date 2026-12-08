@@ -46,8 +46,19 @@ export interface GateCard {
   spec: { id: string; text: string; status: SpecStatus; assumed: boolean }[];
   assumptions: { id: string; text: string }[];
   questions: { id: string; question: string; options: string[]; default: string }[];
-  /** Open errors and warnings (not waived), errors first; `shown` at most 10. */
+  /** Open errors and warnings and reviewers' findings (not waived), errors first; `shown` at most 10. */
   findings: { total: number; shown: string[] };
+  /** The reviews run at this gate, from the schematic gate on (docs/design/reviewers.md §5). */
+  review?: GateReview;
+}
+
+/** What a gate reviewed: each scope with its count of findings, those left (and why), the cost. Tokens absent: unknown. */
+export interface GateReview {
+  reviewed: { scope: string; findings: number }[];
+  notReviewed: string[];
+  stopped?: string;
+  tokens?: number;
+  ms: number;
 }
 
 const SNAPSHOT_LABELS: [Exclude<keyof GateSnapshot, 'gate'>, string, string?][] = [
@@ -56,7 +67,7 @@ const SNAPSHOT_LABELS: [Exclude<keyof GateSnapshot, 'gate'>, string, string?][] 
 ];
 
 /** The card at a gate, over all boards; `since`: the last gate's snapshot. */
-export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot): GateCard {
+export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot, review?: GateReview): GateCard {
   const sc = state.scorecard;
   const sum = (k: 'errors' | 'warnings') => Object.values(sc.findings).reduce((n, f) => n + f[k], 0);
   const items = state.spec?.items ?? [];
@@ -72,7 +83,7 @@ export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot)
     violated: items.filter((i) => i.status === 'violated').length,
   };
   const open = state.diagnostics
-    .filter((d) => !d.waivedBy && (d.severity === 'error' || d.severity === 'warning'))
+    .filter((d) => !d.waivedBy && (d.severity === 'error' || d.severity === 'warning' || d.code.startsWith('REV.')))
     .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
   return {
     gate,
@@ -85,6 +96,7 @@ export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot)
     assumptions: items.filter((i) => i.assumed).map((i) => ({ id: i.id, text: i.text })),
     questions: items.filter((i) => i.assumed && i.asked).map((i) => ({ id: i.id, ...i.asked! })),
     findings: { total: open.length, shown: open.slice(0, 10).map((d) => `${d.code}${d.entities.length ? ` ${d.entities.join(',')}` : ''}: ${d.message}`) },
+    ...(review ? { review } : {}),
   };
 }
 
@@ -113,6 +125,19 @@ export function specLineOf(c: GateCard): string {
   return `Spec: ${by.map(([s, n]) => `${n} ${s}`).join(', ')}${assumed ? ` (${assumed} assumed)` : ''}`;
 }
 
+const scopeName = (key: string) => (key === 'schematic:loose' ? 'Loose parts' : key.replace(/^schematic:(block:)?/, ''));
+
+/** "Reviews since the last gate: 3 scopes, 1 finding, 14.2k tokens, 38 s", and the scopes left when it stopped. */
+export function gateReviewLines(c: GateCard): string[] {
+  const r = c.review;
+  if (!r) return [];
+  const n = r.reviewed.reduce((s, x) => s + x.findings, 0);
+  const t = r.tokens === undefined ? 'tokens unknown' : r.tokens < 1000 ? `${r.tokens} tokens` : `${+(r.tokens / 1000).toFixed(1)}k tokens`;
+  const head = r.reviewed.length || r.notReviewed.length ? `${plural(r.reviewed.length, 'scope')}, ${plural(n, 'finding')}, ${t}, ${+(r.ms / 1000).toFixed(1)} s` : 'none needed (every scope reviewed since it last changed)';
+  const left = r.notReviewed.length ? [`Not reviewed${r.stopped ? ` (${r.stopped})` : ''}: ${r.notReviewed.map(scopeName).join(', ')}`] : [];
+  return [`Reviews since the last gate: ${head}`, ...left];
+}
+
 export const questionLine = (q: GateCard['questions'][number]) => `"${q.question}" ${q.options.join(' | ')} (went on with ${q.default})`;
 
 /** The card as text: what reach_gate answers the agent. */
@@ -126,6 +151,7 @@ export function gateText(c: GateCard): string {
     ...c.spec.map((i) => `  ${i.id} ${i.status}${i.assumed ? ', assumed' : ''}: ${i.text}`),
     ...section('Assumptions', c.assumptions.map((a) => `${a.id} ${a.text}`)),
     ...section('Open questions', c.questions.map((q) => `${q.id} ${questionLine(q)}`)),
+    ...gateReviewLines(c),
     ...section(`Open findings (${c.findings.total})`, [...c.findings.shown, ...(c.findings.total > c.findings.shown.length ? [`… ${c.findings.total - c.findings.shown.length} more (design_query get_diagnostics)`] : [])]),
   ].join('\n');
 }

@@ -3,10 +3,11 @@
  * finish a turn while the design has open errors (within a fix budget).
  * See docs/design/ai-loop.md.
  */
-import { AskUser, LAYOUT_SCH_RULES, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
+import { AskUser, GATES, LAYOUT_SCH_RULES, ReachGateInput, askWithDefault, TOOL_NAMES, TOOL_RESULT_CHARS, agentTools, mustFix, type Diagnostic, type ScopeInfo, type ViewInfo } from '@4k7/schema';
 import type { TrackedPlan } from '@4k7/schema';
 import { BUDGET_HARD, budgetState, hasBudget, type Budget } from './budget.ts';
 import { GATE_GO_ON, Gates, modePolicy, type Mode } from './gate.ts';
+import { reviewAtGate, type ReviewStaleOptions } from './review.ts';
 import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
@@ -29,6 +30,11 @@ export interface AgentOptions {
   budget?: () => Budget;
   /** The clock the time limit is measured on (ms; default Date.now). */
   now?: () => number;
+  /**
+   * Reviews the stale and missing scopes at each gate from schematic on, before its card (default none);
+   * the reviewer runs on `provider` (default the agent's). See docs/design/reviewers.md §5.
+   */
+  review?: Pick<ReviewStaleOptions, 'design' | 'diagnostics' | 'task' | 'onStart' | 'onRecord'> & { provider?: Provider };
 }
 
 /** What the next turn starts with: the tool results of a run that stopped at a question (askId) or a gate. */
@@ -188,7 +194,16 @@ export class Agent {
             continue;
           }
           if (u.name === TOOL_NAMES.reachGate) {
-            const o = await this.gates.reach(this.opts.kernel, u.input);
+            const at = ReachGateInput.safeParse(u.input).data?.gate;
+            const rev = this.opts.review;
+            const review = rev && at && GATES.indexOf(at) >= GATES.indexOf('schematic')
+              ? await reviewAtGate({ ...rev, provider: rev.provider ?? this.opts.provider, exec: (n, i) => this.execTool(n, i), ...(signal ? { signal } : {}) }, (usage) => {
+                  if (usage) tokens += usage.input + usage.cacheRead + usage.cacheWrite + usage.output;
+                  return budgetState(limits, used()).over;
+                })
+              : undefined;
+            if (review && hasBudget(limits)) emit({ type: 'budget', limits, used: used() });
+            const o = await this.gates.reach(this.opts.kernel, u.input, review);
             const modeStops = modePolicy(this.opts.mode?.() ?? 'review').stopAtGate;
             const stop = modeStops || budgetState(limits, used()).over;
             if ('card' in o) {

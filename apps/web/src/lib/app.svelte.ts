@@ -5,6 +5,7 @@ import {
   Agent,
   ScriptedProvider,
   reviewStale,
+  type RecordReviewOp,
   apiProblem,
   apiProvider,
   boardViewInfo,
@@ -299,7 +300,7 @@ class AppState {
   async init() {
     this.settings = await loadSettings();
     this.apiKey = await loadApiKey(this.settings.api);
-    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.gatePort, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }) });
+    this.agent = new Agent({ provider: this.makeProvider(), kernel: this.gatePort, fixBudget: this.settings.fixBudget, exec: (tool, input) => this.runTool(tool, input), mode: () => this.settings.mode, budget: () => ({ tokens: this.settings.budgetTokens ?? 0, seconds: (this.settings.budgetMinutes ?? 0) * 60 }), review: { design: () => this.kernel.draftDesign(), diagnostics: () => this.kernel.diagnostics(), task: reviewSchematicGuide, onRecord: (op) => this.recordReview(op) } });
     this.settingsChannel?.addEventListener('message', (e: MessageEvent<{ type: string; accessKey?: string }>) => {
       if (e.data?.type === 'server-held' && e.data.accessKey) server.heldElsewhere(e.data.accessKey);
       else void this.reloadSettings();
@@ -1833,7 +1834,7 @@ class AppState {
   /**
    * Review the stale and missing scopes (or `keys` again), one after another, on the chat's API and
    * model or its coding agent (a fresh run per scope on the server), each record committed at once.
-   * Not counted in the chat's run budget: that is the gate's (A3f). See docs/design/reviewers.md §5.
+   * Not counted in the chat's run budget; a review at a gate is (A3f). See docs/design/reviewers.md §5.
    */
   async review(keys?: string[]) {
     if (this.reviewing !== null || this.reviewBlocked) return;
@@ -1850,11 +1851,7 @@ class AppState {
         ...(keys ? { keys } : {}),
         signal: stop.signal,
         onStart,
-        onRecord: async (op) => {
-          const t = await this.editPort.transact({ summary: `Review ${op.scope}`, ops: [op] });
-          if (t.status !== 'ok') throw new Error(t.rejection?.message ?? 'the record was refused');
-          await this.refresh();
-        },
+        onRecord: (op) => this.recordReview(op),
       });
       if (r.dropped) this.flash(`Review stopped: ${r.dropped.replace(/^schematic:(block:)?/, '')} was not finished and is not recorded.`);
     } catch (e) {
@@ -1863,6 +1860,13 @@ class AppState {
       this.reviewing = null;
       this.reviewStop = null;
     }
+  }
+
+  /** A scope's record, committed at once (by the Review button and at the in-app agent's gates). */
+  private async recordReview(op: RecordReviewOp) {
+    const t = await this.editPort.transact({ summary: `Review ${op.scope}`, ops: [op] });
+    if (t.status !== 'ok') throw new Error(t.rejection?.message ?? 'the record was refused');
+    await this.refresh();
   }
 
   stopReview() {

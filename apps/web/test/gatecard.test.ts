@@ -49,4 +49,11 @@ describe('the gate card in the chat', () => {
     expect(v.spec).toBe('Spec: none written');
     expect(v.findings).toBe('No open findings');
   });
+
+  it('shows the reviews at the gate: their cost, tokens unknown when not counted, and the scopes left', () => {
+    const v = gateView({ ...card, review: { reviewed: [{ scope: 'schematic:block:Power in', findings: 2 }], notReviewed: ['schematic:block:LEDs', 'schematic:mate:m_1'], stopped: "the run's budget ran out", ms: 38_000 } });
+    expect(v.review).toEqual(['Reviews since the last gate: 1 scope, 2 findings, tokens unknown, 38 s', "Not reviewed (the run's budget ran out): LEDs, mate:m_1"]);
+    expect(v.shown).toEqual(card.findings.shown);
+    expect(gateView(card).review).toEqual([]);
+  });
 });

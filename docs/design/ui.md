@@ -43,6 +43,10 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    Stop takes its place while it runs: the rest are not started and the scope under review is dropped (not recorded).
    Each line's ↻ reviews that scope again. Without the chat's engine (an API without a key, or a coding agent the
    server cannot run or no server) the button is disabled with the reason under the heading (`reviewBlocked`).
+   The gate card in the chat (`GateCard.svelte`, `gateView`) has, from the `schematic` gate on, a line for the reviews run
+   at that gate (`Reviews since the last gate: 4 scopes, 1 finding, 6k tokens, 12 s`, or "none needed"), a line naming
+   the scopes not reviewed when the run's budget ran out, and the open findings (review findings among them) folded
+   under their count.
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
