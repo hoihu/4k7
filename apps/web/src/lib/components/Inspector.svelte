@@ -6,6 +6,7 @@
   import { SPEC_EMPTY, specTab } from '../specdoc.ts';
   import { specEdit, type SpecAction } from '../specedit.ts';
   import { whyNetSection, whySection, type WhySection } from '../whydoc.ts';
+  import { reviewLines } from '../reviewlines.ts';
 
   interface ComponentInfo {
     refdes: string;
@@ -297,6 +298,8 @@
 
   // the spec of the design as it is (the working copy's get_spec; docs/design/spec.md §7)
   const spec = $derived(specTab(app.k?.spec));
+  /** The review scopes' lines with their cost (docs/design/reviewers.md §5). */
+  const reviews = $derived(reviewLines(app.k?.reviews ?? []));
   let newSpec = $state('');
 
   /** A Spec tab action, sent as the user's edit; false when it was refused (the field keeps its text). */
@@ -408,6 +411,18 @@
           <li class="r" title="waived by {d.waivedBy}"><span class="sev info">w</span><span class="grow trunc muted">{d.code} · {d.entities.join(', ')}</span></li>
         {/each}
       </ul>
+      {#if reviews.length}
+        <div class="sect">Reviews</div>
+        <ul class="rows">
+          {#each reviews as l (l.key)}
+            <li class="r" title={l.key}>
+              <span class="grow trunc" class:muted={l.state !== 'fresh'}>{l.text}</span>
+              {#each l.boards ?? [] as b (b)}<span class="tag">{b}</span>{/each}
+              {#if l.state !== 'fresh'}<span class="tag warn">{l.state}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
       {#if app.k && app.k.summary.components.length}
         <div class="foot">
           <span class="n" class:e={app.k.counts.errors > 0} class:ok={app.k.counts.errors === 0}><i></i></span>

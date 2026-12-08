@@ -1355,7 +1355,11 @@ class AppState {
   /** The kernel as the agent's tools reach it: an edit asking the route helper runs in its worker first (transactEdit). */
   private editPort: KernelPort = {
     ...this.kernel.port,
-    transact: (tx) => this.transactEdit(tx),
+    transact: async (tx) => {
+      const r = await this.transactEdit(tx);
+      if (r.committed) await this.persist(); // a review record, committed at once (reviewers.md §3)
+      return r;
+    },
     // the production files' findings of the board as it is now, beside the kernel's, paged with them
     query: async (q) => {
       const out = await this.kernel.query(q, await this.queryContext(q));

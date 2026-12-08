@@ -89,6 +89,7 @@ export function reviewScopesAnswer(d: Design) {
         fingerprint: s.fingerprint,
         review,
         ...(review === 'fresh' ? { findings: r!.findings.length } : {}),
+        ...(r?.cost ? { cost: r.cost } : {}),
       };
     }),
     note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed).",
