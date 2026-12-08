@@ -138,6 +138,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   // PLANE
   'PLANE.SPLIT_CROSSING': {},
   // REV: a reviewer run's findings (docs/design/reviewers.md §6)
+  'REV.DATASHEET': {},
   'REV.SCHEMATIC': {},
   // SCH
   'SCH.CROSSING': {},
