@@ -487,7 +487,14 @@ function placerInputs(d: Design, sch: SchematicView) {
   }
   const near = Object.values(d.ledger)
     .filter((k) => k.kind === 'near' && k.a && k.b && byComp.has(k.a) && byComp.has(k.b))
-    .map((k) => ({ a: byComp.get(k.a!)!, b: byComp.get(k.b!)!, max: k.maxMm ?? 3 }));
+    .map((k) => {
+      const a = byComp.get(k.a!)!;
+      const b = byComp.get(k.b!)!;
+      // with a pin of b: a's pads on that pin's net are pulled towards the pin's pad (footprint frames)
+      const at = k.key ? padsOf(b).find((q) => padHasPin(q.pad, k.key!)) : undefined;
+      const own = at?.net ? padsOf(a).filter((p) => p.net === at.net).map((p) => p.pad) : [];
+      return { a, b, max: k.maxMm ?? 3, ...(at && own.length ? { pads: { a: own, b: at.pad } } : {}) };
+    });
 
   /*
    * Each part's parent: the part it belongs with, which it follows when that moves (and which
@@ -720,8 +727,15 @@ function placerMoves(d: Design, inputs: ReturnType<typeof placerInputs>) {
         add(s.it, (b.x - a.x) * s.w, (b.y - a.y) * s.w);
       }
       for (const n of near) {
-        const dx = n.b.x - n.a.x;
-        const dy = n.b.y - n.a.y;
+        // the centres, or (with a pin) a's nearest pad on its net and the pin's pad
+        let [ax, ay, bx, by] = [n.a.x, n.a.y, n.b.x, n.b.y];
+        if (n.pads) {
+          const q = padPos(n.b, n.pads.b.x, n.pads.b.y);
+          const p = n.pads.a.map((o) => padPos(n.a, o.x, o.y)).reduce((m, o) => (Math.hypot(o.x - q.x, o.y - q.y) < Math.hypot(m.x - q.x, m.y - q.y) ? o : m));
+          [ax, ay, bx, by] = [p.x, p.y, q.x, q.y];
+        }
+        const dx = bx - ax;
+        const dy = by - ay;
         const dist = Math.hypot(dx, dy);
         if (dist <= n.max) continue;
         const k = (dist - n.max) / dist;

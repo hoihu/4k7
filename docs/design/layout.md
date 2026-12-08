@@ -1179,3 +1179,27 @@ its old spot. It is a board op: on several boards its parts must be on one (BOAR
 BOARD_INVALID with a board named). The board turns parts by quarter turns only, so a ring's turns are
 rounded to the nearest 90° (the effect says so); true radial turns need any-angle rotation in the
 footprint, courtyard and DRC code, which is not done.
+
+## 17. A part near a pin, and DRC.NEAR (constrain near, 2026-12-08)
+
+`constrain { kind: 'near', a, b, max_mm? }` kept two parts' centres within `max_mm` (default 3) and
+nothing checked it. Now ([datasheet reviewer](datasheet-reviewer.md), A4a):
+
+- **A pin of `b`** (`pin`, near only; its number goes in the entry's `key`, as `belongs` keeps its pin):
+  `a` is kept near that pin. Refused: a pin `b` does not have (`PIN_UNKNOWN`), a name several pins share
+  (`PIN_UNKNOWN`, give the number), a pin `a` shares no net with, and `pin` on any other kind
+  (`CONSTRAINT_INVALID`). Parts on two boards stay refused (`BOARD_INVALID`).
+- **A datasheet page** (`from: { part, page }`): the entry's source is `{ type: 'agent', datasheet: { card,
+  page } }`, so it counts as the agent's; the ledger, `get_ledger` and `explain` show "TPS54331DR datasheet
+  p. 31" (the card's MPN, else its id).
+- **The placer** (`placer.ts`, the relax loop): with a pin, `a`'s pad on the pin's net nearest the pin's pad
+  is pulled towards that pad (pad centre to pad centre) instead of the part centres. It is one force among
+  the others: it brings a part the placer would set elsewhere (an input connector) much closer, it does not
+  guarantee the limit, and a part someone placed stays where it was put.
+- **DRC.NEAR** (`board.ts nearChecks`, per board beside `roomChecks`): each `near` entry whose two parts are
+  on this board, as placed. With a pin: `a`'s nearest pad on the pin's net to the pin's pad, copper edge to
+  copper edge (`padGap`, as the clearance check measures pads); without one, centre to centre, as the placer
+  pulls. Over `maxMm`: a warning when the entry is soft, an error when hard; entities `a`, `b.<pin>` (or `b`)
+  and the entry's id; the message gives the distance, the limit and the datasheet page. On a design of
+  several boards the finding carries `board` (the board's name). Entries written before pins existed are
+  checked centre to centre.

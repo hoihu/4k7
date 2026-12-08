@@ -61,7 +61,10 @@ erDiagram
 `param`, `layer`, `arrangement`, `room`, `position`, `sch_position`, `sch_block`, `belongs`, `note`),
 the components it names (`a`, `b`), the arguments of its kind (`key`, `value`, `maxMm`, `xMm`/`yMm`/`rot`/`rel`,
 `page`/`x`/`y`, …), a `domain` (`schematic`, `placement`, `routing`, `electrical`, `param`), a `strength`
-(`hard` or `soft`), and its `source` (`user`, `agent`, `drag` or `recipe`, with the `quote` that produced it):
+(`hard` or `soft`), and its `source` (`user`, `agent`, `drag` or `recipe`, with the `quote` that produced it,
+and for an entry from a datasheet `datasheet: { card, page }`, the part card and the page; such an entry is the
+agent's). A `near` entry keeps `a` within `maxMm` of `b`, and with `key` (a pin number of `b`) of that pin, pad
+to pad ([layout](layout.md) §17):
 
 ```jsonc
 {

@@ -48,6 +48,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRC.IR_DROP': { unknownWhen: ['DRC.CURRENT_UNKNOWN'] },
   'DRC.KEEPOUT': {},
   'DRC.LOCKED_BROKEN': {},
+  'DRC.NEAR': {},
   'DRC.NECK': {},
   'DRC.NO_FOOTPRINT': {},
   'DRC.OFF_BOARD': {},
