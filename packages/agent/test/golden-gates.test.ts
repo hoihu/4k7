@@ -169,7 +169,8 @@ describe('a golden brief from request to files, stopping only at the gates (Gate
 // A3f (docs/design/reviewers.md §5, "At a gate"): from the schematic gate on, the stale and missing
 // scopes are reviewed before the card is made; the card shows their findings and cost.
 describe('reviews at the gates', () => {
-  const task = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+  const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+  const task = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
   const q = { op: 'get_net', net: 'LED1_A' };
   /** A scripted reviewer: one finding on the LED board's block, nothing elsewhere; 1000 tokens per call. */
   function reviewer(k: Kernel, keys: string[]): AgentOptions['review'] {

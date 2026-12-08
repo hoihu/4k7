@@ -8,7 +8,8 @@ import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 // The reviewer run with a scripted model (docs/design/reviewers.md §2, §5): read-only tools,
 // report_finding through the boundary check, the record and its cost.
 
-const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASK = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
 const FEEDBACK = 'schematic:block:Feedback';
 
 function ok(k: Kernel, ops: EditOp[]): Kernel {
@@ -96,7 +97,7 @@ describe('reviewScope', () => {
     let t = 0;
     const run = await reviewScope(k.draftDesign(), FEEDBACK, { provider, exec: executor(k, calls), task: TASK, diagnostics: open, now: () => (t += 1000) });
 
-    expect(seenSystem).toBe(TASK);
+    expect(seenSystem).toBe(TASK.schematic);
     expect(prompt).toContain(FEEDBACK);
     expect(prompt).toMatch(/R1: generic:R[\s\S]*R2: generic:R/);
     expect(prompt).toContain('about R2');
@@ -123,6 +124,31 @@ describe('reviewScope', () => {
     // the caller records it: the finding is in diagnostics
     ok(k, [run]);
     expect(k.diagnostics().filter((x) => x.code === 'REV.SCHEMATIC')).toEqual([expect.objectContaining({ entities: ['R1', 'U1.VSNS'], message: finding.message })]);
+  });
+
+  it('reviews U1’s datasheet scope on the 12 V buck with the datasheet task: a proposed near constraint becomes a fix hint', async () => {
+    const k = described();
+    const key = reviewScopes(k.draftDesign()).find((s) => s.key.startsWith('datasheet:'))!.key;
+    const quote = 'Place the input capacitor as close as possible to the VIN pin.';
+    const steps: ScriptStep[] = [
+      [use('read_datasheet', { part: 'U1' }), use('read_datasheet', { part: 'U1', page: 31 })],
+      [use('report_finding', { severity: 'warning', message: 'Page 31 asks for the input capacitor C1 as close as possible to VIN; it gives no distance, so 3 mm.', entities: ['C1', 'U1.VIN'], evidence: [{ kind: 'datasheet', part: 'U1', page: 31 }], constraint: { kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, quote } })],
+      [{ type: 'text', text: 'One finding.' }],
+    ];
+    let system = '';
+    const provider = model(steps);
+    const step = provider.step.bind(provider);
+    provider.step = (r) => ((system = r.system), step(r));
+    const calls: string[] = [];
+    const run = await reviewScope(k.draftDesign(), key, { provider, exec: executor(k, calls), task: TASK });
+    expect(system).toBe(TASK.datasheet);
+    expect(calls).toEqual(['read_datasheet', 'read_datasheet']);
+    expect(run.findings).toEqual([expect.objectContaining({ code: 'REV.DATASHEET', constraint: { kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, quote } })]);
+    ok(k, [run]);
+    expect(k.committedDesign().reviews![key]).toMatchObject({ kind: 'datasheet', scope: { part: expect.any(String) } });
+    expect(k.diagnostics().filter((x) => x.code === 'REV.DATASHEET')).toEqual([
+      expect.objectContaining({ entities: ['C1', 'U1.VIN'], fixHints: [{ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, strength: 'soft', from: { part: 'U1', page: 31 }, quote }] }),
+    ]);
   });
 
   it('records a run that found nothing', async () => {
@@ -176,11 +202,12 @@ describe('reviewStale', () => {
     ok(k, [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }]); // Feedback stale
     ok(k, [{ op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '10k' } }]); // loose, missing
     const started: string[] = [];
+    const ds = reviewScopes(k.draftDesign()).find((s) => s.key.startsWith('datasheet:'))!.key; // U1's, never reviewed
     const { run, recorded } = tab(k, nothing(), { onStart: (key) => started.push(key) });
-    expect(await run).toEqual({ recorded: [FEEDBACK, 'schematic:loose'] });
-    expect(started).toEqual([FEEDBACK, 'schematic:loose']);
-    expect(recorded).toEqual([FEEDBACK, 'schematic:loose']);
-    expect((k.query({ op: 'get_review_scopes' }) as { scopes: { kind: string; review: string }[] }).scopes.filter((s) => s.kind === 'schematic').map((s) => s.review)).toEqual(['fresh', 'fresh', 'fresh']);
+    expect(await run).toEqual({ recorded: [FEEDBACK, 'schematic:loose', ds] });
+    expect(started).toEqual([FEEDBACK, 'schematic:loose', ds]);
+    expect(recorded).toEqual([FEEDBACK, 'schematic:loose', ds]);
+    expect((k.query({ op: 'get_review_scopes' }) as { scopes: { kind: string; review: string }[] }).scopes.map((s) => [s.kind, s.review])).toEqual([...Array(3).fill(['schematic', 'fresh']), ['datasheet', 'fresh']]);
   });
 
   it('stops the rest on abort and drops the scope that was running', async () => {
@@ -208,8 +235,9 @@ describe('reviewStale', () => {
       [use('report_finding', { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] })],
       [{ type: 'text', text: 'Done.' }],
     ];
-    const order = reviewScopes(k.draftDesign()).map((s) => s.key).filter((key) => key.startsWith('schematic:'));
+    const order = reviewScopes(k.draftDesign()).map((s) => s.key);
     expect(order).toContain('schematic:block:LED');
+    expect(order.at(-1)).toMatch(/^datasheet:part:/); // U1's, reviewed too
     expect(order.some((key) => key.startsWith('schematic:mate:'))).toBe(true);
     const { run } = tab(k, model(steps));
     expect((await run).recorded).toEqual(order);

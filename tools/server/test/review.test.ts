@@ -15,7 +15,9 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASK = doc('review-schematic');
+const DATASHEET_TASK = doc('review-datasheet');
 
 function ok(k: Kernel, ops: EditOp[]): Kernel {
   const r = k.transact({ summary: 'edit', ops });
@@ -39,7 +41,7 @@ async function connect(mode: McpMode, k = design()) {
     ports: [0],
     local: async (tool, input) => {
       if (tool === 'design_query') {
-        const out = k.query(input, { guides: { review_schematic: TASK } });
+        const out = k.query(input, { guides: { review_schematic: TASK, review_datasheet: DATASHEET_TASK } });
         return typeof out === 'string' ? text(out) : text(JSON.stringify(out), !!(out && typeof out === 'object' && 'error' in out));
       }
       if (tool === 'design_edit') {
@@ -90,7 +92,10 @@ describe('review over MCP in cli mode', () => {
     const r = await call('review');
     expect(r.isError).toBe(false);
     expect(r.text).toContain('You review one part of a schematic');
-    for (const key of ['schematic:block:Buck', 'schematic:block:LED', 'schematic:block:Link', 'schematic:mate:']) expect(r.text).toContain(key);
+    expect(r.text).toContain('The task of the datasheet scopes (REV.DATASHEET):');
+    expect(r.text).toContain('You review one IC against its datasheet');
+    for (const key of ['schematic:block:Buck', 'schematic:block:LED', 'schematic:block:Link', 'schematic:mate:', 'datasheet:part:']) expect(r.text).toContain(key);
+    expect(r.text).toContain('Datasheet review of U1');
     expect(r.text).toContain('LED board');
     expect(r.text).toContain('<open_findings>');
   });
@@ -136,5 +141,19 @@ describe('review over MCP in cli mode', () => {
     expect(rev(k).map((d) => d.entities)).toEqual(expect.arrayContaining([['U1', 'C2'], ['J3.1', 'J2']]));
     // ended: no more findings for it
     expect(await call('report_finding', { ...finding, scope: 'schematic:block:LED' })).toMatchObject({ isError: true });
+  });
+
+  it('reviews a datasheet scope with its own task and REV.DATASHEET: a proposed near constraint becomes the fix hint', async () => {
+    const { call, k } = await connect('cli');
+    const key = JSON.parse((await call('design_query', { op: 'get_review_scopes' })).text).scopes.find((s: { kind: string }) => s.kind === 'datasheet').key as string;
+    const r = await call('review', { scope: key });
+    expect(r.text).toContain('You review one IC against its datasheet');
+    expect(r.text).not.toContain('You review one part of a schematic');
+    await call('read_datasheet', { part: 'U1', page: 31 });
+    const quote = 'Place the input capacitor as close as possible to the VIN pin.';
+    const f = { severity: 'warning', message: 'Page 31 asks for C1 close to VIN; no distance given, so 3 mm.', entities: ['C1', 'U1.VIN'], evidence: [{ kind: 'datasheet', part: 'U1', page: 31 }], constraint: { kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, quote } };
+    expect(await call('report_finding', f)).toMatchObject({ isError: false, text: expect.stringContaining('Recorded') });
+    expect(k.draftDesign().reviews![key]).toMatchObject({ kind: 'datasheet', findings: [{ code: 'REV.DATASHEET' }], cost: { engine: 'cli' } });
+    expect(k.diagnostics().filter((d) => d.code === 'REV.DATASHEET')).toEqual([expect.objectContaining({ fixHints: [expect.objectContaining({ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, from: { part: 'U1', page: 31 }, quote })] })]);
   });
 });

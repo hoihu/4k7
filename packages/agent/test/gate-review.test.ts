@@ -11,7 +11,8 @@ import { twoBoards } from '../../kernel/test/fixtures.ts';
 // Reviews at a gate on a design of two boards (docs/design/reviewers.md §5): only what changed is
 // reviewed, and the reviews' tokens count towards the run's budget.
 
-const TASK = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASK = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
 const use = (name: string, input: unknown): Block => ({ type: 'tool_use', id: '', name, input });
 
 function ok(k: Kernel, ops: EditOp[]): Kernel {

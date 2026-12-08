@@ -1,13 +1,16 @@
 /**
- * Datasheet scopes on the eval's two-board stack, and what may review them: nothing yet (A4c).
- * See docs/design/datasheet-reviewer.md §2 (A4b).
+ * Datasheet scopes on the eval's two-board stack, picked and reviewed as the schematic ones are.
+ * See docs/design/datasheet-reviewer.md §2 (A4b, A4c).
  */
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Kernel, reviewScopes } from '@4k7/kernel';
 import type { Design, EditOp } from '@4k7/schema';
 import { solvedBase } from '../eval/faults.ts';
 import { reviewScope, staleScopes } from '../src/review.ts';
-import { ScriptedProvider } from '../src/providers/scripted.ts';
+import { ScriptedProvider, type ScriptStep } from '../src/providers/scripted.ts';
+import type { Block, Provider } from '../src/types.ts';
+import type { ToolExecutor } from '../src/tools.ts';
 import { cardOf } from '../../kernel/src/doc.ts';
 import { boardNameOf } from '../../kernel/src/boards.ts';
 
@@ -26,6 +29,17 @@ function stack(): Kernel {
 }
 const ds = (d: Design) => reviewScopes(d).filter((s) => s.key.startsWith('datasheet:'));
 const refdes = (d: Design, id: string) => d.components[id]!.refdes;
+const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+const TASKS = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
+const use = (name: string, input: unknown): Block => ({ type: 'tool_use', id: '', name, input });
+/** read_datasheet answers a page as text; nothing else is called. */
+const stub: ToolExecutor = async (name) => ({ content: name === 'read_datasheet' ? 'page 4: decouple VCC with 100 nF.' : `no ${name}`, isError: name !== 'read_datasheet', label: name, detail: '' });
+function ok(k: Kernel, ops: EditOp[]): Kernel {
+  const r = k.transact({ summary: 'edit', ops });
+  if (r.status !== 'ok') throw new Error(JSON.stringify(r.rejection));
+  k.accept();
+  return k;
+}
 
 describe('datasheet scopes on two boards', () => {
   it('one per IC with a datasheet, on both boards of two-board-stack', () => {
@@ -49,18 +63,47 @@ describe('datasheet scopes on two boards', () => {
     expect(u2.boards.map((b) => boardNameOf(d, b))).toEqual(['Main', 'LED board']);
   });
 
-  it('staleScopes leaves them out; get_review_scopes lists them, marked; reviewScope refuses one', async () => {
+  it('staleScopes lists them while missing or stale, not once fresh; get_review_scopes marks them', () => {
     const k = stack();
     const d = k.draftDesign();
-    expect(staleScopes(d).length).toBeGreaterThan(0);
-    expect(staleScopes(d).filter((key) => key.startsWith('datasheet:'))).toEqual([]);
+    const keys = ds(d).map((s) => s.key);
+    expect(staleScopes(d).filter((key) => key.startsWith('datasheet:'))).toEqual(keys); // missing
     const listed = (k.query({ op: 'get_review_scopes' }) as { scopes: { key: string; kind: string; part?: string; review: string; boards?: string[] }[] }).scopes;
     expect(listed.filter((s) => s.kind === 'datasheet').map((s) => [s.part, s.review, s.boards])).toEqual([
       ['U1', 'missing', ['Main']],
       ['U2', 'missing', ['Main']],
       ['U3', 'missing', ['LED board']],
     ]);
-    const key = ds(d)[0]!.key;
-    await expect(reviewScope(d, key, { provider: new ScriptedProvider([]), exec: async () => ({ content: '', isError: false, label: '', detail: '' }), task: '' })).rejects.toThrow(/not built yet \(A4c\)/);
+    const s0 = ds(d)[0]!;
+    ok(k, [{ op: 'record_review', scope: s0.key, fingerprint: s0.fingerprint, findings: [] } as EditOp]);
+    expect(staleScopes(k.draftDesign())).not.toContain(s0.key); // fresh
+    const c = ds(k.draftDesign())[0]!.parts.find((id) => k.draftDesign().components[id]!.refdes.startsWith('C'))!;
+    ok(k, [{ op: 'set_param', ref: refdes(k.draftDesign(), c), params: { capacitance: '2.2uF' } }]);
+    expect(staleScopes(k.draftDesign())).toContain(s0.key); // stale
+  });
+
+  it('a scripted reviewer runs and records the datasheet scope of the IC on each board', async () => {
+    const k = stack();
+    for (const ref of ['U1', 'U3']) {
+      const d = k.draftDesign();
+      const scope = ds(d).find((s) => refdes(d, s.parts[0]!) === ref)!;
+      let system = '';
+      let prompt = '';
+      const steps: ScriptStep[] = [
+        ({ messages }) => ((prompt = (messages[0]!.content[0] as { text: string }).text), [use('read_datasheet', { part: ref, page: 4 })]),
+        [use('report_finding', { severity: 'info', message: `Page 4 asks for a 100 nF decoupling capacitor at ${ref}'s VCC/VDD pin.`, entities: [ref], evidence: [{ kind: 'datasheet', part: ref, page: 4 }] })],
+        [{ type: 'text', text: 'Done.' }],
+      ];
+      const s = new ScriptedProvider([{ name: 'r', match: /./, steps }]);
+      const provider: Provider = { id: 's', label: 's', step: (r) => ((system = r.system), s.step(r)) };
+      const op = await reviewScope(d, scope.key, { provider, exec: stub, task: TASKS });
+      expect(system).toBe(TASKS.datasheet);
+      expect(prompt).toContain(`Datasheet review of ${ref}`);
+      expect(prompt).toContain(ref === 'U3' ? '(on LED board)' : '(on Main)');
+      expect(op.findings).toEqual([expect.objectContaining({ code: 'REV.DATASHEET', entities: [ref] })]);
+      ok(k, [op]);
+      expect(k.committedDesign().reviews![scope.key]).toMatchObject({ kind: 'datasheet', scope: { part: scope.parts[0] } });
+    }
+    expect(k.diagnostics().filter((x) => x.code === 'REV.DATASHEET').map((x) => x.entities)).toEqual([['U1'], ['U3']]);
   });
 });

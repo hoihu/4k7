@@ -92,8 +92,11 @@ function fingerprint(d: Design, parts: string[], extra: unknown): string {
   return hash(stableJson({ comps: comps.sort(by((c) => c.id)), nets: netList.sort(by((n) => n.name)), spec: spec.sort(by((q) => q.id)), extra }));
 }
 
-/** True for a datasheet scope's key: recorded by record_review, but no reviewer runs one yet (A4c part 2). */
+/** True for a datasheet scope's key (docs/design/datasheet-reviewer.md §2). */
 export const isDatasheetScope = (key: string) => key.startsWith('datasheet:');
+
+/** The code of a scope's findings, by its kind: REV.DATASHEET on a datasheet scope, REV.SCHEMATIC on the others. */
+export const reviewCode = (key: string) => (isDatasheetScope(key) ? 'REV.DATASHEET' : 'REV.SCHEMATIC');
 
 /** get_review_scopes: each scope with its kind, its parts by refdes, on several boards its boards by name, and its record: fresh, stale or missing. */
 export function reviewScopesAnswer(d: Design) {
@@ -114,7 +117,7 @@ export function reviewScopesAnswer(d: Design) {
         ...(r?.cost ? { cost: r.cost } : {}),
       };
     }),
-    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed). kind datasheet: one IC with its datasheet and the parts on its nets (ground left out); its fingerprint also holds the datasheet document. Datasheet reviews are not run yet: these are listed, not reviewed.",
+    note: "Each part is in one block scope (guessed ones included) or in the loose parts; each mate is a scope of its own. A fingerprint changes with its scope's circuit (parts, values, cards, nets, boards), not with where symbols or footprints stand. review: fresh (its findings are in get_diagnostics), stale (changed since it was reviewed; its findings are not listed) or missing (never reviewed). kind datasheet: one IC with its datasheet and the parts on its nets (ground left out); its fingerprint also holds the datasheet document. Its findings are REV.DATASHEET, read against that datasheet (get_guide review_datasheet).",
   };
 }
 
@@ -208,6 +211,10 @@ export type Refusal = Omit<Rejection, 'opIndex'>;
 export type FindingCheck = { ok: true; finding: ReviewFinding } | { ok: false; refusal: Refusal };
 
 export function checkFinding(d: Design, input: unknown, run: { code: string; scope: ReviewScope; seen: ReviewSeen; reported: ReviewFinding[] }): FindingCheck {
+  // the code fits the scope's kind: a datasheet scope's findings are REV.DATASHEET, the others' are not
+  const part = run.scope.scope && 'part' in run.scope.scope ? run.scope.scope.part : undefined;
+  if (part !== undefined && run.code !== 'REV.DATASHEET') return refuse('INVALID_OP', `${run.code} does not fit this scope: it is the datasheet review of ${d.components[part]?.refdes ?? part}, whose findings are REV.DATASHEET.`);
+  if (part === undefined && run.code === 'REV.DATASHEET') return refuse('INVALID_OP', 'REV.DATASHEET does not fit this scope: it is reported on a datasheet scope (one IC, datasheet:part:…), and this is a schematic scope, whose findings are REV.SCHEMATIC.');
   const kind = (input as { constraint?: { kind?: unknown } } | null)?.constraint?.kind;
   if (kind !== undefined && kind !== 'near') return refuse('CONSTRAINT_INVALID', `constraint: kind ${JSON.stringify(kind)} is not proposed by a reviewer; only near (a part kept within max_mm of a pin of the IC). Report other advice as an info finding with its page.`);
   const parsed = FindingInput.safeParse(input);

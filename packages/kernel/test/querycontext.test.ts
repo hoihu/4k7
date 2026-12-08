@@ -67,6 +67,14 @@ describe('get_guide from the guides the app hands over', () => {
     }
   });
 
+  it('serves the datasheet reviewer’s task (review_datasheet)', () => {
+    const doc = readFileSync(new URL('../../../docs/design/review-datasheet.md', import.meta.url), 'utf8');
+    const out = lamp(true).query({ op: 'get_guide', topic: 'review_datasheet' }, { guides });
+    expect(out).toBe(doc.replace(HEADER, ''));
+    expect(out as string).toMatch(/^You review one IC against its datasheet/);
+    expect(out as string).toContain('kind: "near"');
+  });
+
   it('has a design doc for every topic, and the app hands each one over', () => {
     const app = readFileSync(new URL('../../../apps/web/src/lib/app.svelte.ts', import.meta.url), 'utf8');
     for (const t of GuideTopic.options) {

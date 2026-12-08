@@ -33,12 +33,13 @@ describe('reviewLines', () => {
     expect(reviewLines(twoBoards().state().reviews)).toEqual([]);
   });
 
-  it('leaves out the datasheet scopes: nothing reviews them yet (datasheet-reviewer.md, A4c)', () => {
+  it('shows a line per datasheet scope, by its IC, after the schematic ones (datasheet-reviewer.md, A4c)', () => {
     const k = reviewed();
-    expect(k.state().reviews.some((s) => s.key.startsWith('datasheet:'))).toBe(true); // U1's, from get_review_scopes
+    const ds = k.state().reviews.find((s) => s.key.startsWith('datasheet:'))!; // U1's, on the main board
     const lines = reviewLines(k.state().reviews);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(lines.filter((l) => l.key.startsWith('datasheet:'))).toEqual([]);
+    expect(lines.at(-1)).toEqual({ key: ds.key, text: 'U1 datasheet: not reviewed', state: 'missing', boards: ['Main'] });
+    edit(k, [{ op: 'record_review', scope: ds.key, fingerprint: ds.fingerprint, findings: [], cost: { ms: 2000, engine: 'app' } } as EditOp]);
+    expect(reviewLines(k.state().reviews).at(-1)).toMatchObject({ text: 'U1 datasheet: reviewed, nothing found, tokens unknown, 2 s', state: 'fresh' });
   });
 
   it('shows each scope with its findings, tokens (or unknown) and time, with its boards on two boards', () => {
@@ -83,8 +84,8 @@ describe('the Review button', () => {
   it('through the coding agent before the first review: one review message per missing scope, as on an API', async () => {
     const k = twoBoards();
     expect(k.state().reviews).toEqual([]); // no stored review yet: the tab's lines are empty
-    const want = reviewScopes(k.draftDesign()).map((s) => s.key).filter((key) => key.startsWith('schematic:'));
-    expect(want.length).toBeGreaterThan(0);
+    const want = reviewScopes(k.draftDesign()).map((s) => s.key);
+    expect(want.some((key) => key.startsWith('datasheet:'))).toBe(true); // U1's datasheet scope too
     // A fake server: each review message ends its run a tick later; none may overlap.
     const sent: { scope: string }[] = [];
     let running = 0;
