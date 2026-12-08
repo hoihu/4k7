@@ -411,14 +411,25 @@
           <li class="r" title="waived by {d.waivedBy}"><span class="sev info">w</span><span class="grow trunc muted">{d.code} · {d.entities.join(', ')}</span></li>
         {/each}
       </ul>
+      {#if app.k && app.k.summary.components.length}
+        <div class="sect revhead">
+          <span class="grow">Reviews</span>
+          {#if app.reviewing !== null}
+            <button class="btn rev" title="Stop: the rest are not reviewed, and the one under review now is not recorded" onclick={() => app.stopReview()}>Stop</button>
+          {:else}
+            <button class="btn rev" disabled={!!app.reviewBlocked || app.running} title={app.reviewBlocked ?? 'Review the blocks not reviewed since they changed, one after another, on the chat model'} onclick={() => app.review()}>Review</button>
+          {/if}
+        </div>
+        {#if app.reviewBlocked}<div class="sect muted revnote">{app.reviewBlocked}</div>{/if}
+      {/if}
       {#if reviews.length}
-        <div class="sect">Reviews</div>
         <ul class="rows">
           {#each reviews as l (l.key)}
             <li class="r" title={l.key}>
               <span class="grow trunc" class:muted={l.state !== 'fresh'}>{l.text}</span>
               {#each l.boards ?? [] as b (b)}<span class="tag">{b}</span>{/each}
-              {#if l.state !== 'fresh'}<span class="tag warn">{l.state}</span>{/if}
+              {#if app.reviewing === l.key}<span class="tag">reviewing…</span>{:else if l.state !== 'fresh'}<span class="tag warn">{l.state}</span>{/if}
+              <button class="btn rev" disabled={!!app.reviewBlocked || app.running || app.reviewing !== null} title="Review this one again" onclick={() => app.review([l.key])}>↻</button>
             </li>
           {/each}
         </ul>
@@ -668,6 +679,9 @@
   .kv > * { padding: 3px 10px; border-bottom: 1px solid var(--line); min-width: 0; margin: 0; }
   .kv dt { color: var(--txt-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kv dd { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .revhead { display: flex; align-items: center; gap: 6px; }
+  .revnote { text-transform: none; letter-spacing: 0; padding-top: 0; }
+  .btn.rev { padding: 0 8px; font-size: 11.5px; line-height: 18px; text-transform: none; }
   .sect { padding: 8px 10px 3px; font-size: 11px; color: var(--txt-3); text-transform: uppercase; letter-spacing: .04em; }
   .sugg { display: flex; gap: 4px; flex-wrap: wrap; padding: 2px 10px 10px; }
   .sugg button { border: 1px solid var(--line); background: var(--panel-2); border-radius: 99px; padding: 0 8px; font-size: 11.5px; line-height: 20px; color: var(--txt-2); }

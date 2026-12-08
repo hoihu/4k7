@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Kernel, reviewScopes } from '@4k7/kernel';
 import { TOOL_NAMES, reviewerTools, type Diagnostic, type EditOp } from '@4k7/schema';
-import { ScriptedProvider, reviewScope, runKernelTool, type Block, type KernelPort, type Provider, type ScriptStep, type ToolExecutor } from '../src/index.ts';
+import { ScriptedProvider, reviewScope, reviewStale, runKernelTool, type Block, type KernelPort, type Provider, type ScriptStep, type ToolExecutor } from '../src/index.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // The reviewer run with a scripted model (docs/design/reviewers.md §2, §5): read-only tools,
@@ -154,6 +154,65 @@ describe('reviewScope', () => {
     expect(refused[0]).toMatchObject({ is_error: true, content: expect.stringContaining('OUT_OF_SCOPE') });
     expect(run.findings).toEqual([expect.objectContaining({ entities: ['R4', 'D2'] })]);
     ok(k, [run]);
+    expect(k.diagnostics().filter((x) => x.code === 'REV.SCHEMATIC')).toEqual([expect.objectContaining({ entities: ['R4', 'D2'] })]);
+  });
+});
+
+describe('reviewStale', () => {
+  const nothing = () => model([[{ type: 'text', text: 'Nothing.' }]]);
+  const keyOf = (messages: { content: Block[] }[]) => /key="([^"]+)"/.exec((messages[0]!.content[0] as { text: string }).text)![1]!;
+  /** The tab's loop against a kernel: the design read before each scope, each record applied at once. */
+  const tab = (k: Kernel, provider: Provider, extra: { keys?: string[]; signal?: AbortSignal; onStart?: (key: string) => void } = {}) => {
+    const recorded: string[] = [];
+    const run = reviewStale({ design: () => k.draftDesign(), diagnostics: () => k.diagnostics(), provider, exec: executor(k, []), task: TASK, ...extra, onRecord: (op) => (recorded.push(op.scope), expect(k.transact({ summary: 'review', ops: [op] }).committed).toBe(true)) });
+    return { run, recorded };
+  };
+
+  it('reviews only the stale and missing scopes, in order, one record each', async () => {
+    const k = described();
+    const once = (key: string) => reviewScope(k.draftDesign(), key, { provider: nothing(), exec: executor(k, []), task: TASK }).then((op) => ok(k, [op]));
+    await once('schematic:block:Regulator');
+    await once(FEEDBACK);
+    ok(k, [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }]); // Feedback stale
+    ok(k, [{ op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '10k' } }]); // loose, missing
+    const started: string[] = [];
+    const { run, recorded } = tab(k, nothing(), { onStart: (key) => started.push(key) });
+    expect(await run).toEqual({ recorded: [FEEDBACK, 'schematic:loose'] });
+    expect(started).toEqual([FEEDBACK, 'schematic:loose']);
+    expect(recorded).toEqual([FEEDBACK, 'schematic:loose']);
+    expect((k.query({ op: 'get_review_scopes' }) as { scopes: { review: string }[] }).scopes.map((s) => s.review)).toEqual(['fresh', 'fresh', 'fresh']);
+  });
+
+  it('stops the rest on abort and drops the scope that was running', async () => {
+    const k = described();
+    const stop = new AbortController();
+    const steps: ScriptStep[] = [({ messages }) => (keyOf(messages) === FEEDBACK && stop.abort(), [{ type: 'text', text: 'Nothing.' }])];
+    const { run, recorded } = tab(k, model(steps), { signal: stop.signal });
+    expect(await run).toEqual({ recorded: ['schematic:block:Regulator'], dropped: FEEDBACK });
+    expect(recorded).toEqual(['schematic:block:Regulator']);
+  });
+
+  it('reviews one scope again, fresh or not', async () => {
+    const k = described();
+    await tab(k, nothing()).run;
+    const { run, recorded } = tab(k, nothing(), { keys: [FEEDBACK] });
+    expect(await run).toEqual({ recorded: [FEEDBACK] });
+    expect(recorded).toEqual([FEEDBACK]);
+  });
+
+  it('reviews a mate and a block on the second board of two', async () => {
+    const k = ok(twoBoards(), [{ op: 'mate', a: 'J2', b: 'J3', kind: 'cable' }, { op: 'describe', blocks: [{ title: 'Buck', refs: ['J1', 'U1', 'C1', 'C2', 'C4', 'L1', 'D1', 'R1', 'R2'] }, { title: 'LED', refs: ['R4', 'D2'] }, { title: 'Link', refs: ['J2', 'J3'] }] }]);
+    const q = { op: 'get_net', net: 'LED_A' };
+    const steps: ScriptStep[] = [
+      ({ messages }) => (keyOf(messages) === 'schematic:block:LED' ? [use('design_query', q)] : [{ type: 'text', text: 'Nothing.' }]),
+      [use('report_finding', { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] })],
+      [{ type: 'text', text: 'Done.' }],
+    ];
+    const order = reviewScopes(k.draftDesign()).map((s) => s.key);
+    expect(order).toContain('schematic:block:LED');
+    expect(order.some((key) => key.startsWith('schematic:mate:'))).toBe(true);
+    const { run } = tab(k, model(steps));
+    expect((await run).recorded).toEqual(order);
     expect(k.diagnostics().filter((x) => x.code === 'REV.SCHEMATIC')).toEqual([expect.objectContaining({ entities: ['R4', 'D2'] })]);
   });
 });
