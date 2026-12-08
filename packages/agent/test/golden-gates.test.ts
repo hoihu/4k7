@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
 import { GATES, gateText, type Design, type GateCard, type GateName } from '@4k7/schema';
 import { boardNetDesign, checkExportFiles, fabDiagnostics, filledViaFiles, gerbers } from '../../fab/src/index.ts';
-import { Agent } from '../src/loop.ts';
+import { Agent, type AgentOptions } from '../src/loop.ts';
 import { autoCommits } from '../src/gate.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import type { AgentEvent, Block, KernelPort } from '../src/types.ts';
@@ -62,13 +62,14 @@ function script(task: EvalTask, boards: string[]): Block[][] {
 }
 
 /** Runs the brief in Gates mode; after each run the app commits the clean changeset (as `send` does), and the user says "Go on.". */
-async function golden(name: string, boards: string[]) {
+async function golden(name: string, boards: string[], review?: (k: Kernel) => AgentOptions['review']) {
   const task = load<EvalTask>(`${name}.json`);
   const k = new Kernel(load<Design>(task.design!));
   const agent = new Agent({
     provider: new ScriptedProvider([{ name, match: /[\s\S]*/, steps: script(task, boards) }]),
     kernel: port(k),
     mode: () => 'gates',
+    ...(review ? { review: review(k) } : {}),
   });
   const words = [task.prompt, ...Array(4).fill('Go on.')];
   const runs: { events: AgentEvent[]; changed: boolean }[] = [];
@@ -162,5 +163,47 @@ describe('a golden brief from request to files, stopping only at the gates (Gate
     expect(cards[2]!.scorecard.boards.every((b) => b.parts.top + b.parts.bottom > 0 && b.routing === 'none')).toBe(true);
     expectReady(g, cards[4]!, ['Main', 'LED board']);
     expect(expectFiles(g.k).map((f) => f.name)).toEqual(['Main', 'LED board']);
+  });
+});
+
+// A3f (docs/design/reviewers.md §5, "At a gate"): from the schematic gate on, the stale and missing
+// scopes are reviewed before the card is made; the card shows their findings and cost.
+describe('reviews at the gates', () => {
+  const task = readFileSync(new URL('../../../docs/design/review-schematic.md', import.meta.url), 'utf8');
+  const q = { op: 'get_net', net: 'LED1_A' };
+  /** A scripted reviewer: one finding on the LED board's block, nothing elsewhere; 1000 tokens per call. */
+  function reviewer(k: Kernel, keys: string[]): AgentOptions['review'] {
+    const s = new ScriptedProvider([
+      { name: 'leds', match: /key="schematic:block:LEDs and button"/, steps: [[use('design_query', q)], [use('report_finding', { severity: 'warning', message: 'R4 sets about 1 mA through D1: dim at 3.3 V.', entities: ['R4', 'D1'], evidence: [{ kind: 'query', query: q }] })], [{ type: 'text', text: 'Done.' }]] },
+      { name: 'other', match: /key="/, steps: [[{ type: 'text', text: 'Nothing.' }]] },
+    ]);
+    return {
+      provider: { id: 's', label: 's', step: async (r) => ({ ...(await s.step(r)), usage: { input: 800, cacheRead: 0, cacheWrite: 0, output: 200 } }) },
+      design: () => k.draftDesign(),
+      diagnostics: () => k.diagnostics(),
+      task,
+      onStart: (key) => keys.push(key),
+      onRecord: (op) => expect(k.transact({ summary: 'review', ops: [op] }).committed).toBe(true),
+    };
+  }
+
+  it('two-board-stack: the schematic gate reviews every scope (a mate, a block on the LED board); later gates nothing', async () => {
+    const keys: string[] = [];
+    const g = await golden('two-board-stack', ['Main', 'LED board'], (k) => reviewer(k, keys));
+    const cards = g.cards.map((c) => c[0]!);
+    expect(cards.map((c) => c.gate)).toEqual([...GATES]);
+    expect(cards[0]!.review).toBeUndefined();
+    expect(keys).toHaveLength(4);
+    expect(keys.some((key) => key.startsWith('schematic:mate:'))).toBe(true);
+    const sch = cards[1]!;
+    expect(sch.review).toMatchObject({ reviewed: expect.arrayContaining([{ scope: 'schematic:block:LEDs and button', findings: 1 }]), notReviewed: [], tokens: 6000 });
+    expect(sch.review!.reviewed).toHaveLength(4);
+    expect(sch.findings.shown).toContainEqual(expect.stringMatching(/^REV\.SCHEMATIC R4,D1: R4 sets about 1 mA/));
+    const text = gateText(sch);
+    expect(text).toMatch(/Reviews since the last gate: 4 scopes, 1 finding, 6k tokens, [\d.]+ s/);
+    expect(text).toContain('REV.SCHEMATIC R4,D1');
+    // nothing changed in the circuit since: the later gates review nothing
+    for (const c of cards.slice(2)) expect(c.review).toEqual({ reviewed: [], notReviewed: [], tokens: 0, ms: 0 });
+    expect(gateText(cards[2]!)).toContain('Reviews since the last gate: none needed');
   });
 });

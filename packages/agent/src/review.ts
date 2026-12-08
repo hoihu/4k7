@@ -5,7 +5,7 @@
  * the record_review op and does not apply it. See docs/design/reviewers.md §2, §5.
  */
 import { boardList, boardOf, checkFinding, multiBoard, reviewScopes, type ReviewSeen } from '@4k7/kernel';
-import { CalcCall, DatasheetInput, QueryOp, REVIEW_QUERY_EXCLUDED, TOOL_NAMES, TOOL_RESULT_CHARS, reviewerTools, type Design, type Diagnostic, type EditOp, type ReviewFinding } from '@4k7/schema';
+import { CalcCall, DatasheetInput, QueryOp, REVIEW_QUERY_EXCLUDED, TOOL_NAMES, TOOL_RESULT_CHARS, reviewerTools, type Design, type Diagnostic, type EditOp, type GateReview, type ReviewFinding } from '@4k7/schema';
 import type { ToolExecutor, ToolOutcome } from './tools.ts';
 import type { Block, Message, Provider, Usage } from './types.ts';
 
@@ -168,4 +168,40 @@ export async function reviewStale(opts: ReviewStaleOptions): Promise<{ recorded:
     recorded.push(key);
   }
   return { recorded };
+}
+
+/**
+ * The reviews at a gate (docs/design/reviewers.md §5, "At a gate"): the stale and missing scopes, one after
+ * another. `spend` counts each model call's tokens to the run's budget and says whether it ran out; then the
+ * rest are not started and the scope under way is not recorded. A failed run stops the rest too; the card is
+ * made anyway and says which scopes were not reviewed.
+ */
+export async function reviewAtGate(opts: Omit<ReviewStaleOptions, 'keys'>, spend: (usage?: Usage) => boolean): Promise<GateReview> {
+  const keys = staleScopes(await opts.design());
+  const out = new AbortController();
+  if (spend()) out.abort();
+  const inner = opts.provider;
+  const provider: Provider = { id: inner.id, label: inner.label, step: async (req) => {
+    const r = await inner.step(req);
+    if (spend(r.usage)) out.abort();
+    return r;
+  } };
+  const ops: RecordReviewOp[] = [];
+  let stopped: string | undefined;
+  try {
+    await reviewStale({ ...opts, provider, keys, signal: opts.signal ? AbortSignal.any([opts.signal, out.signal]) : out.signal, onRecord: async (op) => (await opts.onRecord(op), ops.push(op)) });
+  } catch (e) {
+    stopped = e instanceof Error ? e.message : String(e);
+  }
+  if (out.signal.aborted) stopped = "the run's budget ran out";
+  else if (opts.signal?.aborted) stopped = 'stopped by the user';
+  const done = new Set(ops.map((op) => op.scope));
+  const tokens = ops.every((op) => op.cost?.tokens) ? ops.reduce((n, op) => n + Object.values(op.cost!.tokens!).reduce((a, b) => a + b, 0), 0) : undefined;
+  return {
+    reviewed: ops.map((op) => ({ scope: op.scope, findings: op.findings.length })),
+    notReviewed: keys.filter((k) => !done.has(k)),
+    ...(stopped ? { stopped } : {}),
+    ...(tokens === undefined ? {} : { tokens }),
+    ms: ops.reduce((n, op) => n + (op.cost?.ms ?? 0), 0),
+  };
 }

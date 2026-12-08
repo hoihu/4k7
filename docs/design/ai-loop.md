@@ -169,13 +169,17 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   linking a later `propose` to a step. The in-app agent has `propose_plan` too, without a review, and tracks its
   steps with `update_plan` ([agent workflows](agent-workflows.md) §5). Logic in `apps/web/src/lib/plan.ts`.
 - **Gates**: every engine has `reach_gate { gate }`, which answers with the gate card; the in-app agent's run ends
-  there and the card is posted in the chat ([agent workflows](agent-workflows.md) §5).
+  there and the card is posted in the chat ([agent workflows](agent-workflows.md) §5). From the `schematic` gate on,
+  the in-app agent first reviews the scopes stale or missing (`reviewAtGate` in `packages/agent/src/review.ts`, given
+  by the app as `AgentOptions.review`), each record committed at once; the card lists their findings with the open ones
+  and their cost (`GateCard.review`). The reviews' tokens count towards the run budget: when it runs out the rest are
+  not reviewed and the card names them ([reviewers](reviewers.md) §5). A chat on a coding agent does not review at its gates yet.
 - **Review loop** (the Issues tab's Review button; [reviewers](reviewers.md) §5): `reviewStale`
   (`packages/agent/src/review.ts`) reviews the stale and missing scopes, or the ones given, one after another, each a
   fresh `reviewScope` run on the chat's `Provider` with the tab's executor (`App.runTool`) and the reviewer's tools, and
   hands each `record_review` to the tab, which commits it at once. On abort the rest are not started and the scope
   under way is dropped. Its tokens are kept in each record's cost and not counted in the chat's run budget (a review at
-  a gate will be, A3f). With the chat on a coding agent (`provider: 'agent'`) each scope is instead a `review` message to
+  a gate is, see Gates). With the chat on a coding agent (`provider: 'agent'`) each scope is instead a `review` message to
   the server: `ChatRunner.review` runs the chat's harness headlessly with a token in `McpMode` `review` and records the
   scope when the run ends, with the tokens it counted (`reviewEach` in `apps/web/src/lib/reviewlines.ts`).
 - **Prompt**: the design guidance is one text (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`); the in-app system prompt
