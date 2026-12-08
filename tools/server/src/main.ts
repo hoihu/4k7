@@ -101,7 +101,7 @@ async function main() {
     const r = agents.setBin(msg.harness, msg.bin);
     server.sendToTab({ type: 'agent_bin_result', harness: msg.harness, ...r });
   });
-  const mcpHttp = mcpHttpHandler(server, (t) => chat.modeFor(t));
+  const mcpHttp = mcpHttpHandler(server, (t) => chat.modeFor(t), (t) => chat.reviewFor(t));
   const app = appHandler(dir, VERSION, cfg.accessKey);
   const storage = storageHandler({
     accessKey: cfg.accessKey,

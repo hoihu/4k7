@@ -12,9 +12,9 @@
  *
  * Text comes a whole message at a time: the JSON output has no deltas. Token totals are per session, as with Copilot.
  */
-import { CHAT_WEB_PROMPT, chatModePrompt, type HarnessCapability, type TokenCount } from '@4k7/schema';
+import { type HarnessCapability, type TokenCount } from '@4k7/schema';
 import { compareVersions } from '../update.ts';
-import { capture, detectCli, parseLine, rulesFile, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
+import { capture, detectCli, parseLine, chatRules, rulesFile, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
 
 /** Older ones strip design_edit's schema whatever the settings say: the agent would run and could not edit. */
 const MIN_VERSION = '0.158.0';
@@ -82,7 +82,7 @@ export class CodexHarness implements Harness {
   async chat(job: ChatJob, sink: RunSink): Promise<Invocation> {
     const users = await this.#userServers();
     const config = {
-      model_instructions_file: rulesFile(job.rulesDir, job.web ? `${chatModePrompt()}\n\n${CHAT_WEB_PROMPT}` : chatModePrompt()),
+      model_instructions_file: rulesFile(job.rulesDir, chatRules(job)),
       developer_instructions: '',
       include_permissions_instructions: false,
       include_collaboration_mode_instructions: false,

@@ -46,6 +46,8 @@ export type TabToServer =
       /** 2 = run a second, independent extraction to cross-check the first. */
       passes?: number;
     }
+  /** Review one scope (a key of get_review_scopes) with the chat's coding agent, in a fresh run; stopped with chat_cancel. See docs/design/reviewers.md §5. */
+  | { type: 'review'; id: string; scope: string; harness?: HarnessId; model?: string; effort?: AgentEffort }
   | { type: 'chat_cancel'; id: string }
   /** Run this program for an agent (an absolute path; null = find it on the PATH again). Answered with agent_bin_result. */
   | { type: 'agent_bin'; harness: HarnessId; bin: string | null }

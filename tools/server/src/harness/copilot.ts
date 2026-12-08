@@ -6,8 +6,8 @@
  * Windows: it goes in on stdin rather than in -p.
  */
 import { randomUUID } from 'node:crypto';
-import { CHAT_WEB_PROMPT, chatModePrompt, type HarnessCapability, type TokenCount } from '@4k7/schema';
-import { detectCli, parseLine, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
+import { CHAT_WEB_PROMPT, type HarnessCapability, type TokenCount } from '@4k7/schema';
+import { chatRules, detectCli, parseLine, type ChatJob, type Harness, type Invocation, type RunSink } from './types.ts';
 
 export class CopilotHarness implements Harness {
   readonly id = 'copilot' as const;
@@ -34,7 +34,7 @@ export class CopilotHarness implements Harness {
   chat(job: ChatJob, sink: RunSink): Invocation {
     // a new conversation gets its id now, so the tab has it even if the run is stopped
     const session = job.session ?? randomUUID();
-    const rules = job.session ? (job.web ? `${CHAT_WEB_PROMPT}\n\n` : '') : `${chatModePrompt()}${job.web ? `\n\n${CHAT_WEB_PROMPT}` : ''}\n\n---\n\nThe user's message:\n\n`;
+    const rules = job.session ? (job.web ? `${CHAT_WEB_PROMPT}\n\n` : '') : `${chatRules(job)}\n\n---\n\nThe user's message:\n\n`;
     const mcp = { mcpServers: { '4k7': { type: 'http', url: job.mcpUrl, headers: { Authorization: `Bearer ${job.token}` }, tools: ['*'] } } };
     sink.emit({ kind: 'session', session });
     return {

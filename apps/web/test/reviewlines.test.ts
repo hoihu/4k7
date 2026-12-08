@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EditOp } from '@4k7/schema';
 import { ScriptedProvider, reviewStale, runKernelTool, type Provider, type ScriptStep } from '@4k7/agent';
-import { reviewBlocked, reviewLines } from '../src/lib/reviewlines.ts';
+import { reviewBlocked, reviewEach, reviewLines } from '../src/lib/reviewlines.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 import { reviewScopes } from '../../../packages/kernel/src/review.ts';
 import type { Kernel } from '../../../packages/kernel/src/index.ts';
@@ -51,10 +51,46 @@ describe('reviewLines', () => {
 });
 
 describe('the Review button', () => {
-  it('needs the API the chat uses, set up', () => {
-    expect(reviewBlocked('agent', null)).toBe('Needs an API key; a review through your coding agent comes later.');
-    expect(reviewBlocked('api', 'no key')).toBe('Needs an API key: set one up in Settings (no key).');
-    expect(reviewBlocked('api', null)).toBeNull();
+  it('runs on the engine the chat uses: its API set up, or its coding agent through the server', () => {
+    expect(reviewBlocked('agent', null, null)).toBeNull();
+    expect(reviewBlocked('agent', 'no key', 'Claude Code is not connected: start the server.')).toBe('Claude Code is not connected: start the server.');
+    expect(reviewBlocked('api', 'no key', null)).toBe('Needs an API key: set one up in Settings (no key).');
+    expect(reviewBlocked('api', null, 'not connected')).toBeNull();
+  });
+
+  it('through the coding agent: one server run per scope, one after another; Stop starts no more and drops the one under way', async () => {
+    const stop = new AbortController();
+    const started: string[] = [];
+    const run = async (key: string) => {
+      started.push(key);
+      if (key === 'b') stop.abort(); // the user stops while b runs: the server answers Stopped.
+      return key === 'b' ? { ok: false, error: 'Stopped.' } : { ok: true };
+    };
+    const design = () => twoBoards().draftDesign();
+    expect(await reviewEach(['a', 'b', 'c'], design, run, stop.signal)).toEqual({ recorded: ['a'], dropped: 'b' });
+    expect(started).toEqual(['a', 'b']);
+    await expect(reviewEach(['a'], design, async () => ({ ok: false, error: 'Claude Code exited (1)' }), new AbortController().signal)).rejects.toThrow('Claude Code exited (1)');
+  });
+
+  it('through the coding agent before the first review: one review message per missing scope, as on an API', async () => {
+    const k = twoBoards();
+    expect(k.state().reviews).toEqual([]); // no stored review yet: the tab's lines are empty
+    const want = reviewScopes(k.draftDesign()).map((s) => s.key);
+    expect(want.length).toBeGreaterThan(0);
+    // A fake server: each review message ends its run a tick later; none may overlap.
+    const sent: { scope: string }[] = [];
+    let running = 0;
+    const sendReview = (msg: { scope: string }, on: (e: { kind: 'done'; ok: boolean }) => void) => {
+      expect(running).toBe(0);
+      running++;
+      sent.push(msg);
+      setTimeout(() => (running--, on({ kind: 'done', ok: true })), 1);
+      return true;
+    };
+    const run = (scope: string) => new Promise<{ ok: boolean }>((resolve) => sendReview({ scope }, resolve));
+    const r = await reviewEach(undefined, () => k.draftDesign(), run, new AbortController().signal);
+    expect(sent).toEqual(want.map((scope) => ({ scope })));
+    expect(r).toEqual({ recorded: want });
   });
 
   it('reviews the scopes not reviewed, and each line shows its findings, tokens and time (two boards)', async () => {

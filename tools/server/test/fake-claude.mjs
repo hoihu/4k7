@@ -26,7 +26,7 @@ for await (const chunk of process.stdin) message += chunk;
 const rules = readFileSync(arg('--append-system-prompt-file'), 'utf8');
 
 out({ type: 'system', subtype: 'init', session_id: session, mcp_servers: [{ name: '4k7', status: 'connected' }] });
-if (message.startsWith('please hang')) {
+if (message.startsWith('please hang') || arg('--model') === 'hang') {
   // until it is stopped; the second kind has started a program of its own, which keeps the output open, like npm's opencode
   if (message.includes('child')) spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { stdio: 'inherit' });
   setInterval(() => {}, 1000);
@@ -37,9 +37,25 @@ const client = new Client({ name: 'claude-code', version: 'fake' });
 await client.connect(new StreamableHTTPClientTransport(new URL(tw.url), { requestInit: { headers: tw.headers } }));
 const tools = (await client.listTools()).tools.map((t) => t.name);
 const instructions = client.getInstructions() ?? '';
+const reviewing = tools.includes('report_finding');
 const ctx = tools.includes('get_context')
   ? await client.callTool({ name: 'get_context', arguments: {} })
-  : await client.callTool({ name: 'submit_part', arguments: { mpn: 'FAKE1' } });
+  : reviewing
+    ? await client.callTool({ name: 'design_query', arguments: { op: 'get_review_scopes' } })
+    : await client.callTool({ name: 'submit_part', arguments: { mpn: 'FAKE1' } });
+// a reviewer run (McpMode review): try to edit, and on the LED block report one finding with what it read
+let review = null;
+if (reviewing) {
+  const edit = await client.callTool({ name: 'design_edit', arguments: { summary: 'x', ops: [] } });
+  let reported = null;
+  if (message.includes('key="schematic:block:LED"')) {
+    const q = { op: 'get_net', net: 'LED_A' };
+    await client.callTool({ name: 'design_query', arguments: q });
+    const f = { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] };
+    reported = (await client.callTool({ name: 'report_finding', arguments: f })).content[0].text;
+  }
+  review = { edit: edit.content[0].text, reported, token: tw.headers.Authorization.slice(7) };
+}
 await client.close();
 
 const flags = {
@@ -69,7 +85,7 @@ if (!tools.includes('get_context')) {
   out({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__4k7__submit_part' } } });
   for (let i = 1; i <= 45; i++) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: `{"number":"${i}",` } } });
 }
-for (const chunk of ['Got it. ', `tools=${tools.join(',')} `, `context=${JSON.stringify(ctx.content[0].text).slice(0, 30)} `, `flags=${JSON.stringify(flags)}`]) {
+for (const chunk of ['Got it. ', `tools=${tools.join(',')} `, `context=${JSON.stringify(ctx.content[0].text).slice(0, 30)} `, ...(review ? [`review=${JSON.stringify(review)} `] : []), `flags=${JSON.stringify(flags)}`]) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: chunk } } });
 }
 out({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 150 } } });

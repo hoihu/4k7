@@ -171,6 +171,14 @@ class ServerClient {
     return true;
   }
 
+  /** Review one scope with a coding agent on this computer (reviewers.md §5); events stream like chat, stopped with cancelChat. */
+  sendReview(msg: Omit<Extract<TabToServer, { type: 'review' }>, 'type'>, onEvent: (e: ChatEvent) => void): boolean {
+    if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) return false;
+    this.#chatListeners.set(msg.id, onEvent);
+    this.#ws.send(JSON.stringify({ type: 'review', ...msg } satisfies TabToServer));
+    return true;
+  }
+
   #binWaiters = new Map<HarnessId, (error: string | null) => void>();
 
   /** Run `bin` (a full path) for an agent, or its name on the PATH again (null). Resolves with why not, or null when done. */

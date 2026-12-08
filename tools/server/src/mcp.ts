@@ -20,12 +20,12 @@ const RUN_INSTRUCTIONS = '4k7 tools. How to use them is in your instructions.';
 /**
  * 'cli': Claude Code CLI drives the app; 'chat': it answers the app's chat; 'ingest': it imports a datasheet;
  * 'eval': the headless eval server, the cli tools plus ask_user, answered from the task's script (docs/ARCHITECTURE.md §3.9);
- * 'review': a reviewer run, only the reviewer's tools (reviewerTools; docs/design/reviewers.md §5). Nothing mints a
- * review token yet: ChatRunner starting a headless review run is a later part of A3e.
+ * 'review': a reviewer run ChatRunner started for one scope, only the reviewer's tools (reviewerTools; its
+ * report_finding goes to the run's ReviewSession; docs/design/reviewers.md §5).
  */
 export type McpMode = 'cli' | 'chat' | 'ingest' | 'eval' | 'review';
 
-export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = {}): Server {
+export function createMcpServer(server: LocalServer, opts: { mode?: McpMode; review?: ReviewSession | null } = {}): Server {
   const mode = opts.mode ?? 'cli';
   const mcp = new Server(
     { name: '4k7', version: VERSION },
@@ -43,8 +43,8 @@ export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = 
           : mode === 'cli'
             ? [...agentTools('cli'), ...CLI_REVIEW_TOOLS]
             : agentTools(mode);
-  // what this session's review read, per scope (cli mode: an external agent reviews; reviewers.md §5)
-  const review = mode === 'cli' ? new ReviewSession((t, i) => server.call(t, i)) : null;
+  // what this session's review read, per scope (cli mode: an external agent reviews; review mode: the run's own; reviewers.md §5)
+  const review = mode === 'cli' ? new ReviewSession((t, i) => server.call(t, i)) : mode === 'review' ? (opts.review ?? null) : null;
 
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema as { type: 'object' } })),
@@ -75,7 +75,7 @@ export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = 
  * app's chat. Stateless: one server + transport per request. Only requests carrying a token
  * issued to a running chat process are accepted; browsers (any Origin header) are refused.
  */
-export function mcpHttpHandler(server: LocalServer, modeForToken: (token: string) => McpMode | null): HttpHandler {
+export function mcpHttpHandler(server: LocalServer, modeForToken: (token: string) => McpMode | null, reviewForToken?: (token: string) => ReviewSession | null): HttpHandler {
   return async (req: IncomingMessage, res: ServerResponse) => {
     if ((req.url ?? '').split('?')[0] !== '/mcp') {
       res.writeHead(404).end();
@@ -96,7 +96,7 @@ export function mcpHttpHandler(server: LocalServer, modeForToken: (token: string
       return;
     }
     const body = await readJson(req);
-    const mcp = createMcpServer(server, { mode });
+    const mcp = createMcpServer(server, { mode, review: mode === 'review' ? reviewForToken?.(token) : null });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();

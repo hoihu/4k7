@@ -20,7 +20,7 @@ export async function startServer(cleanups: Cleanups) {
 }
 
 /** A tab on `port`: it says hello, answers every tool call with `answer`, and keeps the chat events by run id. */
-export async function connectTab(port: number, cleanups: Cleanups, opts: { answer?: (m: Call) => string; onMessage?: (m: ServerToTab) => void } = {}) {
+export async function connectTab(port: number, cleanups: Cleanups, opts: { answer?: (m: Call) => string | { text: string; isError: boolean }; onMessage?: (m: ServerToTab) => void } = {}) {
   const answer = opts.answer ?? (() => '<design_state>empty</design_state>');
   const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { origin: 'http://localhost:5173' } });
   cleanups.push(() => ws.close());
@@ -34,7 +34,9 @@ export async function connectTab(port: number, cleanups: Cleanups, opts: { answe
       opts.onMessage?.(m);
       if (m.type === 'call') {
         calls.push(m.tool);
-        ws.send(JSON.stringify({ type: 'result', id: m.id, isError: false, content: [{ type: 'text', text: answer(m) }] }));
+        const a = answer(m);
+        const r = typeof a === 'string' ? { text: a, isError: false } : a;
+        ws.send(JSON.stringify({ type: 'result', id: m.id, isError: r.isError, content: [{ type: 'text', text: r.text }] }));
       }
       if (m.type === 'chat_event') events.set(m.id, [...(events.get(m.id) ?? []), m.event]);
     });

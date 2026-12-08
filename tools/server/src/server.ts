@@ -51,7 +51,7 @@ export interface LocalServerOptions {
 }
 
 export type HttpHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
-export type ChatMessage = Extract<TabToServer, { type: 'chat' | 'ingest' | 'chat_cancel' }>;
+export type ChatMessage = Extract<TabToServer, { type: 'chat' | 'ingest' | 'review' | 'chat_cancel' }>;
 export type AgentsMessage = Extract<TabToServer, { type: 'agent_bin' | 'agents_detect' }>;
 
 interface Pending {
@@ -303,7 +303,7 @@ export class LocalServer {
         );
         return;
       }
-      if (msg.type === 'chat' || msg.type === 'ingest' || msg.type === 'chat_cancel') {
+      if (msg.type === 'chat' || msg.type === 'ingest' || msg.type === 'review' || msg.type === 'chat_cancel') {
         if (this.#chatHandler) this.#chatHandler(msg);
         else if (msg.type !== 'chat_cancel') this.#send({ type: 'chat_event', id: msg.id, event: { kind: 'done', ok: false, error: this.#chat.reason ?? 'Chat is not available on this server.' } });
         return;
