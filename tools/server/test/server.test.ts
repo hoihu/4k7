@@ -147,7 +147,7 @@ describe('MCP server', () => {
 
     expect(client.getInstructions()).toMatch(/4k7/);
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    expect(tools).toEqual(['get_context', 'design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure', 'propose', 'reach_gate', 'propose_plan', 'wait_for_review']);
+    expect(tools).toEqual(['get_context', 'design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure', 'propose', 'reach_gate', 'propose_plan', 'wait_for_review', 'review', 'report_finding']);
 
     const res = await client.callTool({
       name: 'design_edit',
