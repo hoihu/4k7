@@ -41,8 +41,8 @@ export interface ReviewRecord {
   /** The scope's fingerprint when the run started: the record is fresh while it is the scope's now. */
   fingerprint: string;
   findings: ReviewFinding[];
-  /** What the run cost, when known. */
-  cost?: { tokens: { input: number; cacheRead: number; cacheWrite: number; output: number }; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
+  /** What the run cost, when known; tokens absent: unknown (an external agent, reviewers.md §9 question 6). */
+  cost?: { tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number }; ms: number; engine: 'app' | 'chat' | 'cli' | 'eval' };
   model?: string;
 }
 

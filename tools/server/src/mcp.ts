@@ -6,8 +6,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { MCP_INSTRUCTIONS, TOOL_NAMES, agentTools, ingestTools } from '@4k7/schema';
+import { MCP_INSTRUCTIONS, TOOL_NAMES, agentTools, ingestTools, reviewerTools } from '@4k7/schema';
 import pkg from '../../../package.json' with { type: 'json' };
+import { CLI_REVIEW_TOOLS, ReviewSession } from './review.ts';
 import type { LocalServer, HttpHandler } from './server.ts';
 
 /** The package's version: read from the root package.json in a checkout, inlined in the bundle. */
@@ -18,9 +19,11 @@ const RUN_INSTRUCTIONS = '4k7 tools. How to use them is in your instructions.';
 
 /**
  * 'cli': Claude Code CLI drives the app; 'chat': it answers the app's chat; 'ingest': it imports a datasheet;
- * 'eval': the headless eval server, the cli tools plus ask_user, answered from the task's script (docs/ARCHITECTURE.md §3.9).
+ * 'eval': the headless eval server, the cli tools plus ask_user, answered from the task's script (docs/ARCHITECTURE.md §3.9);
+ * 'review': a reviewer run, only the reviewer's tools (reviewerTools; docs/design/reviewers.md §5). Nothing mints a
+ * review token yet: ChatRunner starting a headless review run is a later part of A3e.
  */
-export type McpMode = 'cli' | 'chat' | 'ingest' | 'eval';
+export type McpMode = 'cli' | 'chat' | 'ingest' | 'eval' | 'review';
 
 export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = {}): Server {
   const mode = opts.mode ?? 'cli';
@@ -35,7 +38,13 @@ export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = 
       ? ingestTools()
       : mode === 'eval'
         ? [...agentTools('cli'), ...agentTools('app').filter((t) => t.name === TOOL_NAMES.ask)]
-        : agentTools(mode);
+        : mode === 'review'
+          ? reviewerTools('chat')
+          : mode === 'cli'
+            ? [...agentTools('cli'), ...CLI_REVIEW_TOOLS]
+            : agentTools(mode);
+  // what this session's review read, per scope (cli mode: an external agent reviews; reviewers.md §5)
+  const review = mode === 'cli' ? new ReviewSession((t, i) => server.call(t, i)) : null;
 
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema as { type: 'object' } })),
@@ -46,7 +55,9 @@ export function createMcpServer(server: LocalServer, opts: { mode?: McpMode } = 
     if (!tools.some((t) => t.name === name)) {
       return { isError: true, content: [{ type: 'text' as const, text: `Unknown tool ${name}` }] };
     }
-    const r = await server.call(name, req.params.arguments ?? {});
+    const args = req.params.arguments ?? {};
+    const r = review && name === 'review' ? await review.review(args) : review && name === TOOL_NAMES.reportFinding ? await review.report(args) : await server.call(name, args);
+    review?.saw(name, args, r);
     return { isError: r.isError, content: r.content };
   });
 

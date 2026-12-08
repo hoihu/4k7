@@ -34,6 +34,7 @@ import highSpeedGuide from '../../../../docs/design/high-speed.md?raw';
 import boardsGuide from '../../../../docs/design/boards.md?raw';
 import firmwareGuide from '../../../../docs/design/firmware.md?raw';
 import schematicGuide from '../../../../docs/design/schematic.md?raw';
+import reviewSchematicGuide from '../../../../docs/design/review-schematic.md?raw';
 import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
@@ -69,7 +70,7 @@ import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
-const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide };
+const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide };
 
 /** A tool's answer before the chat's label is put on it. */
 type ToolResult = Omit<ToolOutcome, 'label' | 'detail'>;
