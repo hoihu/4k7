@@ -229,6 +229,33 @@ export interface TransactionResult {
 
 export type HunkKind = 'component' | 'part' | 'net' | 'constraint' | 'waiver' | 'mate' | 'sheet' | 'board' | 'description' | 'drawing' | 'enclosure' | 'spec' | 'review';
 
+/**
+ * Where a changeset hunk or a ledger entry sits on the schematic or the board, so the UI can zoom
+ * and focus it without parsing prose. Only fields that apply are set.
+ */
+export interface FocusHint {
+  /** Which view it belongs to ('either' when it lives on both, e.g. a component or a net). */
+  view: 'schematic' | 'board' | 'either';
+  /** Component refdes (e.g. "C3", "U1"). */
+  refs?: string[];
+  /** Net id (e.g. "n_5"). */
+  net?: string;
+  /** Entity references from a waiver, check or constraint (e.g. "t1421", "v12", "U1.4", "net:+5V", "C3"). */
+  entities?: string[];
+  /** Waiver id, matching waived diagnostics' exact spot (`at`) on the board or schematic. */
+  waiver?: string;
+  /** Sheet id on the schematic. */
+  sheet?: string;
+  /** Functional block title (e.g. for `sch_block`, `room`, or block review scopes). */
+  block?: string;
+  /** Board id (multi-board designs, or a board hunk). */
+  board?: string;
+  /** Board rectangle in mm (e.g. a `room` constraint). */
+  boardRect?: Rect;
+  /** Board point in mm (e.g. a `position` constraint). */
+  boardAt?: Point;
+}
+
 export interface Hunk {
   /** Stable id: "<kind>:<entity id>". */
   id: string;
@@ -239,6 +266,8 @@ export interface Hunk {
   title: string;
   /** Details: parameter and connection changes. */
   details: string[];
+  /** Where this change sits on the schematic or the board (absent when it has no canvas location). */
+  focus?: FocusHint;
 }
 
 export interface Proposal {

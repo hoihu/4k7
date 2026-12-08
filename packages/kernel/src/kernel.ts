@@ -51,6 +51,7 @@ import {
   type SpecAnswer,
   type SpecItem,
   type SpecVerifier,
+  type FocusHint,
 } from '@4k7/schema';
 import { packageChoice, packageOf, packageOptions, searchParts } from '@4k7/parts';
 import { applyOp } from './apply.ts';
@@ -59,7 +60,7 @@ import { descriptionView } from './sheetops.ts';
 import { diagKey, runChecks, sortDiagnostics } from './checks.ts';
 import { crossChecks } from './xcheck.ts';
 import { cableLengths, stackCollisions } from './stackfit.ts';
-import { computeHunks, mergeHunks } from './diff.ts';
+import { computeHunks, constraintFocus, mergeHunks } from './diff.ts';
 import { RejectError, applyWaivers, cardOf, clone, closest, componentsSorted, findComponent, findNet, gcNets, gcParts, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, valueOf, workCopy } from './doc.ts';
 import { Memo, drawingInputs, reviewInputs, specInputs } from './derive.ts';
 import { evaluateSpec, specFacts, statusLine, type SpecFacts, type SpecResult } from './spec.ts';
@@ -103,7 +104,7 @@ export interface KernelState {
   diagnostics: Diagnostic[];
   counts: DiagnosticCounts;
   proposal: Proposal | null;
-  ledger: { id: string; text: string; strength: 'hard' | 'soft'; quote?: string; status: string }[];
+  ledger: { id: string; text: string; strength: 'hard' | 'soft'; quote?: string; status: string; focus?: FocusHint }[];
   history: HistoryEntry[];
   canUndo: boolean;
   canRedo: boolean;
@@ -1171,13 +1172,17 @@ export class Kernel {
       proposal: this.proposal(),
       ledger: Object.values(d.ledger)
         .sort((x, y) => natCmp(x.id, y.id))
-        .map((k) => ({
-          id: k.id,
-          text: describeConstraint(d, k),
-          strength: k.strength,
-          ...(k.source.quote ? { quote: k.source.quote } : {}),
-          status: a.view.constraintStatus[k.id] ?? (k.kind === 'param' ? 'ok' : 'n/a'),
-        })),
+        .map((k) => {
+          const focus = constraintFocus(d, k);
+          return {
+            id: k.id,
+            text: describeConstraint(d, k),
+            strength: k.strength,
+            ...(k.source.quote ? { quote: k.source.quote } : {}),
+            status: a.view.constraintStatus[k.id] ?? (k.kind === 'param' ? 'ok' : 'n/a'),
+            ...(focus ? { focus } : {}),
+          };
+        }),
       history: [...this.history].reverse(),
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
