@@ -110,3 +110,48 @@ describe('record_review', () => {
     expect(rev(k).map((x) => x.entities[0])).toEqual(['R1']);
   });
 });
+
+describe('record_review committed at once (docs/design/reviewers.md §3)', () => {
+  const only = (k: Kernel, ops: EditOp[]) => k.transact({ summary: 'Review Feedback', ops });
+
+  it('applies a transaction of record_review only as one history step, with nothing pending; undo takes it back', () => {
+    const k = ok(buck(), [blocks]);
+    const steps = k.state().history.length;
+    expect(only(k, [record(k)])).toMatchObject({ status: 'ok', committed: true });
+    expect(k.hasPending()).toBe(false);
+    expect(k.committedDesign().reviews![FEEDBACK]).toBeDefined();
+    expect(k.state().history).toHaveLength(steps + 1);
+    expect(k.state().history[0]).toMatchObject({ summary: 'Review Feedback', by: 'agent' });
+    expect(rev(k)).toHaveLength(1);
+    k.undo();
+    expect(k.committedDesign()).not.toHaveProperty('reviews');
+    expect(rev(k)).toEqual([]);
+  });
+
+  it('leaves a transaction that mixes record_review with other ops pending, and a dry run unapplied', () => {
+    const k = ok(buck(), [blocks]);
+    expect(only(k, [record(k), { op: 'place_symbol', ref: 'U1', page: 1, x: 3000, y: 3000 }]).status).toBe('ok');
+    expect(k.hasPending()).toBe(true);
+    expect(k.committedDesign()).not.toHaveProperty('reviews');
+    k.reject();
+    expect(k.transact({ summary: 'dry', dry_run: true, ops: [record(k)] }).status).toBe('ok');
+    expect(k.hasPending()).toBe(false);
+    expect(k.committedDesign()).not.toHaveProperty('reviews');
+  });
+
+  it('adds the record to a change already pending, whose working copy it reviewed', () => {
+    const k = ok(buck(), [blocks]);
+    k.transact({ summary: 'move', ops: [{ op: 'place_symbol', ref: 'U1', page: 1, x: 3000, y: 3000 }] });
+    expect(only(k, [record(k)]).status).toBe('ok');
+    expect(k.proposal()!.hunks.map((h) => h.kind)).toContain('review');
+    expect(k.committedDesign()).not.toHaveProperty('reviews');
+  });
+
+  it('on two boards: a scope on the second board is committed at once too', () => {
+    const k = twoBoards();
+    ok(k, [{ op: 'describe', blocks: [...(blocks as { blocks: object[] }).blocks, { title: 'LED', refs: ['J3', 'R4', 'D2'] }] } as EditOp]);
+    expect(only(k, [record(k, 'schematic:block:LED', [{ ...finding, entities: ['R4'], message: 'R4 sets 1 mA.' }])]).status).toBe('ok');
+    expect(k.hasPending()).toBe(false);
+    expect(status(k, 'schematic:block:LED')).toBe('fresh');
+  });
+});

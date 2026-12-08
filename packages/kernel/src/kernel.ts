@@ -116,10 +116,21 @@ export interface KernelState {
   boards: { id: string; name: string }[];
   /** The spec with each item's status (get_spec), or null while the design has none. See docs/design/spec.md. */
   spec: SpecAnswer | null;
+  /** Each review scope as get_review_scopes lists it, with its record's cost; empty while the design has no record (reviewers.md §5). */
+  reviews: ReturnType<typeof reviewScopesAnswer>['scopes'];
 }
 
 /** The SCH checks read the drawing and nothing of the board: a part moved there leaves them as they were. */
 const schematicFindings = new Memo<Diagnostic[]>('schematic checks', 4);
+/**
+ * Whether a transaction is committed at once rather than left pending for the user to accept: one of
+ * record_review ops only (a reviewer's findings change no circuit), while nothing else is pending (else
+ * the record joins that change, whose working copy it reviewed). See docs/design/reviewers.md §3.
+ */
+export function commitsAtOnce(ops: readonly { op: string }[], nothingPending: boolean): boolean {
+  return nothingPending && ops.length > 0 && ops.every((o) => o.op === 'record_review');
+}
+
 /** The spec's status, by its items, the waivers and the facts its verifiers read (spec.ts). */
 const specResults = new Memo<SpecResult>('spec', 8);
 /** The findings of the fresh reviewer runs, by the records and the scopes' circuit (review.ts). */
@@ -492,7 +503,10 @@ export class Kernel {
     const spec = this.specOf(work);
     if (spec) for (const r of results) if (r.op === 'specify' && r.ids?.[0]) r.effect += `; now ${statusLine(spec, r.ids[0]) ?? 'gone'}`;
     const land = this.landFindings(this.draft, work);
-    if (!tx.dry_run) {
+    const atOnce = !tx.dry_run && commitsAtOnce(tx.ops, this.draft === this.committed);
+    if (atOnce) {
+      this.commitNow(work, tx.summary, by);
+    } else if (!tx.dry_run) {
       this.draft = work;
       this.rev++;
       this.pendingSummaries.push(tx.summary);
@@ -509,6 +523,7 @@ export class Kernel {
       introduced: [...after.filter((x) => !x.waivedBy && !beforeKeys.has(diagKey(x))), ...land],
       resolved: before.filter((x) => !x.waivedBy && !afterKeys.has(diagKey(x))),
       ...(this.scoped ? { scope: this.scopeOutcome(analysed.view) } : {}),
+      ...(atOnce ? { committed: true as const } : {}),
     };
   }
 
@@ -621,6 +636,17 @@ export class Kernel {
     this.rev++;
     this.pendingSummaries = [];
     return { entry, notes };
+  }
+
+  /** Commit a transaction's working copy as one history step, without a changeset to accept (commitsAtOnce). */
+  private commitNow(next: Design, summary: string, by: 'user' | 'agent'): void {
+    const entry: HistoryEntry = { id: this.historySeq++, summary, by, time: new Date().toISOString(), hunks: computeHunks(this.committed, next).length };
+    this.undoStack.push({ design: this.committed, entry });
+    this.redoStack = [];
+    this.history.push(entry);
+    this.committed = next;
+    this.draft = next;
+    this.rev++;
   }
 
   reject(): void {
@@ -1160,6 +1186,7 @@ export class Kernel {
       description: descriptionView(d),
       boards: this.boardList(),
       spec: this.specOf(d)?.answer ?? null,
+      reviews: d.reviews ? reviewScopesAnswer(d).scopes : [],
     };
   }
 

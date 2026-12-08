@@ -219,6 +219,8 @@ export interface TransactionResult {
   resolved: Diagnostic[];
   /** While an Optimize scope is set: what the working copy looks like in and around it now. */
   scope?: ScopeOutcome;
+  /** Committed at once, with no changeset to accept: a transaction of record_review ops only (docs/design/reviewers.md §3). */
+  committed?: true;
 }
 
 /* ------------------------------- changesets ------------------------------- */

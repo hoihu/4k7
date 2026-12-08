@@ -31,6 +31,11 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    and removes it (its ✕), ticks a manual verifier (its checkbox) and confirms an assumed item (Confirm),
    each a user edit through `specify` / `remove_spec` like any other: undoable, in History.
    With one part selected, Selection ends with a read-only Why section from `explain` ([agent-workflows](agent-workflows.md) §6).
+   Once the design has a review record, Issues ends with a Reviews section: one row per review scope
+   (`KernelState.reviews`, the `get_review_scopes` scopes with each record's cost), such as
+   `Power in: reviewed, 2 findings, 14.2k tokens, 38 s`, "tokens unknown" where the run did not report them,
+   a stale or missing scope muted with its state as a tag, and its boards on a design of several
+   (`reviewLines` in `apps/web/src/lib/reviewlines.ts`; [reviewers](reviewers.md) §5).
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.

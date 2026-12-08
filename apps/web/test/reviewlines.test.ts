@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import type { EditOp } from '@4k7/schema';
+import { reviewLines } from '../src/lib/reviewlines.ts';
+import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
+import { reviewScopes } from '../../../packages/kernel/src/review.ts';
+import type { Kernel } from '../../../packages/kernel/src/index.ts';
+
+// The Issues tab's line per review scope with its cost (docs/design/ui.md, reviewers.md §5).
+
+const fp = (k: Kernel, key: string) => reviewScopes(k.draftDesign()).find((s) => s.key === key)!.fingerprint;
+function edit(k: Kernel, ops: EditOp[]) {
+  const r = k.transact({ summary: 'edit', ops });
+  if (r.status !== 'ok') throw new Error(JSON.stringify(r.rejection));
+  k.accept();
+}
+const finding = (ref: string, message: string) => ({ code: 'REV.SCHEMATIC', severity: 'warning', message, entities: [ref], evidence: [{ kind: 'query', query: { op: 'get_component', ref } }] });
+
+function reviewed(): Kernel {
+  const k = twoBoards();
+  edit(k, [{ op: 'describe', blocks: [{ title: 'Power in', refs: ['J1', 'U1', 'C1', 'C2', 'C4', 'L1', 'D1', 'R1', 'R2'] }, { title: 'LED', refs: ['J3', 'R4', 'D2'] }] } as EditOp]);
+  const led = 'schematic:block:LED';
+  const power = 'schematic:block:Power in';
+  edit(k, [
+    { op: 'record_review', scope: led, fingerprint: fp(k, led), findings: [finding('R4', 'R4 sets 1 mA.'), finding('D2', 'D2 is dim.')], cost: { tokens: { input: 12000, cacheRead: 1500, cacheWrite: 0, output: 700 }, ms: 38200, engine: 'app' } },
+    { op: 'record_review', scope: power, fingerprint: fp(k, power), findings: [], cost: { ms: 4000, engine: 'cli' } },
+  ] as EditOp[]);
+  return k;
+}
+
+describe('reviewLines', () => {
+  it('shows nothing while the design has no review', () => {
+    expect(reviewLines(twoBoards().state().reviews)).toEqual([]);
+  });
+
+  it('shows each scope with its findings, tokens (or unknown) and time, with its boards on two boards', () => {
+    const lines = reviewLines(reviewed().state().reviews);
+    expect(lines).toContainEqual({ key: 'schematic:block:LED', text: 'LED: reviewed, 2 findings, 14.2k tokens, 38 s', state: 'fresh', boards: ['LED board'] });
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'Power in: reviewed, nothing found, tokens unknown, 4 s', state: 'fresh' }));
+  });
+
+  it('says stale after a change in the block, and not reviewed for a scope without a record', () => {
+    const k = reviewed();
+    edit(k, [{ op: 'set_param', ref: 'R4', params: { resistance: '470' } }]);
+    edit(k, [{ op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '10k' } }]);
+    const lines = reviewLines(k.state().reviews);
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'LED: not reviewed since it changed, 14.2k tokens, 38 s', state: 'stale' }));
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'Power in: reviewed, nothing found, tokens unknown, 4 s', state: 'fresh' }));
+    expect(lines).toContainEqual(expect.objectContaining({ text: 'Loose parts: not reviewed', state: 'missing' }));
+  });
+});
