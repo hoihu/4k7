@@ -113,6 +113,32 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   It comes on by itself while a current finding is open; the user's switch holds for the session.
   The agent's board picture shows what the view shows (`get_board_image overlay` overrides it for
   one picture). See [layout](layout.md) §14.
+- **One selected net for both views** (2026-12-08). `App.selectedNet` (a net id; the schematic and
+  the board carry the same ids) is the selection of the schematic and of the layout: a net picked in
+  one is lit in the other. In the schematic a click on a wire, label or supply symbol selects it
+  (§3). On the board a click on a track, a via or an open connection clear of the parts does, and a
+  double click on any copper, a pad too: a single click on a part stays the part's (select, drag).
+  The same click on the selected net, a click on the empty canvas or Esc lets it go; a part and a
+  net are never selected together. The board shows the selected net in the highlight colour with a
+  glow under its tracks and vias and a ring round its pads, so it stays apart from the net under the
+  pointer; pours are never lit. The side panel has the net's name, its copper in one line (pads,
+  parts, track length and layers, vias, plane, open connections; `boardNet` in
+  `apps/web/src/lib/boardNet.ts`) and the pins it joins, each a link that selects its part (twelve
+  parts in full; a bigger net as in the hover card, with "Show all N parts" for the whole list).
+  Opening a view by hand (`App.openView`) with a net selected brings up a sheet that draws it (the
+  one shown, if it does) or, on a design of several boards, a board that carries it. The agent's
+  own view changes do not follow the selection: its pictures name their board.
+- **Hover card.** The pointer resting 0.6 s on a pad, track, via or open connection shows a card by
+  it: the net's name, the pins it joins with each part's value (the parts with most pads first; pin
+  names from the schematic's symbols, as the board's pads only have numbers; three pins of a part by
+  name, then "…" and its pad count), open connections, a plane of the net, the copper's own line (a
+  drawn track's or via's id, to name it to the agent; width and layer; the heat map's line while
+  that is on) and how to select the net. It stays while the pointer is on that net and goes on a
+  press, a wheel turn or leaving. It replaces the browser tooltips the copper had; the copper under
+  an open connection's line comes first, since those lines lie over everything. A net of up to eight parts is listed
+  whole. A bigger one (a supply, a bus) lists only its ICs, connectors and transistors (by the
+  card's category), seven at most, and counts the rest by kind ("and 28 more: 22 capacitors,
+  4 resistors, 2 diodes"): thirty decoupling capacitors by name tell nothing (`listParts`).
 
 ## 5. Open UI questions
 

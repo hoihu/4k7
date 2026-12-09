@@ -2,6 +2,7 @@
   import { boardPolygon, bodyOutline, cutoutPolygon, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
   import { Dropped, SvgView, linePath as path, pastDrag, plainKey, points, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
   import { boardDimensions, dimPaths } from '../dimensions.ts';
+  import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
@@ -12,6 +13,10 @@
     show: Record<string, boolean>;
     selection?: string[];
     hotNet?: string | null;
+    /** The net selected (here or in the schematic): lit with a glow until another is, or none. */
+    selectedNet?: string | null;
+    /** Pin names by "refdes.number" (the schematic's), for the hover card. */
+    pinNames?: Map<string, string>;
     marker?: { x: number; y: number } | null;
     /** Active focus highlight from a changeset or ledger item. */
     focus?: BoardFocus | null;
@@ -20,6 +25,8 @@
     onselect?: (refdes: string, additive: boolean) => void;
     onclear?: () => void;
     onhovernet?: (netId: string | null) => void;
+    /** A click on a track, via or open connection clear of the parts (toggle), or a double click on any copper of a net, a pad too. */
+    onselectnet?: (netId: string, toggle: boolean) => void;
     /** Drag or rotate a part: the user's choice for it (the place op). A drag keeps the rotation. Says whether the edit went through. */
     onplace?: (refdes: string, x: number, y: number, rot?: number) => Promise<boolean>;
     /** L on a selected part: lock it where it is, or unlock it. */
@@ -29,7 +36,7 @@
     /** A silkscreen graphic dragged by dx, dy (mm). Says whether the edit went through. */
     ongraphic?: (id: string, dx: number, dy: number) => Promise<boolean>;
   }
-  let { board, show, selection = [], hotNet = null, marker = null, focus = null, hover = null, onselect, onclear, onhovernet, onplace, onlock, onflip, ongraphic }: Props = $props();
+  let { board, show, selection = [], hotNet = null, selectedNet = null, pinNames, marker = null, focus = null, hover = null, onselect, onclear, onhovernet, onselectnet, onplace, onlock, onflip, ongraphic }: Props = $props();
 
   /* dragging a silkscreen graphic: like a part, it stays where it was dropped until the board shows it there */
   let gfxDrag = $state<{ id: string; at: { x: number; y: number }; sx: number; sy: number; dx: number; dy: number; moved: boolean } | null>(null);
@@ -162,18 +169,70 @@
    * The part under the pointer; of parts stacked on opposite sides the smallest (a cap under its
    * IC can be picked, the IC anywhere else).
    */
-  function refAt(e: PointerEvent): string | null {
+  function refAt(e: { clientX: number; clientY: number; target?: EventTarget | null }): string | null {
     const area = (ref: string) => {
       const c = board?.parts.find((p) => p.refdes === ref)?.courtyard;
       return c ? c.w * c.h : Infinity;
     };
     const refs = document.elementsFromPoint(e.clientX, e.clientY).flatMap((el) => (view.svg?.contains(el) ? [el.closest('[data-ref]')?.getAttribute('data-ref')] : [])).filter((r): r is string => !!r);
-    if (!refs.length) return (e.target as Element).closest('[data-ref]')?.getAttribute('data-ref') ?? null;
+    if (!refs.length) return (e.target as Element | null)?.closest('[data-ref]')?.getAttribute('data-ref') ?? null;
     return refs.reduce((a, r) => (area(r) < area(a) ? r : a));
   }
-  let drag: (Pan & { ref: string | null }) | null = null;
+  /**
+   * What under the pointer has a net: the topmost pad, track or via, else an open connection's line
+   * (those lie over everything and end on the pads: the copper under one comes first).
+   */
+  function netElAt(e: { clientX: number; clientY: number; target?: EventTarget | null }): Element | null {
+    const top = (e.target as Element | null)?.closest?.('[data-net]') ?? null;
+    // (a pointer event names what it is on: only under a line, or without a target, is the stack looked through)
+    if (e.target && !top?.classList.contains('rats')) return top;
+    let line: Element | null = top;
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      const hit = view.svg?.contains(el) ? el.closest('[data-net]') : null;
+      if (hit && !hit.classList.contains('rats')) return hit;
+      line ??= hit;
+    }
+    return line;
+  }
+
+  /*
+   * The hover card: resting the pointer on a net's copper says which net it is and the parts it
+   * joins, with the copper's own line (its id, to name it to the agent) and how to select the net.
+   * It stays while the pointer is on that net. See docs/design/ui.md §4.
+   */
+  const TIP_MS = 600;
+  const TIP_ROWS = 8;
+  let tip = $state<{ net: string; x: number; y: number; own: string | null; how: 'Click' | 'Double-click' } | null>(null);
+  let tipTimer: ReturnType<typeof setTimeout> | undefined;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tip = null;
+  }
+  function restTip(e: PointerEvent, el: Element | null) {
+    const net = el?.getAttribute('data-net') ?? null;
+    if (tip && tip.net === net) return;
+    hideTip();
+    if (!net) return;
+    const at = { clientX: e.clientX, clientY: e.clientY };
+    const own = el!.getAttribute('data-tip');
+    // (on a part a click is the part's: its net takes a double click)
+    tipTimer = setTimeout(() => (tip = { net, x: at.clientX, y: at.clientY, own, how: refAt(at) ? 'Double-click' : 'Click' }), TIP_MS);
+  }
+  $effect(() => () => clearTimeout(tipTimer));
+  const tipNet = $derived(tip && board ? boardNet(board, tip.net, pinNames) : null);
+  const tipParts = $derived(listParts(tipNet?.parts ?? [], TIP_ROWS));
+  /** Where the card goes: below right of the pointer, or on the other side near the window's edge. */
+  const tipPlace = $derived.by(() => {
+    if (!tip) return '';
+    const right = tip.x > window.innerWidth - 300;
+    const up = tip.y > window.innerHeight - 260;
+    return `${right ? `right:${window.innerWidth - tip.x + 12}px` : `left:${tip.x + 14}px`};${up ? `bottom:${window.innerHeight - tip.y + 12}px` : `top:${tip.y + 16}px`}`;
+  });
+
+  let drag: (Pan & { ref: string | null; net: string | null }) | null = null;
   function onpointerdown(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
+    hideTip();
     const at = e.button === 0 ? refAt(e) : null;
     const ref = onplace ? at : null;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -188,7 +247,9 @@
       gfxDrag = { id: gfx, at: { x: e.clientX, y: e.clientY }, sx: p.x, sy: p.y, dx: 0, dy: 0, moved: false };
       return;
     }
-    drag = { ...view.panStart(e), ref: at };
+    // (a press on copper clear of the parts: a click there selects its net)
+    const net = e.button === 0 && !at ? (netElAt(e)?.getAttribute('data-net') ?? null) : null;
+    drag = { ...view.panStart(e), ref: at, net };
   }
   function onpointermove(e: PointerEvent) {
     // (a click's wobble is no drag, whatever the zoom: a pixel can be more than the grid)
@@ -203,8 +264,9 @@
       return;
     }
     if (!drag || !view.svg) {
-      const net = (e.target as Element).closest('[data-net]')?.getAttribute('data-net') ?? null;
-      onhovernet?.(net);
+      const el = netElAt(e);
+      onhovernet?.(el?.getAttribute('data-net') ?? null);
+      restTip(e, el);
       return;
     }
     view.panTo(drag, e);
@@ -227,9 +289,16 @@
     }
     if (drag && !drag.moved) {
       if (drag.ref) onselect?.(drag.ref, e.shiftKey || e.metaKey || e.ctrlKey);
+      else if (drag.net && onselectnet) onselectnet(drag.net, true);
       else onclear?.();
     }
     drag = null;
+  }
+  /** A double click on copper selects its net, on a pad too (its two clicks selected the part and let it go again). */
+  function ondblclick(e: MouseEvent) {
+    // (the click's target is the canvas, which held the pointer: what lies under it is looked up)
+    const net = netElAt({ clientX: e.clientX, clientY: e.clientY })?.getAttribute('data-net');
+    if (net) onselectnet?.(net, false);
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -262,9 +331,18 @@
    * the allowed rise, the rest dimmed (currentMap.ts; the kernel's current check, BoardView.current).
    */
   const heat = $derived(show.current && board ? currentLayer(board) : null);
-  /** Drawn copper's id (t3, v1): shown on hover, so the user can name it to the agent. */
+  /** Drawn copper's id (t3, v1): in the hover card, so the user can name it to the agent. */
   const copperId = (x: object) => (x as { id?: string }).id;
-  const activeNet = $derived(hotNet ?? focus?.netId ?? hover?.netId ?? null);
+  /** The nets lit: under the pointer, selected, or of a changeset or ledger row. */
+  const lit = $derived(new Set([hotNet, selectedNet, focus?.netId, hover?.netId].filter((n): n is string => !!n)));
+  /** The selected net's tracks and vias on the layers shown: a glow under the copper. */
+  const selTracks = $derived(selectedNet && board ? board.tracks.filter((t) => t.netId === selectedNet && show[t.layer]) : []);
+  const selVias = $derived(selectedNet && board && anyCopper ? board.vias.filter((v) => v.netId === selectedNet) : []);
+  /** A pad's line in the hover card: "pad U1.3 · VIN". */
+  const padTip = (ref: string, pad: BoardView['parts'][number]['pads'][number]) => {
+    const name = pinNames?.get(`${ref}.${pad.number}`);
+    return `pad ${ref}.${pad.number}${name ? ` · ${name}` : ''}`;
+  };
   const focusRefs = $derived(new Set([...(focus?.refs ?? []), ...(hover?.refs ?? [])]));
   const focusTrackIds = $derived(new Set([...(focus?.trackIds ?? []), ...(hover?.trackIds ?? [])]));
   const focusViaIds = $derived(new Set([...(focus?.viaIds ?? []), ...(hover?.viaIds ?? [])]));
@@ -317,16 +395,25 @@
   preserveAspectRatio="xMidYMid meet"
   role="application"
   aria-label="Board layout"
-  onwheel={view.onwheel}
+  onwheel={(e) => (hideTip(), view.onwheel(e))}
   {onpointerdown}
   {onpointermove}
   {onpointerup}
-  onpointerleave={() => onhovernet?.(null)}
+  {ondblclick}
+  onpointerleave={() => (hideTip(), onhovernet?.(null))}
   {onkeydown}
   tabindex="0"
 >
   {#if board}
     {#if show.board !== false}<path class="substrate" d={[outlinePath, ...cutoutPaths].join(' ')} fill-rule="evenodd" />{/if}
+
+    {#if selTracks.length || selVias.length}
+      <!-- the selected net's glow, under the copper: it stays when the pointer lights another net -->
+      <g class="selnet">
+        {#each selTracks as t, i (i)}<path d={path(t.pts)} stroke-width={t.width + px * 7} />{/each}
+        {#each selVias as v, i (i)}<circle cx={v.x} cy={v.y} r={v.pad / 2 + px * 3.5} />{/each}
+      </g>
+    {/if}
 
     {#each order as layer (layer)}
       {#if show[layer]}
@@ -351,7 +438,7 @@
             {/if}
           {/each}
           {#each tracksOn(layer) as t, i (i)}
-            <path d={path(t.pts)} stroke-width={t.width} data-net={t.netId} class:hot={activeNet === t.netId}>{#if copperId(t)}<title>{copperId(t)} · {board.netNames[t.netId] ?? t.netId} · {t.width} mm · {layer}</title>{/if}</path>
+            <path d={path(t.pts)} stroke-width={t.width} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />
           {/each}
         </g>
       {/if}
@@ -362,7 +449,7 @@
       <g class="heat">
         {#each board.tracks as t, i (i)}
           {@const s = show[t.layer] ? heat.tracks.get(i) : undefined}
-          {#if s}<path d={path(t.pts)} stroke={s.colour} stroke-width={t.width} stroke-linecap={s.dashed ? 'butt' : 'round'} stroke-dasharray={s.dashed ? `${r2(Math.max(t.width * 2, px * 6))} ${r2(Math.max(t.width, px * 4))}` : undefined} data-net={t.netId}><title>{s.title}</title></path>{/if}
+          {#if s}<path d={path(t.pts)} stroke={s.colour} stroke-width={t.width} stroke-linecap={s.dashed ? 'butt' : 'round'} stroke-dasharray={s.dashed ? `${r2(Math.max(t.width * 2, px * 6))} ${r2(Math.max(t.width, px * 4))}` : undefined} data-net={t.netId} data-tip={s.title} />{/if}
         {/each}
       </g>
     {/if}
@@ -436,7 +523,8 @@
         data-ref={p.refdes}
         transform={offset(p.refdes) ? `translate(${offset(p.refdes)!.dx} ${offset(p.refdes)!.dy})` : undefined}
       >
-        <rect class="hit" x={p.courtyard.x} y={p.courtyard.y} width={p.courtyard.w} height={p.courtyard.h} />
+        <!-- (the bottom side's note is the courtyard's, not the pads': those have the hover card) -->
+        <rect class="hit" x={p.courtyard.x} y={p.courtyard.y} width={p.courtyard.w} height={p.courtyard.h}>{#if p.side === 'bottom'}<title>{p.refdes} · bottom side (mirrored, seen from the top)</title>{/if}</rect>
         {#each p.pads as pad, i (i)}
           {@const r = pad.shape === 'round' ? Math.min(pad.w, pad.h) / 2 : Math.min(pad.w, pad.h) * 0.15}
           {#if !pad.npth && !(pad.drill ? anyCopper : show[p.side === 'bottom' ? 'B.Cu' : 'F.Cu'])}
@@ -448,13 +536,15 @@
           <rect
             class="pad"
             class:tht={!!pad.drill}
-            class:hot={!!pad.netId && activeNet === pad.netId}
+            class:hot={!!pad.netId && lit.has(pad.netId)}
+            class:selnet={!!pad.netId && pad.netId === selectedNet}
             x={pad.x - pad.w / 2}
             y={pad.y - pad.h / 2}
             width={pad.w}
             height={pad.h}
             rx={r}
             data-net={pad.netId}
+            data-tip={pad.netId ? padTip(p.refdes, pad) : undefined}
           />
           {#if pad.slot}<rect class="drill" x={pad.x - pad.slot.w / 2} y={pad.y - pad.slot.h / 2} width={pad.slot.w} height={pad.slot.h} rx={pad.drill! / 2} />
           {:else if pad.drill}<circle class="drill" cx={pad.x} cy={pad.y} r={pad.drill / 2} />{/if}
@@ -467,7 +557,6 @@
           <!-- the polarity mark as the silkscreen prints it: a dot by pin 1, a band at the cathode, a "+" by the plus pad -->
           {#each p.mark?.strokes ?? [] as st, i (i)}<polyline class="silkmark" points={points(st.pts)} stroke-width={st.w} />{/each}
           {#each p.mark?.dots ?? [] as dot, i (i)}<circle class="silkdot" cx={dot.x} cy={dot.y} r={dot.d / 2} />{/each}
-          {#if p.side === 'bottom'}<title>{p.refdes} · bottom side (mirrored, seen from the top)</title>{/if}
           <text class="ref" x={p.x} y={p.y} font-size={Math.max(0.5, Math.min(1.2, Math.min(p.body.w, p.body.h) * 0.45))}>{p.refdes}</text>
         {/if}
         {#if !p.componentId.startsWith('hole:') && stateOf(p) !== 'free'}
@@ -486,10 +575,9 @@
     {/each}
 
     {#each anyCopper ? board.vias : [] as v, i (i)}
-      <g class="via" data-net={v.netId} class:hot={activeNet === v.netId}>
+      <g class="via" data-net={v.netId} data-tip="{copperId(v) ? `${copperId(v)} · ` : ''}via {v.drill}/{v.pad} mm" class:hot={lit.has(v.netId)}>
         <circle cx={v.x} cy={v.y} r={v.pad / 2} />
         <circle class="drill" cx={v.x} cy={v.y} r={v.drill / 2} />
-        {#if copperId(v)}<title>{copperId(v)} · {board.netNames[v.netId] ?? v.netId} · via {v.drill}/{v.pad} mm</title>{/if}
       </g>
     {/each}
 
@@ -506,7 +594,7 @@
 
     {#if show.ratsnest}
       {#each board.ratsnest as l, i (i)}
-        <line class="rats" class:hot={activeNet === l.netId} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+        <line class="rats" class:hot={lit.has(l.netId)} data-net={l.netId} data-tip="open connection" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
       {/each}
     {/if}
 
@@ -548,6 +636,23 @@
     {#if marker}<circle class="marker" cx={marker.x} cy={marker.y} r="1.2" />{/if}
   {/if}
 </svg>
+{#if tip && tipNet}
+  <!-- the hover card of the net under the pointer: the parts it joins, the biggest first -->
+  <div class="nettip" role="tooltip" style={tipPlace}>
+    <div class="nt-name"><b>{tipNet.name}</b>{#if tipNet.open}<span class="nt-open">{tipNet.open} open</span>{/if}</div>
+    {#if tipNet.parts.length}
+      <ul>
+        {#each tipParts.shown as p (p.ref)}
+          <li><span class="nt-pin">{pinLabel(p)}{#if padCount(p)}<span class="nt-n"> ×{padCount(p)}</span>{/if}</span><span class="nt-val">{p.value}</span></li>
+        {/each}
+      </ul>
+      {#if tipParts.rest}<div class="nt-more">and {tipParts.rest} more: {tipParts.kinds}</div>{/if}
+    {/if}
+    {#if tipNet.planes.length}<div class="nt-more">plane on {tipNet.planes.join(', ')}</div>{/if}
+    {#if tip.own}<div class="nt-own">{tip.own}</div>{/if}
+    {#if onselectnet && tip.net !== selectedNet}<div class="nt-how">{tip.how} to select the net</div>{/if}
+  </div>
+{/if}
 
 <style>
   .board { width: 100%; height: 100%; display: block; background: var(--canvas); cursor: default; touch-action: none; }
@@ -569,9 +674,16 @@
   .in2 > path { stroke: #8e5cd6; }
   .layer.dim > path:not(.zone) { opacity: 0.7; }
   .layer > path.hot { stroke: #fff27a; }
+  /* the selected net: a glow under its tracks and vias, a ring round its pads */
+  .selnet { pointer-events: none; }
+  .selnet path { fill: none; stroke: #fff27a; stroke-opacity: 0.38; stroke-linecap: round; stroke-linejoin: round; }
+  .selnet circle { fill: #fff27a; fill-opacity: 0.38; }
+  .pad.selnet { stroke: #fff27a; stroke-opacity: 0.45; stroke-width: 0.22; }
   /* the current heat map: the layers' own copper faint under it */
   .board.heaton .layer > path:not(.zone) { opacity: 0.22; }
   .board.heaton .via { opacity: 0.5; }
+  /* (a lit net stays lit under the heat map) */
+  .board.heaton .layer > path.hot, .board.heaton .via.hot { opacity: 1; }
   .heat path { fill: none; stroke-linejoin: round; }
   .vring circle { fill: none; }
   .vring text { font-family: var(--mono); font-weight: 700; dominant-baseline: auto; pointer-events: none; }
@@ -646,4 +758,14 @@
   .pl.locked { fill: rgba(240, 160, 60, 0.22); stroke: #f0a03c; }
   .tie { stroke: #6fb5ff; opacity: 0.8; pointer-events: none; }
   .placing .part.free { opacity: 0.4; }
+  .nettip { position: fixed; z-index: 30; max-width: 280px; padding: 6px 9px; border-radius: 7px; background: var(--panel); color: var(--txt-2); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 11.5px; line-height: 1.45; pointer-events: none; }
+  .nt-name { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; color: var(--txt); font-size: 12px; }
+  .nt-open { color: var(--warn); font-size: 11px; }
+  .nettip ul { list-style: none; margin: 3px 0 0; padding: 0; }
+  .nettip li { display: flex; gap: 12px; justify-content: space-between; }
+  .nt-pin { font-family: var(--mono); font-size: 11px; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+  .nt-n { color: var(--txt-3); }
+  .nt-val { color: var(--txt-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .nt-more, .nt-how { color: var(--txt-3); font-size: 11px; }
+  .nt-own { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 11px; }
 </style>

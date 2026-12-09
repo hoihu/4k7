@@ -88,7 +88,7 @@
     void app.init();
     const fromHash = () => {
       const h = location.hash.slice(1) as View;
-      if (['sch', 'lay', 'enc', 'parts', 'tools', 'set'].includes(h)) app.view = h;
+      if (['sch', 'lay', 'enc', 'parts', 'tools', 'set'].includes(h) && h !== app.view) app.openView(h);
     };
     fromHash();
     window.addEventListener('hashchange', fromHash);
@@ -171,7 +171,7 @@
     <span class="proj trunc" title="Project">{app.k?.summary.name ?? '4k7'}</span>
     <nav class="nav" aria-label="Workspace">
       {#each views as v (v.id)}
-        <button aria-current={app.view === v.id} onclick={() => (app.view = v.id)}>{v.label}</button>
+        <button aria-current={app.view === v.id} onclick={() => app.openView(v.id)}>{v.label}</button>
       {/each}
     </nav>
     <div class="right">
