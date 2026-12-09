@@ -6,6 +6,7 @@
   import { FIRST_BOARD, planeNames, userPlaced, whose, type Diagnostic, type CopperLayer, type HousePlacement } from '@4k7/schema';
   import { app } from '../app.svelte.ts';
   import { resolveBoardFocus, type BoardFocus } from '../focus.ts';
+  import { boardNet, listParts, netSummary, padCount, pinLabel, pinNames } from '../boardNet.ts';
   import Board3DView from './Board3DView.svelte';
   import BoardCanvas from './BoardCanvas.svelte';
   import type { TopView } from '../three-body.ts';
@@ -112,6 +113,13 @@
   ]);
 
   const selectedPart = $derived(app.selection.length === 1 ? (b?.parts.find((p) => p.refdes === app.selection[0]) ?? null) : null);
+  /* the net selected, here or in the schematic (the same one in both views), as it stands on this board */
+  const names = $derived(pinNames(app.k?.view.sheets ?? []));
+  const selectedNet = $derived(app.selectedNet && shown ? boardNet(shown, app.selectedNet, names) : null);
+  /** The selected net's parts in the side panel: a supply's are counted by kind until "show all" (for this net only). */
+  const NET_ROWS = 12;
+  let allPartsOf = $state<string | null>(null);
+  const netParts = $derived(listParts(selectedNet?.parts ?? [], allPartsOf === selectedNet?.id ? Infinity : NET_ROWS));
   /* the parts the user placed (a choice the placer keeps); the agent's choices are released one by one */
   const choices = $derived((b?.parts ?? []).filter((p) => !p.componentId.startsWith('hole:') && !p.locked && p.intent && p.by !== 'agent').map((p) => p.refdes));
   /* the parts the user put or locked somewhere: what the agent arranges round when it takes over again */
@@ -291,6 +299,7 @@
 
   function focus(d: Diagnostic) {
     marker = d.at ?? null;
+    app.selectedNet = null;
     app.selection = d.entities.filter((e) => b?.parts.some((p) => p.refdes === e));
   }
 
@@ -354,12 +363,15 @@
       board={shown}
       show={canvasShow}
       {hotNet}
+      selectedNet={app.selectedNet}
+      pinNames={names}
       {marker}
       focus={boardFocus}
       hover={boardHover}
       selection={app.selection}
       onselect={(r, add) => app.toggleSelect(r, add)}
-      onclear={() => ((app.selection = []), (marker = null), app.clearFocus())}
+      onselectnet={(n, toggle) => app.selectNet(n, toggle)}
+      onclear={() => ((marker = null), app.clearSelection())}
       onhovernet={(n) => (hotNet = n)}
       onplace={(ref, x, y, rot) => app.userEdit(`Place ${ref}`, [{ op: 'place', ref, x_mm: x, y_mm: y, rot }])}
       onlock={toggleLock}
@@ -430,7 +442,7 @@
           {#if b.routing === 'done' && !routing}<span> {b.stats.routed}/{b.stats.nets} nets · {b.stats.vias} vias</span>{#if b.drawn ? b.unrouted.length : b.ratsnest.length}<span class="stale"> · {b.drawn ? `${b.unrouted.length} open` : `${b.ratsnest.length} unrouted`}</span>{/if}{/if}
           <span class="dot">·</span>{nParts} parts<span class="dot">·</span>
         {/if}
-        {hotNet ? netName(hotNet) : app.selection.join(' ') || '—'}
+        {hotNet ? netName(hotNet) : selectedNet ? selectedNet.name : app.selection.join(' ') || '—'}
       </span>
     </div>
   </div>
@@ -454,6 +466,16 @@
               {#if selectedPart.locked || selectedPart.intent}<button class="btn" onclick={() => release(selectedPart.refdes)}>Let the placer decide</button>{/if}
             </div>
           {/if}
+        {:else if selectedNet && mode !== 'panel'}
+          <!-- the selected net on this board: what it joins (a click selects the part) and its copper -->
+          <h4>{selectedNet.name} <span class="muted mono">net</span></h4>
+          <p class="small mono">{netSummary(selectedNet)}</p>
+          <p class="small conn">
+            {#each netParts.shown as p (p.ref)}<button class="link mono" title="{p.ref}.{p.pins.join('/')} · {p.value}{padCount(p) ? ` · ${p.pads} pads` : ''}" onclick={() => app.toggleSelect(p.ref, false)}>{pinLabel(p)}</button>{' '}{/each}
+            {#if netParts.rest}<span class="muted mono">and {netParts.rest} more: {netParts.kinds}</span>{/if}
+          </p>
+          {#if netParts.rest}<button class="link" onclick={() => (allPartsOf = selectedNet.id)}>Show all {selectedNet.parts.length} parts</button>
+          {:else if selectedNet.parts.length > NET_ROWS}<button class="link" onclick={() => (allPartsOf = null)}>Show fewer</button>{/if}
         {/if}
         <h4><button class="fold" aria-expanded={app.checksOpen} onclick={() => (app.checksOpen = !app.checksOpen)}><span class="chev">{app.checksOpen ? '▾' : '▸'}</span>Checks <span class="tag err">{errors}</span> <span class="tag warn">{warnings}</span></button></h4>
         {#if app.checksOpen}
@@ -590,6 +612,9 @@
   .side .scroll { padding: 8px 10px; }
   h4 { margin: 12px 0 4px; font-size: 12px; display: flex; gap: 4px; align-items: center; }
   .small { font-size: 11.5px; margin: 2px 0 6px; }
+  .conn { display: flex; flex-wrap: wrap; gap: 2px 8px; max-height: 160px; overflow: auto; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent-txt); cursor: pointer; font-size: 11px; }
+  .link:hover { text-decoration: underline; }
   .wide { width: 100%; margin: 2px 0 4px; }
   .doc { margin: 2px 0 4px; }
   .doc .btn:first-child { flex: 1; }

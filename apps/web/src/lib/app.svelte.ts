@@ -73,6 +73,7 @@ import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 import { chooseFocusView } from './focus.ts';
+import { sheetOfNet } from './boardNet.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
 const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide, review_datasheet: reviewDatasheetGuide };
@@ -2227,13 +2228,41 @@ class AppState {
 
   /* --------------------------------- misc --------------------------------- */
 
-  /** A net selected in the schematic (its id): highlighted, its details in the Selection tab. */
+  /**
+   * The net selected (its id), in the schematic or on the board: one selection for both views, so
+   * the net picked in one is lit in the other. Its details are in the Selection tab and the
+   * Layout view's panel. See docs/design/ui.md §4.
+   */
   selectedNet = $state<string | null>(null);
 
-  selectNet(netId: string) {
+  /** Select a net; selecting the selected one lets it go (`toggle`, a plain click) or keeps it (a double click). */
+  selectNet(netId: string, toggle = true) {
     this.selection = [];
-    this.selectedNet = this.selectedNet === netId ? null : netId;
+    this.selectedNet = toggle && this.selectedNet === netId ? null : netId;
     if (this.selectedNet) this.tab = 'sel';
+  }
+
+  /**
+   * The user opens a view. With a net selected, the schematic comes up on a sheet that draws it and,
+   * on a design of several boards, the layout on a board that carries it: what was selected in one
+   * view is on screen in the other. (Not for the agent's own view changes: its pictures name their board.)
+   */
+  openView(view: View) {
+    this.view = view;
+    const net = this.selectedNet;
+    if (!net || !this.k) return;
+    if (view === 'sch') {
+      const at = sheetOfNet(this.k.view.sheets, net, this.sheet);
+      if (at !== null) this.sheet = at;
+    } else if (view === 'lay' && this.k.boards.length > 1) {
+      void this.queryNet(net)
+        .then((r) => {
+          const on = r && typeof r === 'object' && 'boards' in r ? (r as { boards: string[] }).boards : [];
+          const shown = this.k?.boards.find((b) => b.id === this.shownBoard)?.name;
+          if (this.selectedNet === net && this.view === 'lay' && on.length && !on.includes(shown ?? '')) return this.showBoard(on[0]);
+        })
+        .catch(() => {}); // the board shown stays: the net is lit where it is
+    }
   }
 
   /** The row key currently focused from a changeset card or the ledger, if any. */
