@@ -300,7 +300,13 @@ be moved a little or turned.* Three things were in the way:
   tried on a model of the ratsnest (the nets a change touches drawn again, only the lines that
   change counted against all others: thousands a second), then placed by the placer and measured
   for real, and explored again from there while that improves. The result is one more option,
-  named by its changes, with its `parts` to apply.
+  named by its changes, with its `parts` to apply. Its measure weighs each power net's ratsnest
+  by its current (`netWeights`, trial.ts: 1, +1 for a supply rail other than ground, +1 per amp
+  of `max_current`; nets on an inner plane left out), drawn from a part's tab where it has one on
+  that net (`tabOf`, refine.ts: the largest pad, twice any other's area; SOT-223's pin 2 beside
+  the VOUT tab left out), so it no longer turns an LDO's tab away from its load to save a few mm
+  of pull-up lines (hoihu/4k7#375). A part with such a tab it does turn is named in the option's
+  `turned` ("U2 turned 90→270: its +3V3 tab faces another way …").
 - **Small parts stayed where the placer guessed.** `refinePlacement` (refine.ts) moves each small
   part the placer put down (2–3 pads, no connector, nobody's choice) by up to 2 mm and turns it,
   keeping the move that lowers the same cost most, a decoupling cap's distance to its pin weighed
