@@ -1029,6 +1029,58 @@ export interface Track {
   laid?: string;
   /** Locked copper (BoardSettings.locked), laid as it was. */
   locked?: boolean;
+  /**
+   * How its first and last point end: absent or 'round', a half circle round the point, as every
+   * track did before; 'square': cut off square at the point (where it narrows into a thinner track
+   * or a neck, so no round bubble sticks out round the thinner one). See docs/design/layout.md.
+   */
+  caps?: [TrackCap, TrackCap];
+}
+
+export type TrackCap = 'round' | 'square';
+
+/**
+ * A track's copper in two kinds of piece, as the view, the Gerber and KiCad files and the DRC all
+ * draw it: `round`, a polyline stroked with round ends and joints (the whole track when both ends are
+ * round; one point twice: a dot as wide as the track); `butt`, pieces [x0, y0, x1, y1] as wide as
+ * the track, cut off square at both ends (the last half width at a square end). Together: every
+ * piece of the track square-ended, a disc at each corner and at each round end. See docs/design/layout.md.
+ */
+export function trackPieces(t: Pick<Track, 'pts' | 'width' | 'caps'>): { round: number[]; butt: number[][] } {
+  const [c0, c1] = t.caps ?? [];
+  if (c0 !== 'square' && c1 !== 'square') return { round: t.pts, butt: [] };
+  const p: number[] = [];
+  for (let i = 0; i + 1 < t.pts.length; i += 2) if (!p.length || Math.hypot(t.pts[i]! - p.at(-2)!, t.pts[i + 1]! - p.at(-1)!) > 1e-9) p.push(t.pts[i]!, t.pts[i + 1]!);
+  if (p.length < 4) return { round: t.pts, butt: [] };
+  const r = t.width / 2;
+  const butt: number[][] = [];
+  // the square end at point i, towards point j: half the width long, at most that piece
+  const end = (i: number, j: number): number[] => {
+    const [x0, y0, x1, y1] = [p[2 * i]!, p[2 * i + 1]!, p[2 * j]!, p[2 * j + 1]!];
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const s = Math.min(r, len) / len;
+    const q = [x0 + (x1 - x0) * s, y0 + (y1 - y0) * s];
+    butt.push([x0, y0, q[0]!, q[1]!]);
+    return q;
+  };
+  const n = p.length / 2 - 1;
+  const len = Math.hypot(p[2]! - p[0]!, p[3]! - p[1]!);
+  if (n === 1 && c0 === 'square' && c1 === 'square' && len <= 2 * r) return { round: [], butt: [[...p]] };
+  const q0 = c0 === 'square' ? end(0, 1) : p.slice(0, 2);
+  const q1 = c1 === 'square' ? end(n, n - 1) : p.slice(-2);
+  const all = [...q0, ...p.slice(2, -2), ...q1];
+  const round: number[] = [];
+  for (let i = 0; i + 1 < all.length; i += 2) if (!round.length || Math.hypot(all[i]! - round.at(-2)!, all[i + 1]! - round.at(-1)!) > 1e-9) round.push(all[i]!, all[i + 1]!);
+  // (one point left: a dot as wide as the track)
+  return { round: round.length === 2 ? [...round, ...round] : round, butt };
+}
+
+/** The four corners of a square-ended piece [x0, y0, x1, y1] of width w (trackPieces' butt). */
+export function buttCorners(s: number[], w: number): number[] {
+  const [x0, y0, x1, y1] = s as [number, number, number, number];
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const [nx, ny] = [(-(y1 - y0) / len) * (w / 2), ((x1 - x0) / len) * (w / 2)];
+  return [x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny];
 }
 
 export interface Via {

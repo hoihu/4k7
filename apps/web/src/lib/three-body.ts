@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { boardBodies, type Body3D } from '@4k7/parts';
 import { enclosureFacts } from '@4k7/fab';
-import { boardPolygon, cutoutPolygon, type BoardPlace, type BoardView } from '@4k7/schema';
+import { boardPolygon, cutoutPolygon, trackPieces, type BoardPlace, type BoardView } from '@4k7/schema';
 
 export type ViewPreset = 'iso' | 'isoBelow' | 'top' | 'bottom' | 'front';
 
@@ -641,15 +641,21 @@ export function boardGroup(b: BoardView, bodies: Map<string, Body3D>, res: Res, 
   /* tracks (under the solder mask) */
   const segs: THREE.Matrix4[] = [];
   const joints: THREE.Matrix4[] = [];
+  const seg = (ax: number, ay: number, bx: number, by: number, y: number, w: number) => {
+    const rot = new THREE.Quaternion().setFromAxisAngle(up, -Math.atan2(by - ay, bx - ax));
+    segs.push(new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, y, (ay + by) / 2), rot, new THREE.Vector3(Math.hypot(bx - ax, by - ay), CU * 0.9, w)));
+  };
   for (const t of b.tracks) {
     if (t.layer !== 'F.Cu' && t.layer !== 'B.Cu') continue; // inner layers are hidden inside the board
     const y = surfaceY(t.layer);
-    for (let i = 0; i + 3 < t.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
+    // a square end (Track.caps) as a box of its own, without the round joint
+    const { round, butt } = trackPieces(t);
+    for (const [ax, ay, bx, by] of butt) seg(ax!, ay!, bx!, by!, y, t.width);
+    for (let i = 0; i + 3 < round.length; i += 2) {
+      const [ax, ay, bx, by] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
       const len = Math.hypot(bx - ax, by - ay);
-      if (len < 1e-6) continue;
-      const rot = new THREE.Quaternion().setFromAxisAngle(up, -Math.atan2(by - ay, bx - ax));
-      segs.push(new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, y, (ay + by) / 2), rot, new THREE.Vector3(len, CU * 0.9, t.width)));
+      if (len < 1e-6 && !(butt.length && round.length === 4)) continue; // (a square-ended track's dot at a corner is copper)
+      if (len >= 1e-6) seg(ax, ay, bx, by, y, t.width);
       // round joints so bends look continuous
       joints.push(new THREE.Matrix4().compose(new THREE.Vector3(bx, y, by), q, new THREE.Vector3(t.width / 2, CU * 0.9, t.width / 2)));
       if (i === 0) joints.push(new THREE.Matrix4().compose(new THREE.Vector3(ax, y, ay), q, new THREE.Vector3(t.width / 2, CU * 0.9, t.width / 2)));

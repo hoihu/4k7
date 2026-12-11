@@ -5,7 +5,7 @@
  */
 import { fabNotes } from './fabnotes.ts';
 import { ipc356 } from './ipc356.ts';
-import { boardPolygon, bodyOutline, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, bodyOutline, buttCorners, trackPieces, type Track, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
 
 export interface FabFile {
   name: string;
@@ -33,7 +33,7 @@ const plain = (s: string) => s.replace(/[*%,\r\n]+/g, ' ').trim();
  * the same fingerprint on every export, whatever else changed in the design.
  */
 export function boardFingerprint(b: BoardView): string {
-  const text = JSON.stringify([b.outline, b.layers, b.parts.map((p) => [p.refdes, p.pads.map((q) => [q.number, q.x, q.y, q.w, q.h, q.shape, q.drill, q.slot, q.npth, q.netId ? b.netNames[q.netId] : null])]), b.tracks.map((t) => [t.layer, t.width, t.pts, b.netNames[t.netId]]), b.vias.map((v) => [v.x, v.y, v.pad, v.drill, b.netNames[v.netId]]), b.zones.map((z) => [z.layer, b.netNames[z.netId], z.shape ?? z.rects])]);
+  const text = JSON.stringify([b.outline, b.layers, b.parts.map((p) => [p.refdes, p.pads.map((q) => [q.number, q.x, q.y, q.w, q.h, q.shape, q.drill, q.slot, q.npth, q.netId ? b.netNames[q.netId] : null])]), b.tracks.map((t) => [t.layer, t.width, t.pts, b.netNames[t.netId], ...(t.caps ? [t.caps] : [])]), b.vias.map((v) => [v.x, v.y, v.pad, v.drill, b.netNames[v.netId]]), b.zones.map((z) => [z.layer, b.netNames[z.netId], z.shape ?? z.rects])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -248,6 +248,12 @@ class Gerber {
     this.aperture(`C,${d.toFixed(6)}`);
     this.body.push(`${this.xy(x, y)}D03*`);
   }
+  /** A track: stroked with a round aperture, its square ends (Track.caps) as regions. */
+  track(t: Track) {
+    const { round, butt } = trackPieces(t);
+    this.line(round, t.width);
+    for (const s of butt) this.region(buttCorners(s, t.width));
+  }
   /** A polyline stroked with a round aperture. */
   line(pts: number[], width: number) {
     if (pts.length < 4) return;
@@ -303,7 +309,7 @@ export function gerbers(b: BoardView, project: string, panel?: PanelView, stamp?
     }
     for (const p of pads) if (onLayer(p, layer)) g.pad(p);
     for (const v of b.vias) g.circle(v.x, v.y, v.pad);
-    for (const t of b.tracks) if (t.layer === layer) g.line(t.pts, t.width);
+    for (const t of b.tracks) if (t.layer === layer) g.track(t);
     if (i === 0 || i === n - 1) for (const f of panel?.fiducials ?? []) g.circle(f.x, f.y, f.d);
     files.push({ name: `${base}-${layer.replace('.', '_')}.gbr`, content: g.toString() });
   });
