@@ -12,7 +12,7 @@ import { cardOf, isGroundNet, isPowerNet, natCmp, netMembers } from './doc.ts';
 import { boardList, boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { matePairs } from './mates.ts';
 import { powerWalk, seriesEdges, type SeriesEdge } from './power.ts';
-import { statedLoads } from './current.ts';
+import { loadsDraw, statedLoads } from './current.ts';
 import { r3 } from './geom.ts';
 
 type Unknown = 'unknown';
@@ -91,7 +91,7 @@ export function powerTreeAnswer(d: Design): unknown {
     return r ? { rail: r, same: source.regulator === 'linear' } : undefined;
   };
   const amps = (n: Net): { a: number | Unknown; basis: 'max_current' | 'loads' | Unknown; loads: number } => {
-    const loads = statedLoads(d, n.id).reduce((s, l) => s + l.amps, 0);
+    const loads = loadsDraw(statedLoads(d, n.id));
     if (n.attrs.maxCurrent && n.attrs.maxCurrent > 0) return { a: n.attrs.maxCurrent, basis: 'max_current', loads };
     return loads > 0 ? { a: loads, basis: 'loads', loads } : { a: 'unknown', basis: 'unknown', loads };
   };
@@ -152,7 +152,7 @@ export function powerTreeAnswer(d: Design): unknown {
       .sort(natCmp);
     const loads = statedLoads(d, n.id).map((l) => {
       const c = d.components[l.componentId];
-      return { pin: `${c?.refdes ?? '?'}.${l.pins.join('/')}`, a: l.amps, ...(multi && c ? { board: boardNameOf(d, boardOf(d, c)) } : {}) };
+      return { pin: `${c?.refdes ?? '?'}.${l.pins.join('/')}`, a: l.amps, ...(l.scenario ? { scenario: l.scenario } : {}), ...(multi && c ? { board: boardNameOf(d, boardOf(d, c)) } : {}) };
     });
     const on = multi ? [...new Set((members!.get(n.id) ?? []).map((m) => boardOf(d, m.comp)))].sort((x, y) => (order.get(x) ?? 0) - (order.get(y) ?? 0)).map((id) => boardNameOf(d, id)) : [];
     const crosses = multi ? crossing(n) : [];

@@ -1178,6 +1178,8 @@ export interface CurrentTrack {
   basis: CurrentBasis;
   /** split with an unplaced rest: its share of the stated loads alone (`amps` adds the rest). */
   split?: number;
+  /** split with load scenarios: the one it carries the most in. */
+  scenario?: string;
   status: CurrentStatus;
   capacity: number;
   ratio: number;
@@ -1206,6 +1208,8 @@ export interface CurrentVias {
   basis: CurrentBasis;
   /** split with an unplaced rest: its share of the stated loads alone. */
   split?: number;
+  /** split with load scenarios: the one it carries the most in. */
+  scenario?: string;
   status: CurrentStatus;
   /** split: a group with another way round (not a cut), checked for the share it carries. */
   shared?: boolean;
@@ -1235,6 +1239,8 @@ export interface CurrentJoint {
   basis: CurrentBasis;
   /** split with an unplaced rest: its share of the stated loads alone. */
   split?: number;
+  /** split with load scenarios: the one it carries the most in. */
+  scenario?: string;
   status: CurrentStatus;
   /** spokes × one spoke's capacity (its width, the layer's copper, the allowed rise). */
   capacity: number;
@@ -1254,8 +1260,10 @@ export interface CurrentNet {
   status: CurrentStatus;
   /** The worst ratio of current to capacity among the copper checked. */
   worst?: number;
-  /** split: the stated loads that the copper reaches from the source (A). */
+  /** split: the stated loads that the copper reaches from the source (A; with scenarios, the heaviest's). */
   loads?: number;
+  /** split with load scenarios: the heaviest (the one `loads` is of). */
+  scenario?: string;
   /** split: what of max_current no stated load places (A); it may flow anywhere. */
   unplaced?: number;
   /** split: the worst drop from the source to a load (mV). */
@@ -1276,6 +1284,8 @@ export interface IrDrop {
   /** The load pad furthest down ("U3.2"). */
   load: string;
   mv: number;
+  /** With load scenarios: the one it drops the most in. */
+  scenario?: string;
   /** The rail's voltage (the net's voltage attribute); without it the budget is unknown. */
   railV?: number;
   budgetMv?: number;

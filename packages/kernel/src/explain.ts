@@ -54,7 +54,7 @@ function netFacts(d: Design, id: string): Map<string, string> {
   if (a.external) out.set('external', 'true');
   if (a.power) out.set('power', 'true');
   if (a.maxCurrent !== undefined) out.set('max_current', String(a.maxCurrent));
-  if (a.loads?.length) out.set('loads', a.loads.map((l) => `${l.pins.map((p) => pinText(d, l.componentId, p)).join('+')} ${l.amps} A`).join(', '));
+  if (a.loads?.length) out.set('loads', a.loads.map((l) => `${l.pins.map((p) => pinText(d, l.componentId, p)).join('+')} ${l.amps} A${l.scenario ? ` (${l.scenario})` : ''}`).join(', '));
   if (a.trackWidth !== undefined) out.set('track_mm', String(a.trackWidth));
   for (const [b, mm] of Object.entries(a.boardTrackWidths ?? {})) out.set(`track_mm on ${board(b)}`, String(mm));
   if (a.drawAs) out.set('draw_as', a.drawAs);

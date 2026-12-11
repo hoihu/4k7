@@ -1328,6 +1328,17 @@ message and `ir_note` say the real drop can be higher. It errs low in two ways: 
 one node and carries no drop (a necked pour looks lossless), and copper is taken at 20 °C (a hot
 track drops about 4 % more per 10 °C).
 
+**Load scenarios** (2026-12-11, hoihu/4k7#376). A load may name a `scenario` (`set_net loads [{ pin,
+amps, scenario }]`, `NetLoad.scenario`): loads of different scenarios never draw at once (a bypass
+switch on a 5 V input, a buck on a 15 V one). The split is solved once per scenario (its loads and
+those without a scenario; no scenarios: one run, as before) and each track, via group and relief
+takes its largest share, naming that scenario (`scenario` on the piece, in get_current_map and the
+DRC messages); the net's `loads` is the heaviest scenario's, the unplaced rest is `max_current`
+less that, and the IR drop is the worst scenario's (`ir_scenario`). What the loads draw at once
+(`loadsDraw`: the heaviest scenario's sum) stands for their sum wherever one was used: a net's
+current without `max_current`, the power tree's budget, `ERC.MATE_CURRENT`, `SEM.PIN_CURRENT`. The
+trunk below is the way to any scenario's loads.
+
 **Branch widths from the loads** (2026-12-11, hoihu/4k7#380). A net with stated loads, one source
 on the board (as the split's) and no rest of `max_current` too much for the class width (power or
 signal) on any track layer has a *trunk* (`routeTrunks`, current.ts): the router and the route
