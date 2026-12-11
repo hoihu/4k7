@@ -11,7 +11,7 @@
  */
 import type { ImportSources } from './importops.ts';
 import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
-import { boardRouteInput, copperKey, drawnCopper, placedOf, softened, storedPlacement } from './board.ts';
+import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedOf, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
@@ -286,6 +286,9 @@ export function setCopperMode(d: Design, op: Extract<EditOp, { op: 'set_copper_m
   const b = boardOf(d);
   // the parts stay exactly where they are shown now (from here on the placement only changes on purpose)
   b.placement = storedPlacement(before);
+  // … and the placement choices with them: a two-pin part the router's placer turned round keeps
+  // its choice's turn, which the frozen placer would apply again (issue #370)
+  choicesWhereTheyStand(d, before, true);
   // (ids go on from any a waiver names, so a waiver of copper gone never covers new copper)
   const named = Object.values(d.waivers).flatMap((w) => w.entities.flatMap((e) => (/^[tv]\d+$/.test(e) ? [Number(e.slice(1))] : [])));
   const dc: DrawnCopper = { tracks: [], vias: [], next: Math.max(0, ...named) + 1 };
