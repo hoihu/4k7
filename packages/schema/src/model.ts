@@ -241,6 +241,11 @@ export interface NetLoad {
   /** Pin numbers. */
   pins: string[];
   amps: number;
+  /**
+   * The operating case it draws in (set_net loads scenario): loads of different scenarios never draw
+   * at once, the current check takes the worst; absent: it draws in every one.
+   */
+  scenario?: string;
 }
 
 /**

@@ -9,7 +9,7 @@ import { footprintFor, packageOf } from '@4k7/parts';
 import type { Component, Design, Diagnostic, EditOp, Mate, OpResult, PartCard, PartPin } from '@4k7/schema';
 import { cardOf, isAutoNet, natCmp, netMembers, nextId, reject, resolveComponent } from './doc.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
-import { statedLoads } from './current.ts';
+import { loadsDraw, statedLoads } from './current.ts';
 
 /** Pads closer than this land on each other (mm). */
 const LAND_MM = 0.2;
@@ -266,7 +266,7 @@ function mateCurrent(d: Design, m: Mate, through: Map<string, [string, string][]
     const n = d.nets[id];
     if (!n) continue;
     const own = n.attrs.maxCurrent && n.attrs.maxCurrent > 0 ? n.attrs.maxCurrent : undefined;
-    const loads = statedLoads(d, id).reduce((s, l) => s + l.amps, 0);
+    const loads = loadsDraw(statedLoads(d, id));
     const want = own ?? (loads > 0 ? loads : undefined);
     if (!want) continue;
     const basis = own ? 'max_current' : 'its stated loads';

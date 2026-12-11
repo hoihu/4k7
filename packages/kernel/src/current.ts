@@ -105,7 +105,7 @@ function sourcePads(d: Design): (part: BoardPart, pad: BoardPad) => boolean {
 }
 
 /** The current a piece is checked for, and what follows: its status against its capacity. */
-type Share = { amps: number; basis: CurrentBasis; split?: number; dropMv?: number };
+type Share = { amps: number; basis: CurrentBasis; split?: number; dropMv?: number; scenario?: string };
 const statusOf = (s: Share, capacity: number): CurrentStatus => ((s.split ?? (s.basis === 'split' ? s.amps : 0)) > capacity ? 'over' : s.amps > capacity ? 'unverified' : 'ok');
 
 /** The current check of the board's copper against its nets' max_current and loads (BoardView.current of a routed board: layoutBoard works it out once). */
@@ -125,17 +125,18 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
     const own = n.attrs.maxCurrent && n.attrs.maxCurrent > 0 ? n.attrs.maxCurrent : undefined;
     const fromRails = !own && isGroundNet(n) && railSum ? railSum : undefined;
     const stated = netLoads(d, b, n.id);
-    const statedSum = stated.reduce((s, l) => s + l.amps, 0);
+    const statedSum = loadsDraw(stated);
     const amps = own ?? fromRails ?? (statedSum > 0 ? statedSum : undefined);
     if (!amps) {
       if (isPowerNet(n)) out.nets.push({ netId: n.id, name: n.name, basis: 'unknown', status: 'unknown' });
       continue;
     }
     const cu = netCopper(b, n.id);
-    // the split, where the loads are stated and the current comes in at one place
-    let split: ReturnType<typeof solveSplit> | undefined;
+    // the split, where the loads are stated and the current comes in at one place: once per load
+    // scenario (loads that never draw at once), each piece checked for its worst
+    type Run = { name?: string; split: ReturnType<typeof solveSplit>; loadPads: { pads: number[]; amps: number }[]; rest: number };
+    let runs: Run[] = [];
     let why: string | undefined;
-    let loadPads: { pads: number[]; amps: number }[] = [];
     let srcPads: number[] = [];
     if (stated.length) {
       const src = sources.get(n.id) ?? [];
@@ -144,24 +145,43 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
       else if (!src.length) why = 'no source found (a pwr_out pin, a connector on an external net, or an inductor, ferrite, fuse or diode from a rail nearer the supply)';
       else if (!at.length) why = 'its source is not on the board';
       else {
-        loadPads = stated.map((l) => ({ pads: cu.pads.flatMap(({ part, pad }, i) => (part.componentId === l.componentId && padPins(pad).some((x) => l.pins.includes(x.toUpperCase()) || l.pins.includes(x)) ? [i] : [])), amps: l.amps }));
         srcPads = at;
         // a connector's pads on the net are fed in parallel by the mating plug: each through its contacts
         const comp = d.components[src[0]!.componentId];
         const plug = comp && cardOf(d, comp.part)?.category === 'connector' ? at.map((i) => padPins(cu.pads[i]!.pad).filter((x) => src[0]!.pins.includes(x)).length) : undefined;
-        split = solveSplit(b, cu, copperUm, at, loadPads, plug);
+        runs = loadScenarios(stated).map(({ name, loads }) => {
+          const loadPads = loads.map((l) => ({ pads: cu.pads.flatMap(({ part, pad }, i) => (part.componentId === l.componentId && padPins(pad).some((x) => l.pins.includes(x.toUpperCase()) || l.pins.includes(x)) ? [i] : [])), amps: l.amps }));
+          const split = solveSplit(b, cu, copperUm, at, loadPads, plug);
+          return { ...(name ? { name } : {}), split, loadPads, rest: 0 };
+        });
+        // what no stated load the copper reaches places, in the heaviest scenario: it may flow anywhere
+        const rest = Math.max(0, amps - Math.max(...runs.map((r) => r.split.placed)));
+        for (const r of runs) r.rest = rest;
       }
     }
-    // what no stated load the copper reaches places: it may flow anywhere
-    const rest = split ? Math.max(0, amps - split.placed) : 0;
-    const share = (s: number, dropMv?: number): Share => ({ amps: s + rest, basis: 'split', ...(rest > 1e-9 ? { split: s } : {}), ...(dropMv !== undefined ? { dropMv } : {}) });
-    const tracks = netTracks(b, n.id, riseC, copperUm, (ti) => (split ? share(split.trackAmps[cu.trackIndex.indexOf(ti)]!, split.trackDrop[cu.trackIndex.indexOf(ti)]) : { amps, basis: 'bound' }));
+    const split = runs.length > 0;
+    const named = runs.length > 1;
+    const share = (r: Run, s: number, dropMv?: number, withRest = true): Share => ({ amps: s + (withRest ? r.rest : 0), basis: 'split', ...(withRest && r.rest > 1e-9 ? { split: s } : {}), ...(dropMv !== undefined ? { dropMv } : {}), ...(named ? { scenario: r.name } : {}) });
+    // a piece's share in its worst scenario: the most the stated loads draw through it (the first of
+    // equals names it), and the most with the unplaced rest (a lighter scenario leaves more of it)
+    const worstShare = (f: (r: Run) => Share): Share => {
+      const all = runs.map(f);
+      const w = all.reduce((m, x) => ((x.split ?? x.amps) > (m.split ?? m.amps) + 1e-9 ? x : m));
+      const most = Math.max(...all.map((x) => x.amps));
+      const certain = w.split ?? w.amps;
+      return { ...w, amps: most, ...(most > certain + 1e-9 ? { split: certain } : {}) };
+    };
+    const heaviest = runs.length ? runs.reduce((w, r) => (r.split.placed > w.split.placed + 1e-9 ? r : w)) : undefined;
+    const tracks = netTracks(b, n.id, riseC, copperUm, (ti) => {
+      const k = cu.trackIndex.indexOf(ti);
+      return split ? worstShare((r) => share(r, r.split.trackAmps[k]!, r.split.trackDrop[k])) : { amps, basis: 'bound' };
+    });
     const vias: CurrentVias[] = [];
     for (const g of netVias(cu, isSource)) {
-      const crossing = split ? g.vias.reduce((s, v) => s + split!.viaAmps[v]!, 0) : 0;
+      const crossing = (r: Run) => g.vias.reduce((s, v) => s + r.split.viaAmps[v]!, 0);
       // bound: only a cut; split: a cut for its share and the rest, another group for its share alone
-      if (!g.cut && (!split || crossing < 1e-6)) continue;
-      const sh: Share = !split ? { amps, basis: 'bound' } : g.cut ? share(crossing) : { amps: crossing, basis: 'split' };
+      if (!g.cut && (!split || runs.every((r) => crossing(r) < 1e-6))) continue;
+      const sh: Share = !split ? { amps, basis: 'bound' } : worstShare((r) => share(r, crossing(r), undefined, g.cut));
       const per = viaCurrentFor(g.drill, riseC, VIA_PLATING_UM);
       const capacity = g.vias.length * per;
       vias.push({
@@ -174,6 +194,7 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
         amps: sh.amps,
         basis: sh.basis,
         ...(sh.split !== undefined ? { split: sh.split } : {}),
+        ...(sh.scenario ? { scenario: sh.scenario } : {}),
         status: statusOf(sh, capacity),
         ...(g.cut ? {} : { shared: true }),
         capacity,
@@ -190,13 +211,15 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
         sh = { amps, basis: 'bound' };
       } else {
         // what crosses the joint: what the loads on its side draw, less what the source there gives
-        const drawn = loadPads.reduce((s, l, li) => {
-          const on = l.pads.filter((p) => cu.padItems[p]!.length);
-          return split!.reached[li] && on.length ? s + (l.amps * on.filter((p) => j.side.has(p)).length) / on.length : s;
-        }, 0);
-        const crossing = Math.abs(drawn - (srcPads.some((p) => j.side.has(p)) ? split.placed : 0));
-        if (!j.cut && crossing < 1e-6) continue;
-        sh = j.cut ? share(crossing) : { amps: crossing, basis: 'split' };
+        const crossing = (r: Run) => {
+          const drawn = r.loadPads.reduce((s, l, li) => {
+            const on = l.pads.filter((p) => cu.padItems[p]!.length);
+            return r.split.reached[li] && on.length ? s + (l.amps * on.filter((p) => j.side.has(p)).length) / on.length : s;
+          }, 0);
+          return Math.abs(drawn - (srcPads.some((p) => j.side.has(p)) ? r.split.placed : 0));
+        };
+        if (!j.cut && runs.every((r) => crossing(r) < 1e-6)) continue;
+        sh = worstShare((r) => share(r, crossing(r), undefined, j.cut));
       }
       joints.push({
         netId: n.id,
@@ -209,6 +232,7 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
         amps: sh.amps,
         basis: sh.basis,
         ...(sh.split !== undefined ? { split: sh.split } : {}),
+        ...(sh.scenario ? { scenario: sh.scenario } : {}),
         status: statusOf(sh, j.capacity),
         capacity: j.capacity,
         ratio: sh.amps / j.capacity,
@@ -229,13 +253,21 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
       basis: split ? 'split' : 'bound',
       status,
       ...(worst > 0 ? { worst: r2(worst) } : {}),
-      ...(split ? { loads: r3(split.placed), ...(rest > 1e-9 ? { unplaced: r3(rest) } : {}), dropMv: r2(split.dropMv), ...(split.worst ? { irDrop: irDropOf(cu, split, n.attrs.voltage) } : {}) } : {}),
+      ...(heaviest ? { loads: r3(heaviest.split.placed), ...(named ? { scenario: heaviest.name } : {}), ...(heaviest.rest > 1e-9 ? { unplaced: r3(heaviest.rest) } : {}), ...dropOf(runs, cu, n.attrs.voltage) } : {}),
       ...(why ? { why } : {}),
     });
   }
   return out;
 }
 
+
+/** A split net's worst drop over its load scenarios, and the IR drop of the scenario it is in. */
+function dropOf(runs: { name?: string; split: ReturnType<typeof solveSplit> }[], cu: NetCopper, voltage: number | undefined): { dropMv: number; irDrop?: IrDrop } {
+  const r = runs.reduce((w, x) => (x.split.dropMv > w.split.dropMv + 1e-9 ? x : w));
+  if (!r.split.worst) return { dropMv: r2(r.split.dropMv) };
+  const ir = irDropOf(cu, r.split, voltage);
+  return { dropMv: r2(r.split.dropMv), irDrop: runs.length > 1 && r.name ? { ...ir, scenario: r.name } : ir };
+}
 
 /** A split net's drop to its worst load against IR_BUDGET of the rail's voltage (the net's voltage attribute), with the pieces that drop the most on the way. */
 function irDropOf(cu: NetCopper, split: ReturnType<typeof solveSplit>, voltage: number | undefined): IrDrop {
@@ -287,7 +319,8 @@ export function routeTrunks(d: Design, b: BoardView): Record<string, Trunk> {
     const source = pinsOf(src[0]!.componentId, src[0]!.pins);
     const loads = stated.flatMap((l) => pinsOf(l.componentId, l.pins));
     if (!source.length || !loads.length) continue;
-    const sum = stated.reduce((s, l) => s + l.amps, 0);
+    // (the lightest scenario leaves the most unplaced)
+    const sum = Math.min(...loadScenarios(stated).map((s) => s.loads.reduce((a, l) => a + l.amps, 0)));
     const rest = Math.max(0, (n.attrs.maxCurrent ?? 0) - sum);
     const w = isPowerNet(n) ? b.rules.powerTrack : b.rules.track;
     if (rest > 1e-9 && layers.some((l) => trackCurrentFor(w, copperUm[l] ?? 35, currentRise(b.rules)) < rest)) continue;
@@ -306,6 +339,17 @@ export function statedLoads(d: Design, netId: string): NetLoad[] {
   }
   return out;
 }
+
+/** A net's loads by scenario (set_net loads scenario): each scenario's with those that draw in every one; without scenarios, all of them as one. */
+export function loadScenarios(loads: NetLoad[]): { name?: string; loads: NetLoad[] }[] {
+  const names = [...new Set(loads.flatMap((l) => (l.scenario ? [l.scenario] : [])))];
+  if (!names.length) return [{ loads }];
+  const always = loads.filter((l) => !l.scenario);
+  return names.map((name) => ({ name, loads: [...always, ...loads.filter((l) => l.scenario === name)] }));
+}
+
+/** What a net's loads draw at once at most: the heaviest scenario's sum (without scenarios, the sum). */
+export const loadsDraw = (loads: NetLoad[]): number => Math.max(0, ...loadScenarios(loads).map((s) => s.loads.reduce((a, l) => a + l.amps, 0)));
 
 /**
  * The loads stated on a net: set_net loads, and each pad with add_vias drop amps (its current
@@ -357,6 +401,7 @@ function netTracks(b: BoardView, netId: string, riseC: number, copperUm: Partial
       amps,
       basis: sh.basis,
       ...(sh.split !== undefined ? { split: sh.split } : {}),
+      ...(sh.scenario ? { scenario: sh.scenario } : {}),
       status: statusOf(sh, capacity),
       capacity,
       ratio: amps / capacity,
@@ -1042,12 +1087,12 @@ export function currentDrc(b: BoardView, c: CurrentCheck): Diagnostic[] {
     if (over.length) {
       const worst = over[0]!;
       const len = over.reduce((s, t) => s + t.length, 0);
-      const pieces = over.slice(0, 4).map((t) => `${t.id ? `${t.id} ` : ''}${t.width} mm on ${t.layer} (${t.copperUm} µm) carries ${fmt(t.split ?? t.amps)} A and needs ${t.needs} mm, about +${Math.round(t.rise)} °C`);
+      const pieces = over.slice(0, 4).map((t) => `${t.id ? `${t.id} ` : ''}${t.width} mm on ${t.layer} (${t.copperUm} µm) carries ${fmt(t.split ?? t.amps)} A${t.scenario ? ` in scenario ${t.scenario}` : ''} and needs ${t.needs} mm, about +${Math.round(t.rise)} °C`);
       const { hints, fix } = widen(n.name, over);
       out.push({
         code: 'DRC.TRACK_CURRENT',
         severity: severity((worst.split ?? worst.amps) / worst.capacity),
-        message: `${n.name}: ${plural(over.length, 'track piece')} (${fmt(len)} mm) ${over.length === 1 ? 'is' : 'are'} too narrow for the current the loads stated on it draw through ${over.length === 1 ? 'it' : 'them'} at ${c.riseC} °C: ${pieces.join('; ')}${over.length > 4 ? `; ${over.length - 4} more` : ''}. ${fix} get_current_map lists the pieces.`,
+        message: `${n.name}: ${plural(over.length, 'track piece')} (${fmt(len)} mm) ${over.length === 1 ? 'is' : 'are'} too narrow for the current the loads stated on it draw through ${over.length === 1 ? 'it' : 'them'}${worst.scenario ? ' in their worst scenario' : ''} at ${c.riseC} °C: ${pieces.join('; ')}${over.length > 4 ? `; ${over.length - 4} more` : ''}. ${fix} get_current_map lists the pieces.`,
         at: worst.at,
         entities: [`net:${n.name}`, ...over.filter((t) => t.id).map((t) => t.id!)],
         fixHints: hints,
@@ -1082,7 +1127,7 @@ export function currentDrc(b: BoardView, c: CurrentCheck): Diagnostic[] {
       const carry = `${v.vias === 1 ? 'it carries' : 'together they carry'} about ${fmt(v.capacity)} A at ${c.riseC} °C`;
       const why = v.shared
         ? `carry ${fmt(v.amps)} A of ${n.name}'s stated loads${where} (with the other ways across): ${carry} (${v.needs} vias)`
-        : `${v.vias === 1 ? 'is' : 'are'} the only way ${n.name}'s copper crosses${where}: ${carry}, and ${v.basis === 'split' ? `${fmt(v.split ?? v.amps)} A of the stated loads crosses here${v.split !== undefined ? ` (${fmt(v.amps)} A with what no load places)` : ''}` : `${n.name}'s max_current is ${amps} A`} (${v.needs} vias)`;
+        : `${v.vias === 1 ? 'is' : 'are'} the only way ${n.name}'s copper crosses${where}: ${carry}, and ${v.basis === 'split' ? `${fmt(v.split ?? v.amps)} A of the stated loads crosses here${v.scenario ? ` in scenario ${v.scenario}` : ''}${v.split !== undefined ? ` (${fmt(v.amps)} A with what no load places)` : ''}` : `${n.name}'s max_current is ${amps} A`} (${v.needs} vias)`;
       out.push({
         code: 'DRC.VIA_CURRENT',
         severity: severity((v.status === 'over' ? (v.split ?? v.amps) : v.amps) / v.capacity),
@@ -1094,7 +1139,7 @@ export function currentDrc(b: BoardView, c: CurrentCheck): Diagnostic[] {
     }
     for (const j of c.joints.filter((x) => x.netId === n.netId && x.status !== 'ok')) {
       const what = j.kind === 'pad' ? (j.ref ?? 'A pad') : `The via${j.ref ? ` ${j.ref}` : ''}`;
-      const flows = j.basis === 'split' ? `${fmt(j.split ?? j.amps)} A of the stated loads flows through it${j.split !== undefined ? ` (${fmt(j.amps)} A with what no load places)` : ''}` : `they are the only way ${n.name}'s current comes ${j.kind === 'pad' ? 'from the pad' : 'from the via'} into the pour, and its max_current is ${amps} A (whether that much flows here is not known: set_net loads says)`;
+      const flows = j.basis === 'split' ? `${fmt(j.split ?? j.amps)} A of the stated loads flows through it${j.scenario ? ` in scenario ${j.scenario}` : ''}${j.split !== undefined ? ` (${fmt(j.amps)} A with what no load places)` : ''}` : `they are the only way ${n.name}'s current comes ${j.kind === 'pad' ? 'from the pad' : 'from the via'} into the pour, and its max_current is ${amps} A (whether that much flows here is not known: set_net loads says)`;
       const cure = j.kind === 'pad' ? `Drop the pad onto the pour with add_vias kind drop (ref, pad, at: right beside it, amps): grouped vias join their pours solid` : `Put a tie there (add_vias kind tie at the via with amps): grouped vias join their pours solid`;
       out.push({
         code: 'DRC.SPOKE_CURRENT',
@@ -1113,7 +1158,7 @@ export function currentDrc(b: BoardView, c: CurrentCheck): Diagnostic[] {
       out.push({
         code: 'DRC.IR_DROP',
         severity: ir.mv > 2 * ir.budgetMv ? 'error' : 'warning',
-        message: `${n.name} drops ${fmt(ir.mv)} mV (${fmt(ir.pct!)} % of ${ir.railV} V) from its source to ${ir.load}, over the budget of 3 % (${fmt(ir.budgetMv)} mV).${pieces.length ? ` The most on the way: ${pieces.join('; ')}.` : ''} Widen the path (edit_copper width_mm, or set_net track_mm and route again for router copper; add_vias kind tie where a via drops much), or shorten it.${unplaced} get_current_map lists the drop per piece.`,
+        message: `${n.name} drops ${fmt(ir.mv)} mV (${fmt(ir.pct!)} % of ${ir.railV} V) from its source to ${ir.load}${ir.scenario ? ` in scenario ${ir.scenario}` : ''}, over the budget of 3 % (${fmt(ir.budgetMv)} mV).${pieces.length ? ` The most on the way: ${pieces.join('; ')}.` : ''} Widen the path (edit_copper width_mm, or set_net track_mm and route again for router copper; add_vias kind tie where a via drops much), or shorten it.${unplaced} get_current_map lists the drop per piece.`,
         ...(at ? { at } : {}),
         entities: [`net:${n.name}`, ir.load, ...ir.worst.flatMap((p) => (p.id ? [p.id] : []))],
         fixHints: irFix(b, n.netId, ir),
@@ -1178,6 +1223,7 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
         amps: r3(t.amps),
         basis: t.basis,
         ...(t.split !== undefined ? { split_a: r3(t.split) } : {}),
+        ...(t.scenario ? { scenario: t.scenario } : {}),
         status: t.status,
         capacity_a: r2(t.capacity),
         ratio: r2(t.ratio),
@@ -1201,6 +1247,7 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
         amps: r3(j.amps),
         basis: j.basis,
         ...(j.split !== undefined ? { split_a: r3(j.split) } : {}),
+        ...(j.scenario ? { scenario: j.scenario } : {}),
         status: j.status,
         capacity_a: r2(j.capacity),
         ratio: r2(j.ratio),
@@ -1221,6 +1268,7 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
         amps: r3(v.amps),
         basis: v.basis,
         ...(v.split !== undefined ? { split_a: r3(v.split) } : {}),
+        ...(v.scenario ? { scenario: v.scenario } : {}),
         status: v.status,
         capacity_a: r2(v.capacity),
         ratio: r2(v.ratio),
@@ -1245,11 +1293,13 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
               status: n.status,
               ...(n.worst !== undefined ? { worst_ratio: n.worst } : {}),
               ...(n.loads !== undefined ? { loads_a: n.loads } : {}),
+              ...(n.scenario ? { scenario: n.scenario } : {}),
               ...(n.unplaced !== undefined ? { unplaced_a: n.unplaced, placed: `${fmt(n.loads ?? 0)} of ${fmt(n.amps!)} A placed: the rest may flow anywhere` } : {}),
               ...(n.irDrop
                 ? {
                     ir_drop_mv: n.irDrop.mv,
                     ir_load: n.irDrop.load,
+                    ...(n.irDrop.scenario ? { ir_scenario: n.irDrop.scenario } : {}),
                     ...(n.irDrop.budgetMv !== undefined
                       ? { ir_drop_pct: n.irDrop.pct, ir_budget_mv: n.irDrop.budgetMv, ir_status: n.irDrop.mv > n.irDrop.budgetMv ? 'over' : 'ok' }
                       : { ir_budget: 'unknown', ir_why: `${n.name} has no voltage: set it (set_net voltage) to check the drop against 3 % of it` }),
@@ -1265,6 +1315,6 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
       ),
     hotspots: spots.slice(0, q.worst ?? 20).map((s) => s.spot),
     ...(spots.length > (q.worst ?? 20) ? { more: spots.length - (q.worst ?? 20) } : {}),
-    note: "split: the current the net's stated loads (set_net loads, add_vias drop amps) draw through each piece, solved over the copper from where the current comes in (with what of max_current no load places added: it may flow anywhere); over = too small for that. bound: each track and each via group that is the only way between two layers is checked for all of the net's max_current (a branch that carries less shows as unverified, not over). ir_drop_mv: the drop from the source to the load pin furthest down (ir_load) the stated loads cause, checked against 3 % of the net's voltage (ir_budget_mv, DRC.IR_DROP; unknown without set_net voltage); ir_worst: the pieces on that way that drop the most; drop_mv per piece. A pour or plane counts as one piece of copper: its necks are not checked, and it drops nothing. Tracks inside their own pour and pieces up to 1 mm long off their own pads are not counted. relief: a pad or via joined to its pour only through thermal spokes, where the current comes through them (spokes that connect × one spoke's capacity; DRC.SPOKE_CURRENT); a joint whose current is unknown is not listed, and not fine.",
+    note: "split: the current the net's stated loads (set_net loads, add_vias drop amps) draw through each piece, solved over the copper from where the current comes in (with what of max_current no load places added: it may flow anywhere); over = too small for that. bound: each track and each via group that is the only way between two layers is checked for all of the net's max_current (a branch that carries less shows as unverified, not over). ir_drop_mv: the drop from the source to the load pin furthest down (ir_load) the stated loads cause, checked against 3 % of the net's voltage (ir_budget_mv, DRC.IR_DROP; unknown without set_net voltage); ir_worst: the pieces on that way that drop the most; drop_mv per piece. A pour or plane counts as one piece of copper: its necks are not checked, and it drops nothing. Tracks inside their own pour and pieces up to 1 mm long off their own pads are not counted. scenario: with loads in scenarios (set_net loads scenario: never drawing at once), each piece is checked for its worst scenario, named here; a net's loads_a is its heaviest scenario's. relief: a pad or via joined to its pour only through thermal spokes, where the current comes through them (spokes that connect × one spoke's capacity; DRC.SPOKE_CURRENT); a joint whose current is unknown is not listed, and not fine.",
   };
 }
