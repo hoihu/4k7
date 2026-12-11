@@ -265,6 +265,44 @@ function rebendSeams(pts: number[], old: number[], group: number[]): { pts: numb
   return { pts: out, bent };
 }
 
+/**
+ * edit_copper bend on a track as it lies (the fix DRAW.ANGLE suggests): each piece off 45° becomes a
+ * dogleg of a 45° and a straight piece, the way asked for first, the other way round where that one
+ * comes nearer than the clearance to other nets' copper or the edge; the other corners stay. Refused,
+ * naming what is in the way, where neither is clear. See docs/design/layout.md (drawn copper).
+ */
+function snapOffAngle(board: BoardView, t: DrawnTrack, bend: Bend, shape: { layer: CopperLayer; width: number }): { pts: number[]; snapped: number; turned: number } {
+  const ways: Bend[] = bend === 'diagonal_first' ? ['diagonal_first', 'straight_first'] : ['straight_first', 'diagonal_first'];
+  const others = board.tracks.filter((o) => idOf(o) !== t.id);
+  const { caps: _caps, ...plain } = t;
+  const focus = new Set([t.id]);
+  const p = pointsOf(t.pts);
+  const out: number[] = [p[0]!.x, p[0]!.y];
+  let [snapped, turned] = [0, 0];
+  for (let i = 1; i < p.length; i++) {
+    const [ax, ay, c] = [out.at(-2)!, out.at(-1)!, p[i]!];
+    const blocked: string[] = [];
+    for (const [j, w] of ways.entries()) {
+      const k = dogleg(ax, ay, c.x, c.y, w);
+      if (!k) break;
+      // (only the two new pieces are judged: what the rest of the track already breaks is not this op's)
+      const view = { ...board, tracks: [...others, { ...plain, ...shape, pts: [ax, ay, k[0], k[1], c.x, c.y] }] };
+      const hit = [...copperDrc(view, focus), ...edgeDrc(view, true, focus)].find((x) => x.severity === 'error' && RELAY_HARD.has(x.code));
+      if (!hit) {
+        out.push(k[0], k[1]);
+        snapped++;
+        if (j) turned++;
+        blocked.length = 0;
+        break;
+      }
+      blocked.push(`${w} by ${k[0]}, ${k[1]}: ${hit.message.replace(/ Move .*$/, '')}`);
+    }
+    if (blocked.length === ways.length) reject({ code: 'BOARD_INVALID', message: `${t.id}: its piece ${r3(ax)}, ${r3(ay)} → ${r3(c.x)}, ${r3(c.y)} is off 45°, and neither 45° corner is clear (${blocked.join('; ')}). Give the corners yourself with via (all of the track's corners, the ends stay), or move what is in the way.` });
+    out.push(c.x, c.y);
+  }
+  return { pts: simplify(out), snapped, turned };
+}
+
 /** Per point of a track: 0 where it moved, -1 where it stayed (rebendSeams). */
 const movedGroups = (n: number, moved: Set<number>) => Array.from({ length: n }, (_, i) => (moved.has(i) ? 0 : -1));
 
@@ -653,14 +691,22 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
     }
     did.push(`moved by ${r3(dx)}, ${r3(dy)} mm`);
   }
-  if (op.via) {
+  // (via [] with bend is the call DRAW.ANGLE's hint leads to: no new corners, so the track's own stay)
+  if (op.via && !(op.bend && !op.via.length)) {
     const t = tracks[0]!;
     t.pts = polyline([{ x: t.pts[0]!, y: t.pts[1]! }, ...op.via.map(([x, y]) => ({ x, y })), { x: t.pts.at(-2)!, y: t.pts.at(-1)! }], op.bend);
     if (t.pts.length < 4) reject({ code: 'INVALID_OP', message: `${t.id} would start and end at the same point.` });
     did.push(`${t.id} redrawn through ${op.via.length} corner(s)`);
   } else if (op.bend && !op.move) {
-    for (const t of tracks) t.pts = polyline(pointsOf(t.pts), op.bend);
-    did.push('45° corners set');
+    let [snapped, turned] = [0, 0];
+    for (const t of tracks) {
+      const r = snapOffAngle(board, t, op.bend, { layer: (op.layer ?? t.layer) as CopperLayer, width: op.width_mm ?? t.width });
+      t.pts = r.pts;
+      snapped += r.snapped;
+      turned += r.turned;
+    }
+    const other = op.bend === 'diagonal_first' ? 'straight_first' : 'diagonal_first';
+    did.push(snapped ? `45° corners set: ${snapped} piece(s) off 45° bent, the other corners kept${turned ? ` (${turned} ${other}, the way asked for was not clear)` : ''}` : 'every piece runs at 45° already');
   }
   if (op.width_mm !== undefined) {
     for (const t of tracks) t.width = op.width_mm;
