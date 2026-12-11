@@ -222,8 +222,10 @@ export function keepPlacement(d: Design) {
  * Each placement choice (soft position) where its part ended up: the placer may have nudged it
  * clear of a neighbour or the edge, and a choice that still says the old spot would be applied
  * again, and the nudge with it, every time the board is laid out from the stored placement.
+ * `exact`: the turn too, also a two-pin part's 180° (drawn copper freezes the placement, and the
+ * frozen placer no longer turns such a part round; see docs/design/layout.md).
  */
-function choicesWhereTheyStand(d: Design, now: BoardView) {
+export function choicesWhereTheyStand(d: Design, now: BoardView, exact = false) {
   const r = (v: number) => Math.round(v * 1000) / 1000;
   for (const k of Object.values(d.ledger)) {
     if (k.kind !== 'position' || k.strength !== 'soft' || !k.a) continue;
@@ -231,7 +233,7 @@ function choicesWhereTheyStand(d: Design, now: BoardView) {
     const anchor = k.rel ? now.parts.find((p) => p.componentId === k.rel) : undefined;
     if (!part || (k.rel && !anchor)) continue;
     // (a two-pin part turned round by 180° to face what it connects to keeps the direction chosen)
-    const turned = (was: number, to: number) => (((to - was) % 360) + 360) % 360 === 180 && part.pads.length === 2 ? was : to;
+    const turned = (was: number, to: number) => !exact && (((to - was) % 360) + 360) % 360 === 180 && part.pads.length === 2 ? was : to;
     if (!anchor) {
       if (k.xMm !== undefined) k.xMm = part.x;
       if (k.yMm !== undefined) k.yMm = part.y;

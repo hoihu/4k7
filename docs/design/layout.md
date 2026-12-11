@@ -597,6 +597,10 @@ is for the placement as it is; `router` drops the drawn copper and goes back. Wi
 the board is always `routing: 'done'` and `BoardView.drawn` carries it. Ids go on past any a
 waiver names, so a waiver of copper that is gone never covers new copper; the router's copper keeps
 none of them (nor the anchors and the helper mark) when the board goes back to the router.
+The switch freezes the placement as shown, the placement choices (`place`) with it, rotation
+included: the router-mode placer may turn a two-pin part round by 180° from its choice, the frozen
+placer does not, so a choice left at the old turn put the part back under the router's tracks
+reversed, shorting them (issue #370).
 
 **The ops** (`copperops.ts`):
 
