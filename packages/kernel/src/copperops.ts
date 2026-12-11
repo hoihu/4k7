@@ -1164,6 +1164,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   record_review: null,
   set_symbol: 'follow',
   set_footprint: 'follow',
+  edit_pads: 'follow',
   set_mating: null,
   set_polarity: null,
   set_pin_descriptions: null,

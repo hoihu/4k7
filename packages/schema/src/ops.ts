@@ -355,6 +355,29 @@ export const SetFootprintOp = z.object({
   mating: Mating.optional().describe('Connectors, card slots, switches: where the plug, card or finger comes in (also set_mating)'),
 });
 
+export const EditPadsOp = z.object({
+  op: z.literal('edit_pads'),
+  ref: componentRef.describe('A component using the part, e.g. "J2"; applies to every component of that part (the library part changes)'),
+  pads: z
+    .array(
+      z
+        .object({
+          number: z.string().min(1).optional().describe('The pad number; every pad with it changes (a USB-C shell\'s four "17" pads)'),
+          index: z.number().int().min(0).optional().describe('Or one pad by its position in the part\'s packageInfo.pads (get_part), from 0'),
+          x: LandPad.shape.x.optional(),
+          y: LandPad.shape.y.optional(),
+          w: LandPad.shape.w.optional(),
+          h: LandPad.shape.h,
+          shape: LandPad.shape.shape,
+          drill: LandPad.shape.drill.describe('Only on a pad that has a round drill'),
+          slot: LandPad.shape.slot.describe('Only on a pad that has a slot: its width × height (x × y, top view)'),
+        })
+        .strict(),
+    )
+    .min(1)
+    .describe('Only the pads to change, each by number or index, with only the fields that change (mm, top view as get_part shows the pads)'),
+}).describe('Change some pads of a part\'s explicit footprint (as set_footprint gave it or the import read it): only the fields given change, every other pad, the body, height and mating stay. E.g. widen a connector\'s shell pads for its annular ring. Applies to every component of that part. For a new land pattern use set_footprint.');
+
 export const SetPolarityOp = z.object({
   op: z.literal('set_polarity'),
   ref: componentRef.describe('A component using the part, e.g. "D3"; applies to every component of that part'),
@@ -1191,6 +1214,7 @@ export const EditOp = z.discriminatedUnion('op', [
   ImportBlockOp,
   ImportBoardOp,
   SetMatingOp,
+  EditPadsOp,
   SetPolarityOp,
   SetPinDescriptionsOp,
   SetEnclosureBriefOp,
