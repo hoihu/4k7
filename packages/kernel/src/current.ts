@@ -146,7 +146,10 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
       else {
         loadPads = stated.map((l) => ({ pads: cu.pads.flatMap(({ part, pad }, i) => (part.componentId === l.componentId && padPins(pad).some((x) => l.pins.includes(x.toUpperCase()) || l.pins.includes(x)) ? [i] : [])), amps: l.amps }));
         srcPads = at;
-        split = solveSplit(b, cu, copperUm, at, loadPads);
+        // a connector's pads on the net are fed in parallel by the mating plug: each through its contacts
+        const comp = d.components[src[0]!.componentId];
+        const plug = comp && cardOf(d, comp.part)?.category === 'connector' ? at.map((i) => padPins(cu.pads[i]!.pad).filter((x) => src[0]!.pins.includes(x)).length) : undefined;
+        split = solveSplit(b, cu, copperUm, at, loadPads, plug);
       }
     }
     // what no stated load the copper reaches places: it may flow anywhere
@@ -739,6 +742,8 @@ function netJoints(b: BoardView, cu: NetCopper, isSource: (part: BoardPart, pad:
 
 /** Copper's resistivity (Ω·m, 20 °C). */
 const RHO = 1.72e-8;
+/** A mating contact's resistance (Ω): a plug feeds a connector's pads on one net through these, so the current splits by contacts (USB-C allows 40 mΩ). */
+const CONTACT_OHM = 0.04;
 /** Pieces of a track shorter than this (mm) join their ends without resistance. */
 const JOIN_MM = 0.001;
 
@@ -752,10 +757,13 @@ function boardThickness(b: Pick<BoardView, 'stackup'>): number {
  * The split (§14): the net's copper as a resistor network (each track piece between the points where
  * something meets it w·t/(ρ·L), each via's barrel, pads and pours one node each), the source held at
  * 0 V and each load drawing its current from its pads; solved by conjugate gradients on the network's
- * Laplacian (a tree solves exactly as well). Gives each track's current (its largest piece's) and the
- * drop along it, each via's current, each load's drop, and which loads the copper reaches at all.
+ * Laplacian (a tree solves exactly as well). A connector's pads (`plug`: each pad's contacts) hang
+ * off one node held at 0 V instead, each through CONTACT_OHM per contact: the mating plug buses them,
+ * so the current enters split over the pads, not where the copper is shortest. Gives each track's
+ * current (its largest piece's) and the drop along it, each via's current, each load's drop (from
+ * the source's pads), and which loads the copper reaches at all.
  */
-function solveSplit(b: BoardView, cu: NetCopper, copperUm: Partial<Record<CopperLayer, number>>, source: number[], loads: { pads: number[]; amps: number }[]) {
+function solveSplit(b: BoardView, cu: NetCopper, copperUm: Partial<Record<CopperLayer, number>>, source: number[], loads: { pads: number[]; amps: number }[], plug?: number[]) {
   const { items, tracks, padItems, vias, viaItems } = cu;
   const parent: number[] = items.map((_, i) => i);
   const node = () => (parent.push(parent.length), parent.length - 1);
@@ -768,8 +776,11 @@ function solveSplit(b: BoardView, cu: NetCopper, copperUm: Partial<Record<Copper
     if (x !== y) parent[x] = y;
   };
   for (const its of padItems) for (const it of its.slice(1)) union(its[0]!, it);
-  // the source's pads are one point: the part joins them
-  for (const p of source.slice(1)) if (padItems[p]!.length && padItems[source[0]!]!.length) union(padItems[p]![0]!, padItems[source[0]!]![0]!);
+  // the source's pads are one point: the part joins them (a plug's pads: each through its contacts)
+  const fed = source.filter((p) => padItems[p]!.length);
+  const viaPlug = plug && fed.length > 1;
+  if (!viaPlug) for (const p of source.slice(1)) if (padItems[p]!.length && padItems[source[0]!]!.length) union(padItems[p]![0]!, padItems[source[0]!]![0]!);
+  const plugNode = viaPlug ? node() : -1;
   // the points along each track where something meets it
   const along: { s: number; n: number }[][] = tracks.map((t) => [
     { s: 0, n: node() },
@@ -804,9 +815,10 @@ function solveSplit(b: BoardView, cu: NetCopper, copperUm: Partial<Record<Copper
     const g = (2 * Math.PI * v.drill * 1e-3 * VIA_PLATING_UM * 1e-6) / (RHO * h);
     for (const it of viaItems[vi]!) edges.push({ a: mid, b: it, g, via: vi });
   });
+  if (viaPlug) for (const p of fed) edges.push({ a: plugNode, b: padItems[p]![0]!, g: Math.max(1, plug[source.indexOf(p)]!) / CONTACT_OHM });
   // the network on its roots, from the source
   const root = (i: number) => findRoot(i);
-  const src = source.length && padItems[source[0]!]!.length ? root(padItems[source[0]!]![0]!) : -1;
+  const src = viaPlug ? root(plugNode) : source.length && padItems[source[0]!]!.length ? root(padItems[source[0]!]![0]!) : -1;
   const adj = new Map<number, { o: number; g: number; track?: number; via?: number }[]>();
   for (const e of edges) {
     const [x, y] = [root(e.a), root(e.b)];
@@ -884,9 +896,11 @@ function solveSplit(b: BoardView, cu: NetCopper, copperUm: Partial<Record<Copper
   });
   // the load pad furthest down, and the way its current comes: back from it towards the source,
   // each step along the piece that brings it the most current (a tree: its only way)
+  // (from the source's pads: a plug's contacts drop nothing on the board)
+  const top = viaPlug ? Math.max(...fed.map((p) => volt(padItems[p]![0]!))) : 0;
   let worst: { load: number; pad: number; mv: number } | undefined;
   loads.forEach((l, li) => {
-    if (reached[li]) for (const q of l.pads) if (padItems[q]!.length && (!worst || -volt(padItems[q]![0]!) * 1000 > worst.mv)) worst = { load: li, pad: q, mv: -volt(padItems[q]![0]!) * 1000 };
+    if (reached[li]) for (const q of l.pads) if (padItems[q]!.length && (!worst || (top - volt(padItems[q]![0]!)) * 1000 > worst.mv)) worst = { load: li, pad: q, mv: (top - volt(padItems[q]![0]!)) * 1000 };
   });
   const pathTracks = new Map<number, number>();
   const pathVias = new Map<number, number>();
