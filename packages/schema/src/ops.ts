@@ -1245,7 +1245,7 @@ export const QueryOp = z.discriminatedUnion('op', [
     board: boardRef,
     nets: z.array(netName).optional().describe('Only these nets'),
     rect: rectMm.optional().describe('Only copper with a point inside this rectangle (mm)'),
-  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id'),
+  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
   z.object({
     op: z.literal('get_board'),
     board: boardRef,

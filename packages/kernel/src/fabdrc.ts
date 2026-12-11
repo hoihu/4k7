@@ -4,9 +4,9 @@
  * size. Placement checks need no routing; copper checks (tracks, vias) run with the route.
  */
 import { fabRuleIssues, MASK_MARGIN } from '@4k7/schema';
-import type { Diagnostic, BoardPad, BoardView, CopperLayer } from '@4k7/schema';
+import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via } from '@4k7/schema';
 import { copperName, padGap } from './drc.ts';
-import { idOf } from './geom.ts';
+import { idOf, r3 } from './geom.ts';
 import { segSegDist } from './geom.ts';
 
 interface Hole {
@@ -19,12 +19,30 @@ interface Hole {
   what: string;
   via: boolean;
   part?: string;
+  /** What the finding names besides the parts: the via's id, or its group's and the part of the pad the group is at. */
+  ids?: string[];
 }
 
 const EPS = 0.001;
 const mm = (v: number) => `${Math.round(v * 1000) / 1000} mm`;
 
-function holes(b: BoardView, vias: boolean): Hole[] {
+/**
+ * A via as the findings name it, with where it stands: "via v3 (GND) at 82, 119.9", "via GND of
+ * group g2 (in U1.EP) at …". `ids`: the router's vias by the ids get_copper lists them with (drawn ones carry theirs).
+ */
+function viaHole(b: BoardView, v: Via, ids?: Map<Via, string>): Hole {
+  const id = idOf(v) ?? ids?.get(v);
+  const net = b.netNames[v.netId] ?? v.netId;
+  // (a group's via at a pad: its thermal vias in the pad, or a drop beside it)
+  const inPad = v.inPad ? b.parts.flatMap((p) => p.pads.filter((q) => Math.abs(q.x - v.x) <= q.w / 2 && Math.abs(q.y - v.y) <= q.h / 2).map((q) => `${p.refdes}.${q.number}`))[0] : undefined;
+  const pad = inPad ?? (v.group ? b.viaGroups.find((g) => g.id === v.group)?.pad : undefined);
+  const group = v.group ? ` of group ${v.group}${pad ? ` (${inPad ? 'in' : 'beside'} ${pad})` : ''}` : '';
+  const what = `${id ? `via ${id} (${net})` : `via ${net}`}${group} at ${r3(v.x)}, ${r3(v.y)}`;
+  const named = [id ?? v.group, pad?.slice(0, pad.lastIndexOf('.'))].filter((x): x is string => !!x);
+  return { x: v.x, y: v.y, d: v.drill, hx: 0, hy: 0, what, via: true, ...(named.length ? { ids: named } : {}) };
+}
+
+function holes(b: BoardView, vias: boolean, ids?: Map<Via, string>): Hole[] {
   const out: Hole[] = [];
   for (const p of b.parts) {
     for (const q of p.pads) {
@@ -33,15 +51,15 @@ function holes(b: BoardView, vias: boolean): Hole[] {
       out.push({ x: q.x, y: q.y, d: q.drill, hx, hy, what: `${p.refdes}.${q.number}`, via: false, part: p.refdes });
     }
   }
-  if (vias) for (const v of b.vias) out.push({ x: v.x, y: v.y, d: v.drill, hx: 0, hy: 0, what: `via ${b.netNames[v.netId] ?? v.netId}`, via: true });
+  if (vias) for (const v of b.vias) out.push(viaHole(b, v, ids));
   return out;
 }
 
 /** Hole walls thinner than the fab's limit; `viaPairs` = only pairs where a via is involved (the rest was checked at placement). */
-function spacing(b: BoardView, viaPairs: boolean): Diagnostic[] {
+function spacing(b: BoardView, viaPairs: boolean, ids?: Map<Via, string>): Diagnostic[] {
   const l = b.fab!.limits;
   const out: Diagnostic[] = [];
-  const hs = holes(b, viaPairs).sort((p, q) => p.x - q.x);
+  const hs = holes(b, viaPairs, ids).sort((p, q) => p.x - q.x);
   const seen = new Set<string>();
   const widest = Math.max(l.holeToHole ?? 0, l.padHoleToHole ?? 0);
   if (!widest) return out;
@@ -66,7 +84,7 @@ function spacing(b: BoardView, viaPairs: boolean): Diagnostic[] {
         severity: same ? 'warning' : 'error',
         message: `${A.what} and ${B.what}: ${mm(Math.max(0, wall))} of material between the holes (${b.fab!.house} needs ${mm(min)}).`,
         at: { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 },
-        entities: [A.part, B.part].filter((x): x is string => !!x),
+        entities: [...new Set([A.part, B.part, ...(A.ids ?? []), ...(B.ids ?? [])].filter((x): x is string => !!x))],
       });
     }
   }
@@ -203,8 +221,8 @@ export function fabPlacementDrc(b: BoardView, board: string, several = false): D
   return out;
 }
 
-/** Track widths, via sizes and hole spacing around vias, once the board is routed. */
-export function fabCopperDrc(b: BoardView): Diagnostic[] {
+/** Track widths, via sizes and hole spacing around vias, once the board is routed. `ids`: the router's vias by the ids get_copper lists them with. */
+export function fabCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[] {
   const fab = b.fab;
   if (!fab) return [];
   const l = fab.limits;
@@ -241,7 +259,7 @@ export function fabCopperDrc(b: BoardView): Diagnostic[] {
     const w = Math.min(Infinity, ...(z.shape?.adds ?? []).map((a) => a.w));
     if (w < l.track - EPS) out.push({ code: 'DRC.FAB_SPOKE', severity: 'error', message: `The thermal spokes of ${b.netNames[z.netId] ?? z.netId} on ${z.layer} are ${mm(w)} wide; ${fab.house} makes ${mm(l.track)} at the narrowest (set_plane_style spoke_mm).`, entities: [] });
   }
-  out.push(...spacing(b, true));
+  out.push(...spacing(b, true, ids));
   out.push(...filledVias(b));
   return out;
 }

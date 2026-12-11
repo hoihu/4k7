@@ -11,7 +11,7 @@
  */
 import type { ImportSources } from './importops.ts';
 import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
-import { boardRouteInput, copperKey, drawnCopper, placedOf, softened, storedPlacement } from './board.ts';
+import { boardRouteInput, copperKey, drawnCopper, placedOf, routerCopperIds, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
@@ -286,17 +286,12 @@ export function setCopperMode(d: Design, op: Extract<EditOp, { op: 'set_copper_m
   const b = boardOf(d);
   // the parts stay exactly where they are shown now (from here on the placement only changes on purpose)
   b.placement = storedPlacement(before);
-  // (ids go on from any a waiver names, so a waiver of copper gone never covers new copper)
-  const named = Object.values(d.waivers).flatMap((w) => w.entities.flatMap((e) => (/^[tv]\d+$/.test(e) ? [Number(e.slice(1))] : [])));
-  const dc: DrawnCopper = { tracks: [], vias: [], next: Math.max(0, ...named) + 1 };
-  if (current) {
-    // (the stubs and vias of add_vias groups stay theirs: the groups lay them)
-    const stubs = new Set(before.tracks.map((t) => JSON.stringify(t)));
-    // (the router's copper counts as the helper's: route fresh may lay it again)
-    // (the copper of a connection the agent laid, and copper it locked, is its own; the rest the helper's)
-    for (const { laid, locked, ...t } of current.tracks) if (!stubs.has(JSON.stringify(t))) dc.tracks.push(anchored(before, { ...t, pts: [...t.pts], id: nextId(dc, 't'), ...(laid || locked ? {} : { by: 'helper' as const }) })); // (its own points: drawn copper is moved in place, and the kept copper is shared with other copies of the design)
-    for (const { laid, locked, ...v } of current.vias) if (!v.group) dc.vias.push({ ...v, id: nextId(dc, 'v'), ...(laid || locked ? {} : { by: 'helper' as const }) });
-  }
+  const ids = routerCopperIds(d, before, current ?? { tracks: [], vias: [] });
+  const dc: DrawnCopper = { tracks: [], vias: [], next: ids.next };
+  // (the router's copper counts as the helper's: route fresh may lay it again)
+  // (the copper of a connection the agent laid, and copper it locked, is its own; the rest the helper's)
+  for (const [{ laid, locked, ...t }, id] of ids.tracks) dc.tracks.push(anchored(before, { ...t, pts: [...t.pts], id, ...(laid || locked ? {} : { by: 'helper' as const }) })); // (its own points: drawn copper is moved in place, and the kept copper is shared with other copies of the design)
+  for (const [{ laid, locked, ...v }, id] of ids.vias) dc.vias.push({ ...v, id, ...(laid || locked ? {} : { by: 'helper' as const }) });
   b.drawn = dc;
   // (the connections laid for the router: their copper, if routed, is the drawn copper now)
   // (and the locked copper: what of it was laid is drawn copper now, the agent's own)

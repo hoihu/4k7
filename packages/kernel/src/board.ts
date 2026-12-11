@@ -268,6 +268,26 @@ export function hash(s: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * The ids the router's copper gets when set_copper_mode drawn keep: true takes it over (t1, v2, …),
+ * in its order: get_copper lists the router's copper by them before (docs/design/layout.md). The
+ * stubs and vias of add_vias groups get none (the groups lay them); ids go on from any a waiver
+ * names, so a waiver of copper gone never covers new copper. `next`: the drawn copper's next number.
+ */
+export function routerCopperIds(d: Design, placed: BoardView, copper: { tracks: Track[]; vias: Via[] }): { tracks: [Track, string][]; vias: [Via, string][]; next: number } {
+  const named = Object.values(d.waivers).flatMap((w) => w.entities.flatMap((e) => (/^[tv]\d+$/.test(e) ? [Number(e.slice(1))] : [])));
+  let next = Math.max(0, ...named) + 1;
+  const stubs = new Set(placed.tracks.map((t) => JSON.stringify(t)));
+  const tracks: [Track, string][] = [];
+  const vias: [Via, string][] = [];
+  for (const t of copper.tracks) {
+    const { laid: _l, locked: _k, ...plain } = t;
+    if (!stubs.has(JSON.stringify(plain))) tracks.push([t, `t${next++}`]);
+  }
+  for (const v of copper.vias) if (!v.group) vias.push([v, `v${next++}`]);
+  return { tracks, vias, next };
+}
+
 /** Bump when what StoredCopper holds changes meaning: copper kept by an older version is routed again. */
 const COPPER_FORMAT = 2;
 
@@ -391,7 +411,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
   // the copper against its nets' current: the DRC, get_current_map and the heat map read this one check
   // (worked out from the nets' max_current and current_rise_c afresh on kept copper: no re-route)
   routed.current = currentCheck(d, routed);
-  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeViaDrc(routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? netWidths[id] ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
+  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, b.drawn ? undefined : new Map(routerCopperIds(d, b, routed).vias)), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeViaDrc(routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? netWidths[id] ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
   // a connection the agent laid that found no way: the router routed it its own way, and says why
   for (const t of routed.laid ?? []) {
     if (t.laid !== false) continue;

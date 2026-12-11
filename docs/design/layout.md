@@ -635,7 +635,13 @@ none of them (nor the anchors and the helper mark) when the board goes back to t
   (one search for its centre line, the two tracks drawn either side at the rule's gap, its via
   transitions together), a single line before the rest, so the plane under it stays whole; the
   effect names a pair it had to route apart, and why (`RouteResult.lines`, `pairroute.ts`).
-- `design_query get_copper { nets?, rect? }` lists the drawn copper by id (and `by`).
+- `design_query get_copper { nets?, rect? }` lists the drawn copper by id (and `by`). On the
+  router's copper it lists it read-only, at most 100 tracks and 100 vias (`more` says how many
+  matched), by the ids `set_copper_mode drawn keep: true` gives them (`routerCopperIds` in board.ts,
+  shared by both, so the listing and the takeover agree); a group's vias by `group`, its stubs not
+  listed. Routing again may renumber them. `DRC.FAB_HOLE_SPACING` names each via by the same id (or
+  its group and the pad it is at) and where it stands, one finding per pair of holes;
+  `get_diagnostics code: "DRC.…"` lists a board finding the design's list does not carry.
 
 **What the helper cleans up and sizes** (2026-12-11, `routeDrawn` in copperops.ts). Before it
 searches for nets (not for one connection), the helper takes up its own copper left hanging on

@@ -5,8 +5,8 @@ import { buck, twoBoards } from './fixtures.ts';
 // else the nets it names when they are on one board only; else BOARD_AMBIGUOUS. get_board without
 // board answers for every board and infers nothing. See docs/design/multi-board.md.
 type QErr = { error?: string; code?: string; candidates?: string[]; boards?: unknown[] };
-// the router's copper is counted (tracks, vias), not listed
-type Copper = { tracks: number; vias: number };
+// the router's copper, listed read-only
+type Copper = { tracks: unknown[]; vias: unknown[] };
 
 function routedLed() {
   const k = twoBoards();
@@ -20,10 +20,10 @@ describe('board queries infer their board', () => {
     const k = routedLed();
     const out = k.query({ op: 'get_copper', nets: ['LED_A'] }) as QErr & Copper;
     expect(out.error).toBeUndefined();
-    expect(out.tracks).toBeGreaterThan(0);
+    expect(out.tracks.length).toBeGreaterThan(0);
     expect(out).toEqual(k.query({ op: 'get_copper', board: 'LED board', nets: ['LED_A'] }));
     // not the first board's answer, where LED_A has no copper
-    expect((k.query({ op: 'get_copper', board: 'Main', nets: ['LED_A'] }) as Copper).tracks).toBe(0);
+    expect((k.query({ op: 'get_copper', board: 'Main', nets: ['LED_A'] }) as Copper).tracks).toEqual([]);
   });
 
   it('get_current_map naming a net on one board answers for that board', () => {
