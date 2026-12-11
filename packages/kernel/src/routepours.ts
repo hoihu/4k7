@@ -200,17 +200,7 @@ export function passPours(grid: PassGrid) {
     const gapOf = (netId: string | undefined) => (netId && input.pourGaps?.[netId] !== undefined && tracks.some((t) => t.netId === netId && t.layer === pl.layer) ? Math.max(c, input.pourGaps[netId]) : c);
     pads.forEach((p, idx) => {
       if (padNet[idx] === rg.pnet || !(p.drill || p.layers.includes(pl.layer))) return;
-      const g = gapOf(p.netId);
-      if (p.shape === 'round' && p.w === p.h) cuts.push({ k: 'circle', x: p.x, y: p.y, d: r3(p.w + 2 * g) });
-      else if (p.shape === 'round') {
-        // an oval pad (round a slotted hole, a USB-C shield pin) as the capsule it is: a circle of its
-        // narrow side left both ends of the slot in the plane, shorting the pin's net to it
-        const c = padCapsule(p);
-        cuts.push({ k: 'stroke', pts: [r3(c.ax), r3(c.ay), r3(c.bx), r3(c.by)], w: r3(2 * c.r + 2 * g) });
-      } else cuts.push({ k: 'rect', x: r3(p.x - p.w / 2 - g), y: r3(p.y - p.h / 2 - g), w: r3(p.w + 2 * g), h: r3(p.h + 2 * g) });
-      // the fab's distance from the hole's wall, where it reaches past the pad's cut
-      const h = holeOf(p, pl.layer);
-      if (h && h.r > Math.min(p.w, p.h) / 2 + g + 1e-9) cuts.push(h.ax === h.bx && h.ay === h.by ? { k: 'circle', x: p.x, y: p.y, d: r3(2 * h.r) } : { k: 'stroke', pts: [r3(h.ax), r3(h.ay), r3(h.bx), r3(h.by)], w: r3(2 * h.r) });
+      cuts.push(...padCuts(p, gapOf(p.netId), toCopper(true, pl.layer)));
     });
     for (const t of tracks) if (t.netId !== pl.netId && t.layer === pl.layer) cuts.push({ k: 'stroke', pts: t.pts, w: r3(t.width + 2 * gapOf(t.netId)) });
     for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(Math.max(v.pad + 2 * gapOf(v.netId), 2 * viaReach(v, pl.layer))) });
@@ -282,6 +272,90 @@ export function passPours(grid: PassGrid) {
 }
 
 export type PassPours = ReturnType<typeof passPours>;
+
+/**
+ * A plane's cuts round a pad of another net: the pad's shape grown by the gap `g` (an oval pad,
+ * round a slotted hole or a USB-C shield pin, as the capsule it is: a circle of its narrow side left
+ * both ends of the slot in the plane, shorting the pin's net to it), and its plated hole grown by
+ * the fab's distance `toCopper` where that reaches past the pad's cut.
+ */
+export function padCuts(p: BoardPad, g: number, toCopper: number): ZoneCut[] {
+  const out: ZoneCut[] = [];
+  if (p.shape === 'round' && p.w === p.h) out.push({ k: 'circle', x: p.x, y: p.y, d: r3(p.w + 2 * g) });
+  else if (p.shape === 'round') {
+    const c = padCapsule(p);
+    out.push({ k: 'stroke', pts: [r3(c.ax), r3(c.ay), r3(c.bx), r3(c.by)], w: r3(2 * c.r + 2 * g) });
+  } else out.push({ k: 'rect', x: r3(p.x - p.w / 2 - g), y: r3(p.y - p.h / 2 - g), w: r3(p.w + 2 * g), h: r3(p.h + 2 * g) });
+  if (p.drill && !p.npth) {
+    const h = p.slot ? padCapsule({ x: p.x, y: p.y, w: p.slot.w, h: p.slot.h }) : { ax: p.x, ay: p.y, bx: p.x, by: p.y, r: p.drill / 2 };
+    const r = h.r + toCopper;
+    if (r > Math.min(p.w, p.h) / 2 + g + 1e-9) out.push(h.ax === h.bx && h.ay === h.by ? { k: 'circle', x: p.x, y: p.y, d: r3(2 * r) } : { k: 'stroke', pts: [r3(h.ax), r3(h.ay), r3(h.bx), r3(h.by)], w: r3(2 * r) });
+  }
+  return out;
+}
+
+/** Whether cut `a` covers cut `b` (same centre and kind, at least as large; a rectangle round it). */
+function covers(a: ZoneCut, b: ZoneCut): boolean {
+  const e = 1e-6;
+  if (a.k === 'circle' && b.k === 'circle') return Math.abs(a.x - b.x) < e && Math.abs(a.y - b.y) < e && a.d >= b.d - e;
+  if (a.k === 'stroke' && b.k === 'stroke') return a.pts.length === b.pts.length && a.pts.every((v, i) => Math.abs(v - b.pts[i]!) < e) && a.w >= b.w - e;
+  if (a.k === 'rect' && b.k === 'rect') return a.x <= b.x + e && a.y <= b.y + e && a.x + a.w >= b.x + b.w - e && a.y + a.h >= b.y + b.h - e;
+  return false;
+}
+
+/** The parts of the rectangles `rects` (flat x, y, w, h) outside the box x0, y0, x1, y1. */
+function rectsOutside(rects: number[], [x0, y0, x1, y1]: [number, number, number, number]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 3 < rects.length; i += 4) {
+    const [x, y, w, h] = [rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!];
+    if (x >= x1 || y >= y1 || x + w <= x0 || y + h <= y0) {
+      out.push(x, y, w, h);
+      continue;
+    }
+    const [ty0, ty1] = [Math.max(y, y0), Math.min(y + h, y1)];
+    for (const [px, py, pw, ph] of [[x, y, w, ty0 - y], [x, ty1, w, y + h - ty1], [x, ty0, x0 - x, ty1 - ty0], [x1, ty0, x + w - x1, ty1 - ty0]] as const) if (pw > 1e-9 && ph > 1e-9) out.push(r3(px), r3(py), r3(pw), r3(ph));
+  }
+  return out;
+}
+
+/**
+ * A design keeps its planes' shapes with its copper, under a key of the placement that holds the
+ * parts' places and pads' nets but not the pads' shapes: set_footprint can widen a pad (a USB-C
+ * shell's slotted pad, 1.0 → 1.1 mm) and the plane kept round it stayed cut for the old one, its
+ * copper closer to the pad than the clearance. This cuts each plane again round every pad of another
+ * net whose cut no longer covers it, as planeShape cuts it (the plane's clearance; the fab's distance
+ * from a plated hole, `holeCopper`), and takes the fill's rectangles out of the box round that cut:
+ * no routing again. A plane cut as it should be stays as it is. See docs/design/layout.md.
+ */
+export function padCutsNow(zones: Zone[], pads: BoardPad[], planes: Plane[], clearance: number, holeCopper?: Parameters<typeof holeToCopper>[0]): Zone[] {
+  let changed = false;
+  const out = zones.map((z) => {
+    if (!z.shape) return z;
+    const st = planes.find((pl) => pl.netId === z.netId && pl.layer === z.layer)?.style;
+    const g = Math.max(clearance, st?.clearance ?? 0);
+    const toCopper = holeToCopper(holeCopper, true, z.layer.startsWith('In'));
+    let cuts: ZoneCut[] | null = null;
+    let rects = z.rects;
+    for (const p of pads) {
+      if (p.netId === z.netId || !(p.drill || p.layers.includes(z.layer))) continue;
+      const need = padCuts(p, g, toCopper).filter((n) => !z.shape!.cuts.some((c) => covers(c, n)));
+      if (!need.length) continue;
+      cuts ??= z.shape.cuts.slice();
+      cuts.push(...need);
+      // (the fill's rectangles, which the board's DRC measures, clear of the box round the cuts)
+      let box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const n of need) {
+        const b: [number, number, number, number] = n.k === 'circle' ? [n.x - n.d / 2, n.y - n.d / 2, n.x + n.d / 2, n.y + n.d / 2] : n.k === 'rect' ? [n.x, n.y, n.x + n.w, n.y + n.h] : n.k === 'stroke' ? [Math.min(n.pts[0]!, n.pts[2]!) - n.w / 2, Math.min(n.pts[1]!, n.pts[3]!) - n.w / 2, Math.max(n.pts[0]!, n.pts[2]!) + n.w / 2, Math.max(n.pts[1]!, n.pts[3]!) + n.w / 2] : box;
+        box = [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])];
+      }
+      rects = rectsOutside(rects, box);
+    }
+    if (!cuts) return z;
+    changed = true;
+    return { ...z, rects, shape: { ...z.shape, cuts } };
+  });
+  return changed ? out : zones;
+}
 
 /** A dead island's cut as planes routed with 0.7.0 or earlier made it: one row of grid cells, grown by one cell. */
 const oldDeadCut = (c: ZoneCut): c is Extract<ZoneCut, { k: 'rect' }> => {

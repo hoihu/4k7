@@ -21,7 +21,7 @@ import { panelTabDrc, panelView } from './panel.ts';
 import { CORNER, cornerAt, type Item, padNet, placeParts, rotate, settingsPlanes, swapped } from './placer.ts';
 import { testPointLabel } from './testpoints.ts';
 import { route, type RouteInput, type RouteProgress } from './router.ts';
-import { capsuleCuts, regrowDeadCuts, solidVias } from './routepours.ts';
+import { capsuleCuts, padCutsNow, regrowDeadCuts, solidVias } from './routepours.ts';
 
 /**
  * A drop via's spot on the board, from its offset to the pad's centre in the footprint's own frame
@@ -301,7 +301,7 @@ const COPPER_FORMAT = 2;
  */
 export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; route?: boolean; onProgress?: (p: RouteProgress) => void; onBest?: (c: StoredCopper) => void } = {}): BoardView {
   if (!b.parts.length || (b.routing !== 'done' && !opts.route)) return b;
-  const { powerNets, planes, netWidths, trunks, key, basis } = routeSetup(d, b);
+  const { powerNets, planes, netWidths, trunks, key, basis, holeCopper } = routeSetup(d, b);
   const pads = b.parts.flatMap((p) => p.pads);
   const kept = d.board?.copper?.key === key ? d.board.copper : null;
   // routed before for another placement on the same board: the router keeps what still holds of
@@ -374,8 +374,8 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     vias: copper.vias,
     // (planes kept from before 0.6.1: an oval pad of another net cut as the capsule it is; from
     // 0.7.0 or earlier: their own vias joined solid, without the relief they had, and their dead
-    // islands cut with the clearance round them)
-    zones: kept ? regrowDeadCuts(solidVias(capsuleCuts(copper.zones, pads), copper.vias), b.outline) : copper.zones,
+    // islands cut with the clearance round them; and cut again round a pad set_footprint changed)
+    zones: kept ? padCutsNow(regrowDeadCuts(solidVias(capsuleCuts(copper.zones, pads), copper.vias), b.outline), pads, planes, b.rules.clearance, holeCopper) : copper.zones,
     planes,
     ratsnest: ratsnest(b.parts, connected),
     stats: {
