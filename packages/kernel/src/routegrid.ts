@@ -358,11 +358,17 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     }
     return [...out];
   };
-  /** Record a via (once per place and net). */
+  /**
+   * Record a via (once per place and net). A via of the net already in this grid cell is the one
+   * the path joins (viaAt knows a via only by its cell): a placed or thermal via, or a drop via
+   * moved onto a pad's centre line, lies a few hundredths off the grid point, and a second via
+   * there would be a hole on top of a hole (DRC.FAB_HOLE_SPACING; issue #379).
+   */
   const addVia = (netId: string, net: number, px: number, py: number) => {
     const x = r3(px);
     const y = r3(py);
-    if (vias.some((v) => v.netId === netId && Math.abs(v.x - x) < 1e-6 && Math.abs(v.y - y) < 1e-6)) return;
+    const [ci, cj] = [Math.round(px / G), Math.round(py / G)];
+    if (vias.some((v) => v.netId === netId && Math.round(v.x / G) === ci && Math.round(v.y / G) === cj)) return;
     vias.push({ netId, x, y, drill: rules.viaDrill, pad: rules.viaPad });
     stampVia(net, px, py);
   };
