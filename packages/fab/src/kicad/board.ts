@@ -12,7 +12,7 @@
  * and the nets. Not yet: pours and planes, keep-outs, the stack-up, silkscreen graphics, the project
  * file with its rules (§8, steps 3 and 4).
  */
-import { boardPolygon, boardStackup, type BoardCutout, type BoardView, type CopperLayer, MASK_MARGIN } from '@4k7/schema';
+import { boardPolygon, boardStackup, buttCorners, trackPieces, type BoardCutout, type BoardView, type CopperLayer, MASK_MARGIN } from '@4k7/schema';
 import { type FabFile, type FabStamp, silkTexts, type SilkText } from '../gerber.ts';
 import { boardFootprint, footprintName, KICAD_FILE_VERSION, libraryFootprint, libraryKey, partFootprint } from './footprint.ts';
 import { type SList, sym, write, yn } from './sexpr.ts';
@@ -172,11 +172,22 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
   const tracks: SList[] = [];
   for (const t of b.tracks) {
     const k = next(`track/${net(t.netId)}/${t.layer}`);
-    for (let j = 0; j + 3 < t.pts.length; j += 2) {
-      const [x0, y0, x1, y1] = [t.pts[j]!, t.pts[j + 1]!, t.pts[j + 2]!, t.pts[j + 3]!];
-      if (Math.hypot(x1 - x0, y1 - y0) < 1e-9) continue; // a point repeated is no piece of track
+    const { round, butt } = trackPieces(t);
+    const at = (x: number, y: number): SList[] => [['xy', shift(x), shift(y)]];
+    for (let j = 0; j + 3 < round.length; j += 2) {
+      const [x0, y0, x1, y1] = [round[j]!, round[j + 1]!, round[j + 2]!, round[j + 3]!];
+      if (Math.hypot(x1 - x0, y1 - y0) < 1e-9) {
+        // a square-ended track's only round copper a dot (a corner between two short pieces): a filled circle
+        if (butt.length && round.length === 4) tracks.push(['gr_circle', ['center', shift(x0), shift(y0)], ['end', shift(x0 + t.width / 2), shift(y0)], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/dot`)]]);
+        continue; // a point repeated is no piece of track
+      }
       tracks.push(['segment', ['start', shift(x0), shift(y0)], ['end', shift(x1), shift(y1)], ['width', t.width], ...(t.locked ? [['locked', yn(true)] as SList] : []), ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/${j / 2}`)]]);
     }
+    // a square end (Track.caps): KiCad's tracks end round, so the end is a filled polygon on the net
+    butt.forEach((s, j) => {
+      const c = buttCorners(s, t.width);
+      tracks.push(['gr_poly', ['pts', ...at(c[0]!, c[1]!), ...at(c[2]!, c[3]!), ...at(c[4]!, c[5]!), ...at(c[6]!, c[7]!)], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/square${j}`)]]);
+    });
   }
   // every via goes through
   const [first, last] = [b.layers[0] ?? 'F.Cu', b.layers.at(-1) ?? 'B.Cu'];

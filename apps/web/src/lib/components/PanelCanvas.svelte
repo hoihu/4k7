@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { boardPolygon, type BoardView, type PanelSide, type PanelTab, type PanelView } from '@4k7/schema';
+  import { boardPolygon, trackPieces, type BoardView, type PanelSide, type PanelTab, type PanelView } from '@4k7/schema';
   import { Dropped, SvgView, linePath as path, pastDrag, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
 
   /**
@@ -211,8 +211,12 @@
     <!-- one copy of the board: pours, tracks, pads, part outlines -->
     <g id="pcopy">
       {#each board.zones as z, i (i)}<path class="zone {z.layer === 'F.Cu' ? 'f' : 'b'}" d={z.shape?.clip ? polyPath(z.shape.clip) : zonePath(z.rects)} />{/each}
-      {#each board.tracks.filter((t) => t.layer !== 'F.Cu') as t, i (i)}<path class="trk b" d={path(t.pts)} stroke-width={t.width} />{/each}
-      {#each board.tracks.filter((t) => t.layer === 'F.Cu') as t, i (i)}<path class="trk f" d={path(t.pts)} stroke-width={t.width} />{/each}
+      {#each [false, true] as top (top)}
+        {#each board.tracks.filter((t) => (t.layer === 'F.Cu') === top) as t, i (i)}
+          {@const pc = trackPieces(t)}
+          {#each [pc.round, ...pc.butt] as pts, j (j)}{#if pts.length >= 4}<path class="trk {top ? 'f' : 'b'}" d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} />{/if}{/each}
+        {/each}
+      {/each}
       {#each board.parts as p (p.componentId)}
         {#if !p.componentId.startsWith('hole:')}<rect class="body" x={p.body.x} y={p.body.y} width={p.body.w} height={p.body.h} />{/if}
         {#each p.pads as q, i (i)}

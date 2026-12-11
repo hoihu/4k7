@@ -135,6 +135,18 @@ pours last). What changed:
 - **Neck-down.** A power net is drawn wide, narrowed only in a short neck into a pad too small for
   it (§5.7); a wide track that finds no way is tried again at the signal width. A width the user set
   for a net (`set_net track_mm`) is a requirement and never necked down to the signal width.
+- **Square ends at a width change** (issue #381, first piece). A track's ends are round unless
+  `Track.caps` says `square`: cut off square at the end point, so a wide track meeting a thinner one
+  is a clean step, not a round bubble round the thinner one. `trackPieces` (schema) splits such a
+  track into its round polyline and square-ended pieces (the last half width at a square end); the
+  view, the 3D view, the Gerbers (a region per square end), KiCad (a filled `gr_poly` on the net) and
+  `copperDrc` (a four-cornered shape, its corners measured) all draw that same copper. Set by
+  `draw_track` (`cap`; by default square at an end meeting the end of a thinner track of its net,
+  and the wider one's end where a thinner one is drawn to it) and by the router on the wide piece of
+  a laid connection (§5.8) where it necks into a pad. Not yet: the router's own necks
+  (`routetracks.ts`), the route helper, `edit_copper`, tapers, per-net copper shapes; the other
+  checks (edge, hole, pours' cut round it) still take a square end as the round one (more copper, so
+  never a gap missed).
 - **Antipads from the drill** (2026-11-30). A plane or pour is cut round another net's via or plated
   pad by its pad plus the clearance, and at least as far as the fab's distance from the hole's wall
   (`holeToCopperInner` of a via, `pthToCopperInner` of a component hole on inner layers;

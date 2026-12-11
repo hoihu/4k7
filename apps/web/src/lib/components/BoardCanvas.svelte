@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { boardPolygon, bodyOutline, cutoutPolygon, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
+  import { boardPolygon, bodyOutline, cutoutPolygon, trackPieces, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
   import { Dropped, SvgView, linePath as path, pastDrag, plainKey, points, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
@@ -442,7 +442,11 @@
             {/if}
           {/each}
           {#each tracksOn(layer) as t, i (i)}
-            <path d={path(t.pts)} stroke-width={t.width} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />
+            <!-- a square end (Track.caps) as its own square-ended piece, as the Gerbers draw it -->
+            {@const pc = trackPieces(t)}
+            {#each [pc.round, ...pc.butt] as pts, j (j)}
+              {#if pts.length >= 4}<path d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />{/if}
+            {/each}
           {/each}
         </g>
       {/if}

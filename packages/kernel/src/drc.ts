@@ -2,14 +2,16 @@
  * Copper design-rule check on exact geometry, independent of the router's grid: clearance
  * between tracks, vias and pads of different nets on the same layer.
  */
-import { cutoutDistance, insideBoard, padCapsule, roundPadDist, viaInPadOpen } from '@4k7/schema';
+import { buttCorners, cutoutDistance, insideBoard, padCapsule, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
 export type Shape =
   | { kind: 'seg'; ax: number; ay: number; bx: number; by: number; r: number }
-  | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number };
+  | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number }
+  /** A convex polygon x0, y0, x1, y1, …: a track's square end (trackPieces). */
+  | { kind: 'poly'; pts: number[] };
 
 export interface CopperItem {
   net: string;
@@ -83,11 +85,21 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
   for (const t of b.tracks) {
     const r = t.width / 2;
     const own = (ownPads.get(t.netId) ?? []).filter((pad) => (pad.drill || pad.layers.includes(t.layer)) && pad.w >= t.width - 1e-6 && pad.h >= t.width - 1e-6);
-    for (let i = 0; i + 3 < t.pts.length; i += 2) {
-      const [x0, y0, x1, y1] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
+    const { round, butt } = trackPieces(t);
+    for (let i = 0; i + 3 < round.length; i += 2) {
+      const [x0, y0, x1, y1] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
       for (const [ax, ay, bx, by] of offPads(x0, y0, x1, y1, r, own)) {
         items.push({ net: t.netId, layer: t.layer, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
       }
+    }
+    // a square end (Track.caps) as the four-cornered piece it is, unless it lies wholly on a pad of its net
+    for (const sq of butt) {
+      const pts = buttCorners(sq, t.width);
+      const xs = pts.filter((_, i) => i % 2 === 0);
+      const ys = pts.filter((_, i) => i % 2 === 1);
+      const bb: CopperItem['bb'] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      if (own.some((p) => bb[0] >= p.x - p.w / 2 - 1e-6 && bb[2] <= p.x + p.w / 2 + 1e-6 && bb[1] >= p.y - p.h / 2 - 1e-6 && bb[3] <= p.y + p.h / 2 + 1e-6)) continue;
+      items.push({ net: t.netId, layer: t.layer, shape: { kind: 'poly', pts }, bb, what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
     }
   }
   for (const v of b.vias) {
@@ -324,11 +336,44 @@ export const padShape = (pad: BoardPad): Shape =>
 export const padGap = (a: BoardPad, b: BoardPad) => Math.max(0, shapeGap(padShape(a), padShape(b)));
 
 function centre(s: Shape) {
+  if (s.kind === 'poly') return { x: s.pts.filter((_, i) => i % 2 === 0).reduce((u, v) => u + v, 0) / (s.pts.length / 2), y: s.pts.filter((_, i) => i % 2 === 1).reduce((u, v) => u + v, 0) / (s.pts.length / 2) };
   return s.kind === 'seg' ? { x: (s.ax + s.bx) / 2, y: (s.ay + s.by) / 2 } : { x: (s.x0 + s.x1) / 2, y: (s.y0 + s.y1) / 2 };
+}
+
+/** A shape as a convex polygon and the radius round it (a segment: its two ends, r). */
+function asPoly(s: Shape): { pts: number[]; r: number } {
+  if (s.kind === 'poly') return { pts: s.pts, r: 0 };
+  if (s.kind === 'rect') return { pts: [s.x0, s.y0, s.x1, s.y0, s.x1, s.y1, s.x0, s.y1], r: 0 };
+  return { pts: [s.ax, s.ay, s.bx, s.by], r: s.r };
+}
+
+/** Is the point inside the convex polygon (either winding)? */
+function inConvex(pts: number[], x: number, y: number): boolean {
+  if (pts.length < 6) return false;
+  let sign = 0;
+  for (let i = 0; i < pts.length; i += 2) {
+    const [ax, ay, bx, by] = [pts[i]!, pts[i + 1]!, pts[(i + 2) % pts.length]!, pts[(i + 3) % pts.length]!];
+    const c = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (Math.abs(c) < 1e-12) continue;
+    if (sign && Math.sign(c) !== sign) return false;
+    sign = Math.sign(c);
+  }
+  return true;
+}
+
+/** Gap between two convex polygons, each grown by its radius (a segment's: a capsule). */
+function polyGap(a: { pts: number[]; r: number }, b: { pts: number[]; r: number }): number {
+  for (let i = 0; i < a.pts.length; i += 2) if (inConvex(b.pts, a.pts[i]!, a.pts[i + 1]!)) return -a.r - b.r;
+  for (let i = 0; i < b.pts.length; i += 2) if (inConvex(a.pts, b.pts[i]!, b.pts[i + 1]!)) return -a.r - b.r;
+  const edges = (p: number[]) => (p.length === 4 ? [p] : Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i]!, p[2 * i + 1]!, p[(2 * i + 2) % p.length]!, p[(2 * i + 3) % p.length]!]));
+  let best = Infinity;
+  for (const [ax, ay, bx, by] of edges(a.pts)) for (const [cx, cy, dx, dy] of edges(b.pts)) best = Math.min(best, segSegDist(ax!, ay!, bx!, by!, cx!, cy!, dx!, dy!));
+  return best - a.r - b.r;
 }
 
 /** Gap between two shapes (negative/zero when they touch). */
 export function shapeGap(a: Shape, b: Shape): number {
+  if (a.kind === 'poly' || b.kind === 'poly') return polyGap(asPoly(a), asPoly(b));
   if (a.kind === 'seg' && b.kind === 'seg') return segSegDist(a.ax, a.ay, a.bx, a.by, b.ax, b.ay, b.bx, b.by) - a.r - b.r;
   if (a.kind === 'rect' && b.kind === 'rect') {
     const dx = Math.max(a.x0 - b.x1, b.x0 - a.x1, 0);
