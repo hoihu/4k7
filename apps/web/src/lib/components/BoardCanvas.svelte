@@ -4,6 +4,7 @@
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
+  import { cellPitch, cellsLookExact } from '../pourCells.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
 
@@ -108,6 +109,7 @@
   /**
    * Zooming or panning: pours are drawn from their cells instead of their exact (masked) shape
    * until the view rests. A mask is drawn again on every frame, which WebKit (Safari) makes slow.
+   * Only while a cell is no wider than a screen pixel: zoomed in further, the cells' edges are steps.
    */
   let moving = $state(false);
   let movingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -326,6 +328,8 @@
   const tracksOn = (l: CopperLayer) => board?.tracks.filter((t) => t.layer === l) ?? [];
   /** Each pour's cells as one path (thousands of them: built once per board, not on every frame). */
   const zonePaths = $derived(new Map(board?.zones.map((z) => [z, zonePath(z.rects)])));
+  const pitch = $derived(cellPitch(board?.zones ?? []));
+  const cellsMoving = $derived(moving && cellsLookExact(pitch, px));
   /**
    * The current heat map (show.current): power copper recoloured by its estimated heating against
    * the allowed rise, the rest dimmed (currentMap.ts; the kernel's current check, BoardView.current).
@@ -419,7 +423,7 @@
       {#if show[layer]}
         <g class="layer {LAYER_CLASS[layer]}" class:dim={layer !== 'F.Cu' && show['F.Cu']}>
           {#each board.zones.filter((z) => z.layer === layer) as z, zi (zi)}
-            {#if z.shape && !moving}
+            {#if z.shape && !cellsMoving}
               {@const id = `zm-${layer}-${zi}`}
               {@const o = z.shape.outline}
               <mask {id} maskUnits="userSpaceOnUse" x={o[0] - 1} y={o[1] - 1} width={o[2] - o[0] + 2} height={o[3] - o[1] + 2}>
