@@ -8,6 +8,7 @@
 import { COPPER_ORDER, IR_BUDGET, padPins, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor } from '@4k7/schema';
 import type { BoardPad, BoardPart, BoardRules, BoardView, CopperLayer, CurrentBasis, CurrentJoint, CurrentStatus, CurrentTrack, CurrentView, CurrentVias, Design, Diagnostic, DropPiece, IrDrop, EditOp, NetLoad, QueryOp, Track } from '@4k7/schema';
 import { cardOf, isGroundNet, isPowerNet } from './doc.ts';
+import { offPads } from './drc.ts';
 import { powerSources } from './power.ts';
 import { idOf, pointSegDist, r3, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
@@ -296,7 +297,10 @@ function netTracks(b: BoardView, netId: string, riseC: number, copperUm: Partial
     if (t.netId !== netId || t.pts.length < 4) return;
     const segs = segmentsOf(t.pts);
     const length = segs.reduce((s, [ax, ay, bx, by]) => s + Math.hypot(bx - ax, by - ay), 0);
-    if (length <= SHORT_MM) return;
+    // (short: what of it runs off the net's pads, where the pad carries the current with it)
+    const mine = pads.filter(({ pad }) => pad.shape !== 'round' && (pad.drill || pad.layers.includes(t.layer))).map(({ pad }) => pad);
+    const off = segs.flatMap(([ax, ay, bx, by]) => offPads(ax, ay, bx, by, 0, mine)).reduce((s, [ax, ay, bx, by]) => s + Math.hypot(bx - ax, by - ay), 0);
+    if (off <= SHORT_MM) return;
     if (inOwnPour(t, zones)) return;
     const cu = copperUm[t.layer] ?? 35;
     const capacity = trackCurrentFor(t.width, cu, riseC);
@@ -1213,6 +1217,6 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
       ),
     hotspots: spots.slice(0, q.worst ?? 20).map((s) => s.spot),
     ...(spots.length > (q.worst ?? 20) ? { more: spots.length - (q.worst ?? 20) } : {}),
-    note: "split: the current the net's stated loads (set_net loads, add_vias drop amps) draw through each piece, solved over the copper from where the current comes in (with what of max_current no load places added: it may flow anywhere); over = too small for that. bound: each track and each via group that is the only way between two layers is checked for all of the net's max_current (a branch that carries less shows as unverified, not over). ir_drop_mv: the drop from the source to the load pin furthest down (ir_load) the stated loads cause, checked against 3 % of the net's voltage (ir_budget_mv, DRC.IR_DROP; unknown without set_net voltage); ir_worst: the pieces on that way that drop the most; drop_mv per piece. A pour or plane counts as one piece of copper: its necks are not checked, and it drops nothing. Tracks inside their own pour and pieces up to 1 mm long are not counted. relief: a pad or via joined to its pour only through thermal spokes, where the current comes through them (spokes that connect × one spoke's capacity; DRC.SPOKE_CURRENT); a joint whose current is unknown is not listed, and not fine.",
+    note: "split: the current the net's stated loads (set_net loads, add_vias drop amps) draw through each piece, solved over the copper from where the current comes in (with what of max_current no load places added: it may flow anywhere); over = too small for that. bound: each track and each via group that is the only way between two layers is checked for all of the net's max_current (a branch that carries less shows as unverified, not over). ir_drop_mv: the drop from the source to the load pin furthest down (ir_load) the stated loads cause, checked against 3 % of the net's voltage (ir_budget_mv, DRC.IR_DROP; unknown without set_net voltage); ir_worst: the pieces on that way that drop the most; drop_mv per piece. A pour or plane counts as one piece of copper: its necks are not checked, and it drops nothing. Tracks inside their own pour and pieces up to 1 mm long off their own pads are not counted. relief: a pad or via joined to its pour only through thermal spokes, where the current comes through them (spokes that connect × one spoke's capacity; DRC.SPOKE_CURRENT); a joint whose current is unknown is not listed, and not fine.",
   };
 }

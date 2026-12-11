@@ -6,7 +6,7 @@
  */
 import { seriesPaths } from '@4k7/parts';
 import type { Design } from '@4k7/schema';
-import { cardOf } from './doc.ts';
+import { cardOf, isGroundNet } from './doc.ts';
 
 /** One series part's path between two nets: from `net` (its pin there) to `to`. */
 export interface SeriesEdge {
@@ -57,10 +57,30 @@ export interface PowerSource {
 }
 
 /**
+ * The switch nodes of switching regulators: nets on an IC's pin named SW, LX or PH (SW1, LX2 …),
+ * whatever type the card gives that pin (often a plain output).
+ */
+export function switchNodes(d: Design): Set<string> {
+  const out = new Set<string>();
+  for (const c of Object.values(d.components)) {
+    const card = cardOf(d, c.part);
+    if (!card || card.category !== 'ic' || c.dnp) continue;
+    for (const p of card.pins) {
+      const net = c.pins[p.number];
+      if (net && p.type !== 'pwr_in' && /^(SW|LX|PH)\d*$/i.test(p.name)) out.add(net);
+    }
+  }
+  return out;
+}
+
+/**
  * Where each net's current comes in, inferred: its `pwr_out` pins, a connector's pins on an
  * external net, and the far pin of a series part (inductor, ferrite bead, fuse, diode: not a
  * resistor, which feeds a divider or a pull-up more often than a rail) from a net nearer the
- * supply. One entry per part.
+ * supply. A rail the walk does not reach that an inductor feeds from a regulator's switch node
+ * (SW → L → +5V) has that inductor as its source, also when the regulator's input is not traced
+ * (its SW pin a plain output, the switch node without a voltage); the walk goes on from that
+ * rail, never back into the switch node. One entry per part.
  */
 export function powerSources(d: Design): Map<string, PowerSource[]> {
   const out = new Map<string, PowerSource[]>();
@@ -92,6 +112,24 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
     for (const e of list) {
       const there = depth.get(e.to);
       if (series(e) && there !== undefined && there < here) add(net, { componentId: e.componentId, why: 'series' }, e.pin);
+    }
+  }
+  // the rails fed by an inductor from a switch node that the walk did not reach
+  const sw = switchNodes(d);
+  const fed = new Set<string>();
+  for (const [net, list] of edges) {
+    if (sw.has(net) || depth.has(net) || !d.nets[net] || isGroundNet(d.nets[net])) continue;
+    for (const e of list) if (e.category === 'inductor' && sw.has(e.to) && series(e)) (add(net, { componentId: e.componentId, why: 'series' }, e.pin), fed.add(net));
+  }
+  if (fed.size) {
+    const below = powerWalk(d, fed, edges, (e) => series(e) && !sw.has(e.to) && !depth.has(e.to));
+    for (const [net, list] of edges) {
+      const here = below.get(net);
+      if (!here) continue;
+      for (const e of list) {
+        const there = below.get(e.to);
+        if (series(e) && there !== undefined && there < here) add(net, { componentId: e.componentId, why: 'series' }, e.pin);
+      }
     }
   }
   return out;

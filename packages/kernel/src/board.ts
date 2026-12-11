@@ -539,7 +539,7 @@ export function planLaid(list: LaidTrack[], parts: BoardPart[], d: Pick<Design, 
   for (const t of list) {
     const [a, b] = [index.get(`${t.from.componentId} ${t.from.pad}`), index.get(`${t.to.componentId} ${t.to.pad}`)];
     const name = (e: LaidTrack['from']) => `${d.components[e.componentId]?.refdes ?? '?'}.${e.pad}`;
-    const base = { id: t.id, netId: t.netId, from: a?.label ?? name(t.from), to: b?.label ?? name(t.to), ...(t.layer ? { layer: t.layer } : {}), ...(t.width ? { width: t.width } : {}) };
+    const base = { id: t.id, netId: t.netId, from: a?.label ?? name(t.from), to: b?.label ?? name(t.to), ...(t.layer ? { layer: t.layer } : {}), ...(t.width ? { width: t.width } : {}), ...(t.exact ? { exact: true } : {}) };
     if (!a || !b) {
       const gone = [!a ? t.from : null, !b ? t.to : null].filter((e) => e !== null).map((e) => d.components[e.componentId]?.refdes ?? 'its part');
       out.view.push({ ...base, through: [], laid: false, why: `${gone.join(' and ')} ${gone.length > 1 ? 'are' : 'is'} not on the board` });
@@ -550,7 +550,7 @@ export function planLaid(list: LaidTrack[], parts: BoardPart[], d: Pick<Design, 
       return { x: r3(end.x + p.dx), y: r3(end.y + p.dy), ...(p.layer ? { layer: p.layer } : {}) };
     });
     out.view.push({ ...base, through });
-    out.route.push({ id: t.id, netId: t.netId, from: a.idx, to: b.idx, ...(t.width ? { width: t.width } : {}), ...(t.layer ? { layer: t.layer } : {}), points: through });
+    out.route.push({ id: t.id, netId: t.netId, from: a.idx, to: b.idx, ...(t.width ? { width: t.width } : {}), ...(t.layer ? { layer: t.layer } : {}), ...(t.exact ? { exact: true } : {}), points: through });
   }
   return out;
 }

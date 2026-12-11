@@ -266,6 +266,17 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
   const widths = [rules.track, rules.powerTrack, rules.viaPad];
   const trackClass = (w: number) => widths.findIndex((x, i) => i !== 2 && x === w);
   for (const w of [...Object.values(input.netWidths ?? {}), ...(input.laid ?? []).map((t) => t.width ?? 0)]) if (w > 0 && trackClass(w) < 0) widths.push(w);
+  // a connection the agent laid narrows into an end pad too small for its width as wide as that pad
+  // takes (to 0.05 mm below its size): that width too (router.ts, layLaid)
+  for (const t of input.laid ?? []) {
+    const w = t.width ?? input.netWidths?.[t.netId] ?? (input.powerNets.has(t.netId) ? rules.powerTrack : rules.track);
+    for (const idx of [t.from, t.to]) {
+      const p = pads[idx];
+      if (!p) continue;
+      const size = r3(Math.floor(Math.min(p.w, p.h) / 0.05 + 1e-6) * 0.05);
+      if (size > rules.track && size < w * 0.9 && trackClass(size) < 0) widths.push(size);
+    }
+  }
   /*
    * Drawn copper with nothing asked of the router: no search runs, what is wanted is the pours and
    * what the copper joins. The clearance maps and the costs are all for the search, but for the

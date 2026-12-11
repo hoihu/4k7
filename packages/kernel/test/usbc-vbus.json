@@ -1,0 +1,477 @@
+{
+  "korean:TYPE-C-31-M-12": {
+    "category": "connector",
+    "customPinText": true,
+    "datasheet": "https://storage.googleapis.com/graviton-electric-symbols/document_assets/lcsc/2410010003_Korean-Hroparts-Elec-TYPE-C-31-M-12_C165948.pdf",
+    "description": "USB Type-C 16-pin receptacle, SMD, 5A, 20V",
+    "id": "korean:TYPE-C-31-M-12",
+    "manufacturer": "Korean Hroparts Elec",
+    "mpn": "TYPE-C-31-M-12",
+    "notes": [
+      "Pin numbers 1-16 are assigned left to right in the drawing's top view; the name suffix is the USB-C pin designator. Pin 17 is the shell.",
+      "Pad positions are estimated from the drawing's PCB layout; check against sheet 1 before layout. Each shared A/B pad (GND, VBUS) is split into two touching-width pads; tie them to the same net.",
+      "Only one shell pad is modelled; the drawing shows four shell slots, whose positions were not read exactly.",
+      "Rated 5A, 20V; 10000 mating cycles; reflow peak 260C for 10 s."
+    ],
+    "package": "USB_C_HRO_TYPE-C-31-M-12",
+    "packageInfo": {
+      "body_mm": [
+        8.94,
+        7.35
+      ],
+      "family": "other",
+      "height_mm": 3.26,
+      "mating": {
+        "face": "bottom",
+        "plug_mm": [
+          12.5,
+          6.5
+        ]
+      },
+      "name": "USB_C_HRO_TYPE-C-31-M-12",
+      "pads": [
+        {
+          "also": [
+            "2"
+          ],
+          "h": 1.14,
+          "number": "1",
+          "w": 0.6,
+          "x": -3.2,
+          "y": -3.67
+        },
+        {
+          "also": [
+            "4"
+          ],
+          "h": 1.14,
+          "number": "3",
+          "w": 0.6,
+          "x": -2.4,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "6",
+          "w": 0.3,
+          "x": -1.75,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "5",
+          "w": 0.3,
+          "x": -1.25,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "7",
+          "w": 0.3,
+          "x": -0.75,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "8",
+          "w": 0.3,
+          "x": -0.25,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "9",
+          "w": 0.3,
+          "x": 0.25,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "10",
+          "w": 0.3,
+          "x": 0.75,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "11",
+          "w": 0.3,
+          "x": 1.25,
+          "y": -3.67
+        },
+        {
+          "h": 1.14,
+          "number": "12",
+          "w": 0.3,
+          "x": 1.75,
+          "y": -3.67
+        },
+        {
+          "also": [
+            "14"
+          ],
+          "h": 1.14,
+          "number": "13",
+          "w": 0.6,
+          "x": 2.4,
+          "y": -3.67
+        },
+        {
+          "also": [
+            "16"
+          ],
+          "h": 1.14,
+          "number": "15",
+          "w": 0.6,
+          "x": 3.2,
+          "y": -3.67
+        },
+        {
+          "drill": 0.6,
+          "h": 2.1,
+          "number": "17",
+          "shape": "round",
+          "slot": [
+            0.6,
+            1.7
+          ],
+          "w": 1,
+          "x": -4.325,
+          "y": -3.1
+        },
+        {
+          "drill": 0.6,
+          "h": 2.1,
+          "number": "17",
+          "shape": "round",
+          "slot": [
+            0.6,
+            1.7
+          ],
+          "w": 1,
+          "x": 4.325,
+          "y": -3.1
+        },
+        {
+          "drill": 0.6,
+          "h": 1.8,
+          "number": "17",
+          "shape": "round",
+          "slot": [
+            0.6,
+            1.4
+          ],
+          "w": 1,
+          "x": -4.325,
+          "y": 1.08
+        },
+        {
+          "drill": 0.6,
+          "h": 1.8,
+          "number": "17",
+          "shape": "round",
+          "slot": [
+            0.6,
+            1.4
+          ],
+          "w": 1,
+          "x": 4.325,
+          "y": 1.08
+        }
+      ],
+      "page": 1,
+      "pins": 17
+    },
+    "params": {},
+    "pins": [
+      {
+        "description": "Ground, contact A1",
+        "name": "GND_A1",
+        "number": "1",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Ground, contact B12",
+        "name": "GND_B12",
+        "number": "2",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Bus power, contact A4",
+        "name": "VBUS_A4",
+        "number": "3",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Bus power, contact B9",
+        "name": "VBUS_B9",
+        "number": "4",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Configuration channel 1, contact A5",
+        "name": "CC1_A5",
+        "number": "5",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "Sideband use 2, contact B8",
+        "name": "SBU2_B8",
+        "number": "6",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "USB 2.0 data D-, contact B7 (flipped plug)",
+        "name": "DN2_B7",
+        "number": "7",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "USB 2.0 data D+, contact A6",
+        "name": "DP1_A6",
+        "number": "8",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "USB 2.0 data D-, contact A7",
+        "name": "DN1_A7",
+        "number": "9",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "USB 2.0 data D+, contact B6 (flipped plug)",
+        "name": "DP2_B6",
+        "number": "10",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "Sideband use 1, contact A8",
+        "name": "SBU1_A8",
+        "number": "11",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "Configuration channel 2, contact B5",
+        "name": "CC2_B5",
+        "number": "12",
+        "page": 1,
+        "type": "bidir"
+      },
+      {
+        "description": "Bus power, contact A9",
+        "name": "VBUS_A9",
+        "number": "13",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Bus power, contact B4",
+        "name": "VBUS_B4",
+        "number": "14",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Ground, contact A12",
+        "name": "GND_A12",
+        "number": "15",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Ground, contact B1",
+        "name": "GND_B1",
+        "number": "16",
+        "page": 1,
+        "type": "pwr_in"
+      },
+      {
+        "description": "Connector shell, shield",
+        "name": "SHELL",
+        "number": "17",
+        "page": 1,
+        "type": "passive"
+      }
+    ],
+    "provenance": {
+      "document": "sha256:6ae33d50ac47820114661138dc4e4659f40fdc5d4f485b46685dfec338da1a9e",
+      "page": 1,
+      "source": "datasheet"
+    },
+    "refPrefix": "J",
+    "symbolLayout": {
+      "bottom": [
+        [
+          "1"
+        ],
+        [
+          "15"
+        ],
+        [
+          "16"
+        ],
+        [
+          "2"
+        ]
+      ],
+      "left": [
+        [
+          "3"
+        ],
+        [
+          "13"
+        ],
+        [
+          "14"
+        ],
+        [
+          "4"
+        ],
+        null,
+        [
+          "5"
+        ],
+        [
+          "12"
+        ],
+        [
+          "9"
+        ],
+        [
+          "7"
+        ],
+        [
+          "8"
+        ],
+        [
+          "10"
+        ],
+        [
+          "11"
+        ],
+        [
+          "6"
+        ],
+        [
+          "17"
+        ]
+      ],
+      "right": [],
+      "top": []
+    },
+    "title": "TYPE-C-31-M-12"
+  },
+  "alpha:AO4407A": {
+    "category": "transistor",
+    "datasheet": "https://www.aosmd.com/res/datasheets/AO4407A.pdf",
+    "datasheetPages": {
+      "package": [
+        1
+      ],
+      "pinout": [
+        1
+      ]
+    },
+    "description": "30V P-channel trench MOSFET, -12A, RDS(on) <13mΩ at VGS=-10V, ±25V gate rating, SOIC-8",
+    "id": "alpha:AO4407A",
+    "manufacturer": "Alpha & Omega Semiconductor",
+    "mpn": "AO4407A",
+    "notes": [
+      "VDS -30V, VGS ±25V max, ID -12A (TA=25°C)",
+      "Datasheet has no package drawing or pin numbers; pin numbering is the standard SOIC-8 MOSFET one (S1-3, G4, D5-8)"
+    ],
+    "package": "SOIC-8",
+    "packageInfo": {
+      "body_mm": [
+        3.9,
+        4.9
+      ],
+      "family": "SOIC",
+      "name": "SOIC-8",
+      "page": 1,
+      "pins": 8,
+      "pitch_mm": 1.27,
+      "span_mm": [
+        6,
+        4.9
+      ]
+    },
+    "params": {},
+    "pins": [
+      {
+        "description": "Source",
+        "name": "S",
+        "number": "1",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Source",
+        "name": "S",
+        "number": "2",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Source",
+        "name": "S",
+        "number": "3",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Gate",
+        "name": "G",
+        "number": "4",
+        "page": 1,
+        "type": "in"
+      },
+      {
+        "description": "Drain",
+        "name": "D",
+        "number": "5",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Drain",
+        "name": "D",
+        "number": "6",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Drain",
+        "name": "D",
+        "number": "7",
+        "page": 1,
+        "type": "passive"
+      },
+      {
+        "description": "Drain",
+        "name": "D",
+        "number": "8",
+        "page": 1,
+        "type": "passive"
+      }
+    ],
+    "provenance": {
+      "document": "sha256:ef4b3686383ca7264dad41bd466b750785a08c709d886a61d68ad39d21538bf8",
+      "page": 1,
+      "source": "datasheet"
+    },
+    "refPrefix": "Q",
+    "title": "AO4407A"
+  }
+}

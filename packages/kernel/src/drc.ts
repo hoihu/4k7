@@ -4,7 +4,7 @@
  */
 import { cutoutDistance, insideBoard, padCapsule, roundPadDist, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
-import { idOf, neckReach, segDist, segmentsOf, segSegDist } from './geom.ts';
+import { idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
 type Shape =
@@ -76,11 +76,18 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
       }
     }
   }
+  // a track's copper that lies wholly on a pad of its net is that pad's: judged as the pad (a
+  // footprint's pad beside a hole's keep-out is the footprint's, not a track's into it)
+  const ownPads = new Map<string, BoardPad[]>();
+  for (const p of b.parts) for (const pad of p.pads) if (pad.netId && pad.shape !== 'round') (ownPads.get(pad.netId) ?? ownPads.set(pad.netId, []).get(pad.netId)!).push(pad);
   for (const t of b.tracks) {
+    const r = t.width / 2;
+    const own = (ownPads.get(t.netId) ?? []).filter((pad) => (pad.drill || pad.layers.includes(t.layer)) && pad.w >= t.width - 1e-6 && pad.h >= t.width - 1e-6);
     for (let i = 0; i + 3 < t.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
-      const r = t.width / 2;
-      items.push({ net: t.netId, layer: t.layer, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
+      const [x0, y0, x1, y1] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
+      for (const [ax, ay, bx, by] of offPads(x0, y0, x1, y1, r, own)) {
+        items.push({ net: t.netId, layer: t.layer, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
+      }
     }
   }
   for (const v of b.vias) {
@@ -155,6 +162,48 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
     });
   }
   return [...vias, ...out];
+}
+
+/**
+ * The pieces of a track's segment (half width r) whose copper is not wholly on one of the pads
+ * given: the stretches of its centre line inside a pad shrunk by r are taken out. A segment that
+ * is all on a pad gives none.
+ */
+export function offPads(ax: number, ay: number, bx: number, by: number, r: number, pads: BoardPad[]): Seg[] {
+  const [dx, dy] = [bx - ax, by - ay];
+  const cut: [number, number][] = [];
+  for (const p of pads) {
+    const e = 1e-6;
+    const [x0, y0, x1, y1] = [p.x - p.w / 2 + r - e, p.y - p.h / 2 + r - e, p.x + p.w / 2 - r + e, p.y + p.h / 2 - r + e];
+    if (x0 > x1 || y0 > y1) continue;
+    // (Liang–Barsky: the part of the segment inside the box)
+    let [t0, t1] = [0, 1];
+    let inside = true;
+    for (const [q, d] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]] as const) {
+      if (Math.abs(q) < 1e-12) {
+        if (d < -1e-9) inside = false;
+        continue;
+      }
+      const u = d / q;
+      if (q < 0) t0 = Math.max(t0, u);
+      else t1 = Math.min(t1, u);
+    }
+    if (inside && t0 <= t1 + 1e-12) cut.push([t0, t1]);
+  }
+  if (!cut.length) return [[ax, ay, bx, by]];
+  cut.sort((p, q) => p[0] - q[0]);
+  const out: Seg[] = [];
+  let at = 0;
+  const len = Math.hypot(dx, dy);
+  const piece = (lo: number, hi: number) => {
+    if ((hi - lo) * len > 1e-6) out.push([ax + dx * lo, ay + dy * lo, ax + dx * hi, ay + dy * hi]);
+  };
+  for (const [lo, hi] of cut) {
+    if (lo > at) piece(at, lo);
+    at = Math.max(at, hi);
+  }
+  if (at < 1) piece(at, 1);
+  return out;
 }
 
 /** What to do about two copper items too close: move the drawn copper, else the part or the routing. */

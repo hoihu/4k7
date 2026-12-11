@@ -147,7 +147,7 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 
 - `route`: router copper for the board as placed, or for given nets. On drawn copper it is the route helper: the open connections of the nets given (or one connection, or every open one), laid as drawn copper; *fresh* takes the helper's own copper of those nets up first, with *rect* or *parts* only its copper in that area or at those parts (layout.md §9).
 - `set_copper_mode`: who lays the copper: the router, or you (drawn mode).
-- `draw_track`: draw one track of one net on one layer; with router copper, lay one connection pad to pad through given points, laid first on every route.
+- `draw_track`: draw one track of one net on one layer; with router copper, lay one connection pad to pad through given points, laid first on every route, at its width all along (necked only into a smaller end pad), straight between points on one line, meeting another connection of its net at a shared point in a T; `exact: true` lays it exactly as given (layout.md §5.8.1).
 - `draw_pair`: draw a differential pair along a centre line.
 - `draw_via`: a through via of one net at a spot.
 - `edit_copper`: change drawn tracks and vias in place, keeping their ids.

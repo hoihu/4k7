@@ -375,10 +375,11 @@ as asked; `erase_copper` takes it away.
   `set_copper_mode drawn` drops the list: the routed copper it laid is taken over as the agent's
   own drawn copper (the rest as the helper's).
 - **How it is laid** (`RouteInput.laid`, `layLaid` in router.ts): before anything else in every
-  pass, each stretch from point to point is a search of its own at the connection's width (chosen
-  as for a routed connection, the asked width in place of the net's, with a neck near an end pad
-  too small for it, §5.7; failing that, the widest both end pads take, `widened` where it fits),
-  held to its layer where one is given (no vias), the router's choice where not.
+  pass, each stretch from point to point at the connection's width (the asked width, else the
+  net's, else the power or signal width), held to its layer where one is given (no vias), the
+  router's choice where not. A stretch whose two ends lie on one line at 0, 45 or 90° (two
+  points, or a pad's centre and a point: a stub straight out of the pad) is that straight line
+  where the track fits along it; otherwise, or where it does not fit, it is a search of its own.
   A point's layer starts at that point, with a via there. The stretches ignore the history costs
   and use the free style, so the connection lies the same way in every pass. `commit` lays the
   whole path with the points as pins: a run ends at each and the next begins, so the
@@ -398,9 +399,9 @@ as asked; `erase_copper` takes it away.
   is and the clearance needed. For a stretch that finds no way, the place is the first point
   where the track does not fit along the probe's way (§5.9: other nets' tracks and vias
   passable) or, with none, along the straight line; for a pad with no way out, along its escape.
-  This is only said: what is laid does not change. Laid at a narrower width than asked (the
-  width does not fit, the widest both pads take does), it is laid and says so (`laid, but laid
-  0.25 mm wide, not 0.8 mm: …`). A pass that leaves fewer connections open wins; of two that leave as
+  This is only said: what is laid does not change. (Until 2026-12-11 one whose width did not fit
+  was laid at the widest width both pads take, all along, and said so; it is not laid now, see
+  §5.8.1.) A pass that leaves fewer connections open wins; of two that leave as
   many, the one that lays more of them. With copper kept from the routing before, one that finds
   no way lets go of the kept net it names as in the way (routed again round it, the rest kept,
   once, as for an open connection, §5.5); failing that, or with no net named, the router routes
@@ -415,6 +416,69 @@ The guide: route first and look, then lay only the few connections that matter (
 loop, the high-current path, a sensitive trace), with only the points where the way matters.
 
 Nothing changes for a board without such connections: the bench boards route to the same copper.
+
+#### 5.8.1 One width, straight lines, junctions laid once (2026-12-11)
+
+Found on spiral2's VBUS: J2.3 → Q1.1 and J2.13 → J2.3 laid at 1.2 mm through points on one line
+(J2 a USB-C receptacle: VBUS on two 0.6 mm pads among 0.3 mm signal pads at 0.5 mm pitch, the
+locating pegs' NPTH holes beside them; Q1 an SOIC-8 MOSFET). The router took the points as
+suggestions. The two connections share a point, but each was laid on its own: two parallel 1.2 mm
+runs 0.5 mm apart (y = 140.6 and 140.1) that merged into a lumpy blob, both going down to J2.3.
+The trunk dipped 0.2 mm off the line and jogged 0.2 mm beside J2.3: copper of GND kept from the
+routing before stood on the line, and the search went round it. The width changed along the way:
+the neck zone (§5.7, 2.4 mm at 1.2 mm) let the track go narrow anywhere near a pad, and one that did
+not fit at its width was laid narrow all along. Hand-drawn instead, the 0.6 mm stubs drew
+`DRC.CLEARANCE` against the NPTH holes' keep-out, though their copper lay on the pads. Now:
+
+- **One width.** A laid connection keeps its width all along. It narrows only into an end pad
+  smaller than the track, only in the stretch that starts or ends on that pad (a stretch between
+  two points has no neck zone), only within 1.5 times the width of the pad's edge (a
+  fine-pitch connector's neighbours keep their escapes, §5.1, so the stub out of a USB-C VBUS pad
+  needs about 1.3 times), and only as narrow as the clearance needs: the neck is as wide as the
+  pad (a width class of the pad's size, 0.05 mm below, `routegrid.ts`). Where it would have to
+  narrow anywhere else it is not laid (`DRC.TRACK_NOT_LAID` says what is in the way), never laid
+  narrow all along.
+- **Straight lines.** As above: the straight line between two points on one, where it fits. Kept
+  copper of another net on that line (not locked) is let go: `laidWants` names its nets,
+  `routeNets` routes them again round the line, and of two passes alike, the one with fewer lines
+  bent round kept copper wins. Only where the line does not fit for anything else does a search
+  find another way.
+- **Junctions laid once.** Points of two connections of a net within half the wider track's
+  width of each other are one point (`snapLaid`, the earlier connection's). A connection whose
+  point lies on copper laid before for its net, as wide as it, that joins its other pad ends there
+  (a T: the stretch to that pad is laid already); one whose point lies on such copper joining its
+  first pad starts there. Its last stretch may end on such copper rather than on the pad (a thin
+  branch to a pad already reached meets the trunk where it is nearest). Then, as a last step in
+  every pass, `trimOverlaps` (geom.ts) takes out of the pass's own tracks every stretch that runs
+  along a track of the net on its layer at least as wide (an equally wide one: the later gives
+  way); kept, locked and drawn tracks stay as they are.
+- **Exact** (`draw_track exact: true`, `LaidTrack.exact`): the polyline from pad centre through
+  the points to pad centre as given (any angle, off the grid), narrowed only into a small end pad
+  as above, the rest of the board routed round it. Checked exactly against everything laid before
+  it (pads, holes, tracks, vias, the edge, cut-outs, keep-outs, plane layers) but the escapes
+  kept for other pads (what it walls off stays open and says so): where it does not keep the
+  clearance, it is not laid, naming the first point and what is in the way. One exact path no
+  longer needs the whole board in drawn copper.
+- **Copper on its own pad.** `DRC.CLEARANCE` judges a track's copper that lies wholly on a pad of
+  its net as that pad (`offPads` in drc.ts; the router already lets a track lie anywhere on its
+  own pad): a footprint whose pad stands in a hole's keep-out is the footprint's, not the track's.
+  The current check counts a piece as short (up to 1 mm, not counted) by its length off its net's
+  pads.
+
+On spiral2, VBUS laid through (57.6, 139.6) and (40.4, 139.6) from J2.3 to Q1.1 and through
+(62.4, 139.6) and (57.6, 139.6) from J2.13 to J2.3, and a 0.4 mm branch from C78.1 to J2.3: one
+straight 1.2 mm trunk from x = 62.4 to 40.4, a single T where J2.3's 0.6 mm stub meets it, the
+stubs 1.06 and 1.36 mm past their pads' edges, the branch a T onto the trunk, a 0.65 mm neck
+into Q1.1; no copper laid twice. Before, through the same points: a jog to x = 57.8 beside J2.3,
+the second connection laid down to J2.3 again beside the first, 0.5 mm necks, and three findings
+on VBUS (`DRC.NECK` on the C78 and R25 branches, `DRC.TRACK_CURRENT` on two necks carrying 2 and
+3 A). Now one: `DRC.NECK` on R25's 0.25 mm sense branch, laid thin on purpose on a 1.2 mm net. Through the points the user gave first, on y = 140.8, the trunk from J2.3 is
+straight (GND let go), but between J2.3 and J2.13 that line runs over the escapes of the six
+signal pads (0.11 mm short of the clearance), so the second connection goes round at y = 140.4 and
+ends on the trunk at the shared point. The six `bench/board.ts` boards have no laid connections:
+they route as before (the same connections, vias and open count), but `trimOverlaps` takes out
+copper the router laid twice on four of them (3.5, 0.8, 1.7 and 0.4 mm of track on the 2-layer
+boards of 1, 2, 3 clusters and the 4-layer one of 2).
 
 ### 5.9 Locked copper
 
@@ -1075,7 +1139,7 @@ via* unless `add_vias drop` asks for more: the user did not want those flagged).
 
 | Code | When | Severity | Fix hints |
 |---|---|---|---|
-| `DRC.CURRENT_UNVERIFIED` | Track pieces of a net narrower than its `max_current` needs on their layer: one finding per net, listing how many, how long, the narrowest, the width needed per layer and the worst rise. Not counted: a piece inside its own pour on its layer, a piece up to 1 mm long (a neck into a pad, held by its ends) | error when the worst piece is over twice its capacity, else warning | drawn: `edit_copper` with the width needed (one per width); router copper: `set_net track_mm` (and "make room and route again; do not lower the net's width", as `DRC.NECK`) |
+| `DRC.CURRENT_UNVERIFIED` | Track pieces of a net narrower than its `max_current` needs on their layer: one finding per net, listing how many, how long, the narrowest, the width needed per layer and the worst rise. Not counted: a piece inside its own pour on its layer, a piece up to 1 mm long off its net's pads (a neck into a pad, held by its ends) | error when the worst piece is over twice its capacity, else warning | drawn: `edit_copper` with the width needed (one per width); router copper: `set_net track_mm` (and "make room and route again; do not lower the net's width", as `DRC.NECK`) |
 | `DRC.VIA_CURRENT` | A via group that is a cut (above) and carries less than `max_current` | error over twice, else warning | `add_vias kind: "tie"` at the group's centre with the net's amps |
 | `DRC.CURRENT_UNKNOWN` | A power net with copper and no `max_current`, once per net | info | none: the kernel cannot guess the number; the agent sets it |
 
@@ -1136,7 +1200,13 @@ current twice; where a stated load names the same pad, the stated load wins (a d
 own pad changes nothing). The sources are inferred, never asked (`power.ts`, the power walk that
 `powerChecks` uses too, moved out of `checks.ts`): a net's `pwr_out` pins, a connector's pins on an
 external net, and the far pin of an inductor, ferrite bead, fuse or diode whose other end is nearer
-the supply (not a resistor: that is a divider or a pull-up more often than a rail). With exactly one
+the supply (not a resistor: that is a divider or a pull-up more often than a rail). A rail the walk
+does not reach that an inductor feeds from a regulator's switch node (a net on an IC's pin named SW,
+LX or PH, whatever its type) has that inductor as its source (2026-12-11, spiral2: its buck's SW pin
+is a plain output, so the walk from VBUS stopped at the buck, +5V had no source and fell back to
+`bound`, and every decoupling stub, divider and sense pin on it was "unverified" at 3 A); the walk
+goes on from the rail, never back into the switch node (a catch diode from SW to GND would make GND
+a "rail"). With exactly one
 source (one part: its pads joined), the net's copper graph above becomes a resistor network: each
 track piece between the points where something meets it at w·t/(ρ·L) (ρ = 1.72e-8 Ω·m, t the
 layer's copper), each via's barrel (π · drill · 25 µm, the board's thickness long), pads and each

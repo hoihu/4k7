@@ -13,12 +13,13 @@
  * routed to the last connection matters more than tidy tracks or few vias. The best pass wins.
  */
 import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
-import { neckReach, r3, segDist, segmentsOf } from './geom.ts';
+import { offPads } from './drc.ts';
+import { neckReach, polyLength, r3, reversePts, segDist, segmentsOf, segSegDist, trimOverlaps } from './geom.ts';
 import { Heap } from './heap.ts';
 import { keptCopper, type KeptCopper } from './keep.ts';
 import { routeLines } from './pairroute.ts';
 import { passDrops } from './routedrops.ts';
-import { type Conn, CORRIDOR, EDGE, G, HISTORY_STEP, inArea, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
+import { type Conn, CORRIDOR, cutPts, EDGE, G, HISTORY_STEP, inArea, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
 import { passPours } from './routepours.ts';
 import { passSearch } from './routesearch.ts';
 import { passTracks } from './routetracks.ts';
@@ -127,10 +128,11 @@ export interface RouteInput {
    * every pass: pad `from` to pad `to` (indices into all parts' pads in order) through `points`, at
    * `width` (else the net's), on `layer` from the start and on a point's layer from that point (a
    * via there); no layer: the router's choice. Copper no rip-up clears. One that finds no way is
-   * not laid (RouteResult.laid says why) and its connection is routed as any other. With drawn
-   * copper, only those of the nets asked for (`only`).
+   * not laid (RouteResult.laid says why) and its connection is routed as any other. `exact`: the
+   * polyline through the points as given, not a way found between them. With drawn copper, only
+   * those of the nets asked for (`only`).
    */
-  laid?: { id: string; netId: string; from: number; to: number; width?: number; layer?: CopperLayer; points: { x: number; y: number; layer?: CopperLayer }[] }[];
+  laid?: { id: string; netId: string; from: number; to: number; width?: number; layer?: CopperLayer; exact?: boolean; points: { x: number; y: number; layer?: CopperLayer }[] }[];
   /** Stop routing after this many milliseconds; what is left is reported unrouted. Default 90 s. */
   budgetMs?: number;
   /** Called while routing: the copper laid so far in the current pass, a few times a second. */
@@ -220,8 +222,12 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   // drawn copper: only the connections asked for are routed (see RouteInput.drawn)
   const scope = input.drawn ? new Set(input.drawn.only?.nets ?? []) : null;
   const inScope = (c: Conn) => !scope || scope.has(c.netId);
-  // the connections the agent laid, of the nets routed here
-  const laid = (input.laid ?? []).filter((t) => !scope || scope.has(t.netId));
+  // the connections the agent laid, of the nets routed here, their points that (nearly) meet one
+  // of a connection of the net laid before made one (a junction laid once, layout.md §5.8)
+  const laid = snapLaid(
+    (input.laid ?? []).filter((t) => !scope || scope.has(t.netId)),
+    (t) => t.width ?? input.netWidths?.[t.netId] ?? (input.powerNets.has(t.netId) ? input.rules.powerTrack : input.rules.track),
+  );
   const planeOnly = conns.filter((c) => (dedicated.has(c.netId) || viaArea(c)) && inScope(c));
   const throughPlane = new Set(planeOnly);
   const pairs: Conn[] = (input.drawn?.only?.pairs ?? []).map(([a, b]) => ({ netId: a.netId!, a: pads.indexOf(a), b: pads.indexOf(b), len: Math.hypot(a.x - b.x, a.y - b.y) }));
@@ -263,7 +269,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   const drawn = input.drawn ? keptCopper(input, input.drawn, true) : null;
   const keptNow = (): KeptCopper | null => joinKept(joinKept(locked, keep && keeping ? { ...keep, pieces: keep.pieces.filter((pc) => !letGo.has(pc.netId)) } : null), drawn);
   // before the first pass the best there is: nothing routed
-  input.onBest?.(result({ tracks: [], vias: [], zones: [], failed: [...order, ...planeOnly], roots: Int32Array.from(pads, (_, i) => i), timedOut: false, blockage: new Map(), reused: undefined, laid: [] }, 0));
+  input.onBest?.(result({ tracks: [], vias: [], zones: [], failed: [...order, ...planeOnly], roots: Int32Array.from(pads, (_, i) => i), timedOut: false, blockage: new Map(), reused: undefined, laid: [], laidWants: new Set() }, 0));
   for (let pass = 0; pass < passes; pass++) {
     const bestOpen = best ? best.failed.length : null;
     const progress = input.onProgress ? (tracks: Track[], vias: Via[], done: number) => input.onProgress!({ pass: pass + 1, tracks, vias, connections: conns.length, done, bestOpen, elapsedMs: now() - t0, grid: style === GRID }) : undefined;
@@ -275,13 +281,24 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     // (a connection laid is not worth others it leaves open: one laid round copper the passes
     // before kept, routed from scratch, could cost several, layout.md §5.8)
     const missing = (x: { laid: LaidStatus[] }) => x.laid.filter((t) => !t.laid).length;
-    const improved = !best || r.failed.length < best.failed.length || (r.failed.length === best.failed.length && (missing(r) < missing(best) || (missing(r) === missing(best) && pourOpen(r) < pourOpen(best))));
+    // (and then, fewer of their straight lines bent round kept copper, see laidWants)
+    const bent = (x: { laidWants: Set<string> }) => x.laidWants.size;
+    const improved = !best || r.failed.length < best.failed.length || (r.failed.length === best.failed.length && (missing(r) < missing(best) || (missing(r) === missing(best) && (bent(r) < bent(best) || (bent(r) === bent(best) && pourOpen(r) < pourOpen(best))))));
     if (improved) {
       best = r;
       if (r.failed.length) input.onBest?.(result(r, ran));
     }
     // the kept nets in the way of an open connection or of a connection the agent laid that found no way
     const inWay = keeping ? new Set([...r.failed.flatMap((c) => r.blockage.get(c)?.blockedBy ?? []), ...r.laid.flatMap((t) => (!t.laid && t.blockedBy ? [t.blockedBy] : []))].filter((n) => keptNets.has(n) && !letGo.has(n))) : new Set<string>();
+    // kept copper on the straight line between two of the agent's points: those nets are routed
+    // again round the line, rather than the line bent round them (the agent's way wins over copper
+    // the router laid before)
+    const wanted = keeping && !r.timedOut ? [...r.laidWants].filter((n) => keptNets.has(n) && !letGo.has(n)) : [];
+    if (wanted.length) {
+      for (const n of wanted) letGo.add(n);
+      stale = 0;
+      continue;
+    }
     if (keeping && missing(r) && !r.timedOut) {
       // a connection the agent laid that found no way round the kept copper: the kept nets in its
       // way are routed again round it, once; failing that, the board is routed from scratch
@@ -453,6 +470,37 @@ function connections(pads: BoardPad[]): Conn[] {
   return out;
 }
 
+/**
+ * The agent's connections, a point of one that (nearly) meets a point of a connection of its net
+ * laid before it (within half the wider track's width) moved onto that point: the two meet at one
+ * junction, and the stretch they share is laid once (layLaid ends the later one there).
+ */
+function snapLaid(list: NonNullable<RouteInput['laid']>, width: (t: NonNullable<RouteInput['laid']>[number]) => number): NonNullable<RouteInput['laid']> {
+  const out: NonNullable<RouteInput['laid']> = [];
+  for (const t of list) {
+    const before = out.filter((o) => o.netId === t.netId && o.points.length);
+    if (!before.length) {
+      out.push(t);
+      continue;
+    }
+    const w = width(t);
+    const points = t.points.map((p) => {
+      let best: { x: number; y: number } | null = null;
+      let bd = Infinity;
+      for (const o of before) {
+        const r = Math.max(w, width(o)) / 2;
+        for (const q of o.points) {
+          const d = Math.hypot(q.x - p.x, q.y - p.y);
+          if (d <= r + 1e-9 && d < bd) [best, bd] = [q, d];
+        }
+      }
+      return best && bd > 0 ? { ...p, x: best.x, y: best.y } : p;
+    });
+    out.push({ ...t, points });
+  }
+  return out;
+}
+
 function routeOnce(
   input: RouteInput,
   pads: BoardPad[],
@@ -475,7 +523,7 @@ function routeOnce(
   const lay = passTracks(grid, finder);
   const pouring = passPours(grid);
   const dropper = passDrops(grid, finder, lay, pouring);
-  const { rules, layers, layerIdx, W, H, N, L, netNum, numOf, padNet, padCells, widths, trackClass, padDist, maps, viaAt, viaNear, VIA_SPACING, stampVia, fixedMap, keptTracks, keptVias, escapes, ownCopper, escapeOf, offCentre, find, groupCells, union, tracks, vias, failed } = grid;
+  const { rules, layers, layerIdx, W, H, N, L, netNum, numOf, padNet, padCells, widths, trackClass, padDist, stampSeg, copperCells, addVia, maps, viaAt, viaNear, VIA_SPACING, stampVia, fixedMap, keptTracks, keptVias, escapes, ownCopper, escapeOf, offCentre, find, groupCells, union, tracks, vias, failed } = grid;
   const { clock, cost, from, goal, seenAt, DX, DY, STEP, neck, freeNeck, classAt, viaBlocked, viaFreeFor, deepestCells, search, corridor, widen } = finder;
   const { commit, reserved, clearOf, padAt } = lay;
   const { zones, planes, region, planeShape } = pouring;
@@ -483,31 +531,52 @@ function routeOnce(
   let epoch = 0;
   let timedOut = false;
   /*
-   * The connections the agent laid (RouteInput.laid), before anything else: each stretch from
-   * point to point a search of its own (the same way every pass: no history costs, the free
-   * style), held to its layer where one is given, the whole laid by commit turning at the points.
-   * One that finds no way is not laid, and its connection is routed as any other. What is laid is
-   * there in every pass and no rip-up clears it, but it is not in fixedMap (as the locked copper):
-   * the probe names its net where it is in the way, not a pad or the edge.
+   * The connections the agent laid (RouteInput.laid), before anything else, each the same way in
+   * every pass (no history costs, the free style), held to its layer where one is given:
+   *   - a stretch between two points on one line at 0, 45 or 90° (or straight out of a pad to a
+   *     point) is that straight line where the track fits there; else a search of its own. Kept
+   *     copper of other nets on that line is let go (laidWants, routeNets), not gone round;
+   *   - the track keeps its width all along and narrows only into an end pad too small for it,
+   *     within 1.5 times its width of the pad's edge, as wide as the pad; where it would have to narrow
+   *     anywhere else it is not laid;
+   *   - a point on copper laid before for its net (as wide as it) that joins one of its pads: the
+   *     stretch to that pad is laid already, so it starts or ends there (a T), and its last
+   *     stretch may end on such copper rather than on the pad;
+   *   - exact: the polyline as given, necked into small pads the same way.
+   * The whole is laid by commit turning at the points. One that finds no way is not laid, and its
+   * connection is routed as any other. What is laid is there in every pass and no rip-up clears
+   * it, but it is not in fixedMap (as the locked copper): the probe names its net where it is in
+   * the way, not a pad or the edge. See docs/design/layout.md §5.8.
    */
   const laidStatus: LaidStatus[] = [];
+  /** The nets of kept copper on a straight line between two of the agent's points (routeNets lets go of them). */
+  const laidWants = new Set<string>();
+  /** The copper laid for the agent's connections in this pass: state → a pad it joins (its group, by find) and its width. */
+  const laidOn = new Map<number, { pad: number; w: number }>();
+  /** The tracks before this pass's own (kept, drawn, drop stubs): the final pass trims only what comes after. */
+  const ownFrom = tracks.length;
   if (laidAsked.length && fixedMap.length) for (const t of laidAsked) laidStatus.push(layLaid(t));
-  /** The neck zone for width class k: round the pads of both ends' copper (of pads ea and eb) that cannot take it. */
-  function necksFor(k: number, ea: number, eb: number) {
+  /**
+   * The neck zone for width class k: round the pads of both ends' copper (of pads ea and eb) that
+   * cannot take it, neckReach from their edge. `laid` (a connection the agent laid): round the
+   * `pads` given only, `reach` from their edge, and the neck as wide as the pad, not wider.
+   */
+  function necksFor(k: number, ea: number, eb: number, laid?: { reach: number; pads: number[] }) {
     neck.run = 0;
     const w = widths[k]!;
     if (w <= rules.track) return;
-    const reach = neckReach(w);
+    const reach = laid ? laid.reach : neckReach(w);
     const r = ++neck.no;
     const ra = find(ea);
     const rb = find(eb);
     pads.forEach((p, idx) => {
       const root = find(idx);
-      if (root !== ra && root !== rb) return;
+      if (laid ? !laid.pads.includes(idx) : root !== ra && root !== rb) return;
       const size = Math.min(p.w, p.h);
       if (size >= w * 0.9) return;
       // the widest width below this one that the pad takes (never below the signal width)
-      const nk = widths.reduce((best, x, i) => (i !== 2 && x < w && size >= x * 0.9 && x > widths[best]! ? i : best), 0);
+      const takes = (x: number) => (laid ? size >= x - 1e-6 : size >= x * 0.9);
+      const nk = widths.reduce((best, x, i) => (i !== 2 && x < w && x > widths[best]! && takes(x) ? i : best), 0);
       const d = padDist(p);
       for (let j = Math.max(0, Math.floor((p.y - p.h / 2 - reach) / G)); j <= Math.min(H - 1, Math.ceil((p.y + p.h / 2 + reach) / G)); j++) {
         for (let i = Math.max(0, Math.floor((p.x - p.w / 2 - reach) / G)); i <= Math.min(W - 1, Math.ceil((p.x + p.w / 2 + reach) / G)); i++) {
@@ -632,17 +701,174 @@ function routeOnce(
       }
       return null;
     };
-    // the width: as for a routed connection (routeConn), the one asked for in place of the net's:
-    // that width with a neck near a pad too small for it; failing that, the widest both end pads
-    // take, all along (widened again where it fits once laid, commit)
-    const takes = (w: number) => Math.min(pa.w, pa.h) >= w * 0.9 && Math.min(pb.w, pb.h) >= w * 0.9;
-    const fitting = (w: number) => widths.reduce((best, x, i) => (i !== 2 && x <= w && takes(x) && x > widths[best]! ? i : best), 0);
+    // the width: the one asked for, else the net's, else the power or signal width, all along but
+    // for a neck into an end pad too small for it (within 1.5 times the width of that pad's edge,
+    // as wide as the pad: routegrid.ts adds that width class). Where the track would have to narrow
+    // anywhere else it is not laid: it never goes narrower silently.
     const own = t.width ?? input.netWidths?.[t.netId];
-    const chosen = own ? trackClass(own) : input.powerNets.has(t.netId) ? 1 : 0;
-    const narrow = own ? (own <= rules.track || takes(own) ? trackClass(own) : fitting(own)) : input.powerNets.has(t.netId) && takes(rules.powerTrack) ? 1 : 0;
-    const layAt = (k: number): LaidStatus => {
-      const w = widths[k]!;
-      const free = freeNeck(net, k);
+    const k = own ? trackClass(own) : input.powerNets.has(t.netId) ? 1 : 0;
+    const w = widths[k]!;
+    const on = (l: number | null) => (l === null ? '' : ` on ${layers[l]}`);
+    const allLayers = layers.map((_, l) => l);
+    /** The neck class into pad p for this width: the widest the pad takes (never below the signal width), with what fits narrower after it. */
+    const neckClasses = (p: BoardPad) => {
+      const size = Math.min(p.w, p.h);
+      return widths
+        .map((x, i) => [x, i] as const)
+        .filter(([x, i]) => i !== 2 && x < w && (size >= x - 1e-6 || i === 0))
+        .sort((p1, p2) => p2[0] - p1[0])
+        .map(([, i]) => i);
+    };
+    const small = (p: BoardPad) => w > rules.track && Math.min(p.w, p.h) < w * 0.9;
+    /** Copper laid before for this net, at least this wide, joining pad `idx`'s group: its state at (x, y) on one of the layers ls, or -1. */
+    const laidAt = (idx: number, x: number, y: number, ls: number[]) => {
+      const c = Math.round(y / G) * W + Math.round(x / G);
+      const root = find(idx);
+      for (const l of ls) {
+        const there = laidOn.get(l * N + c);
+        if (there && find(there.pad) === root && there.w >= w - 1e-6) return l * N + c;
+      }
+      return -1;
+    };
+    /** Lay the copper of tracks t0… and vias v0… as this connection's, joining its pads. */
+    const done = (t0: number, v0: number, copper: number[]): LaidStatus => {
+      for (let q = t0; q < tracks.length; q++) {
+        const tr = tracks[q]!;
+        tr.laid = t.id;
+        for (const st of copperCells(layerIdx.get(tr.layer)!, tr.pts, tr.width)) {
+          const had = laidOn.get(st);
+          if (!had || had.w < tr.width) laidOn.set(st, { pad: a, w: tr.width });
+        }
+      }
+      for (let q = v0; q < vias.length; q++) vias[q]!.laid = t.id;
+      union(a, b);
+      groupCells.get(find(a))!.push(...copper);
+      return { id: t.id, laid: true };
+    };
+    /*
+     * Exact: the polyline from pad a's centre through the points to pad b's centre, as given, on
+     * the layer asked for (else the SMD pad's, else F.Cu), a point's layer from that point on (a
+     * via there). Only a neck into an end pad too small for the width: from the pad on to where
+     * the full width keeps its clearance and stays off the pad, within the width of its edge, as
+     * wide as clearance lets it. It keeps the clearances from everything laid before (but for the
+     * ways out kept for other pads: what it walls off stays open and says so).
+     */
+    const layExact = (): LaidStatus => {
+      const padLayer = (p: BoardPad) => (p.drill ? undefined : layerIdx.get(p.layers[0]!));
+      const first = t.layer ? layerIdx.get(t.layer) : (padLayer(pa) ?? layerIdx.get('F.Cu') ?? 0);
+      if (first === undefined) return fail(`the board has no ${t.layer}`, pa.x, pa.y);
+      let l: number = first;
+      if (!pa.drill && !pa.layers.includes(layers[l]!)) return fail(`${label(a)} is not on ${layers[l]}`, pa.x, pa.y);
+      const runs: { l: number; pts: number[] }[] = [{ l, pts: [pa.x, pa.y] }];
+      const turns: [number, number][] = [];
+      for (const p of t.points) {
+        runs.at(-1)!.pts.push(p.x, p.y);
+        const next: number | undefined = p.layer ? layerIdx.get(p.layer) : l;
+        if (next === undefined) return fail(`the board has no ${p.layer}`, p.x, p.y);
+        if (next !== l) {
+          turns.push([p.x, p.y]);
+          runs.push({ l: next, pts: [p.x, p.y] });
+          l = next;
+        }
+      }
+      runs.at(-1)!.pts.push(pb.x, pb.y);
+      if (!pb.drill && !pb.layers.includes(layers[l]!)) return fail(`${label(b)} is not on ${layers[l]}`, pb.x, pb.y);
+      /** The first point along a piece where it does not keep its clearance, and why. */
+      const blockedOn = (ll: number, pts: number[], width: number) => {
+        for (const [ax, ay, bx, by] of segmentsOf(pts)) {
+          const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.05));
+          for (let q = 0; q <= n; q++) {
+            const [x, y] = [ax + ((bx - ax) * q) / n, ay + ((by - ay) * q) / n];
+            const why = inWayAt(x, y, width, [ll]);
+            if (why) return { x, y, why };
+          }
+        }
+        return null;
+      };
+      /**
+       * Whether a piece keeps its clearance: exactly from copper, pads and holes (but where it lies
+       * wholly on an end pad: that is the pad's copper, as the DRC sees it), and off the edge,
+       * cut-outs, keep-outs and plane layers (the grid).
+       */
+      const ends = [pa, pb].filter((p) => p.shape !== 'round' && (p.drill || p.layers.includes(layers[l]!) || p.layers.includes(layers[first]!)));
+      const clear = (ll: number, pts: number[], width: number) => {
+        const off = segmentsOf(pts).flatMap(([ax, ay, bx, by]) => offPads(ax, ay, bx, by, width / 2, ends));
+        if (off.length && !clearOf(net, ll, width, off, false)) return false;
+        const kk = trackClass(width);
+        const m = maps[kk < 0 ? 0 : kk]![ll]!;
+        for (const [ax, ay, bx, by] of segmentsOf(pts)) {
+          const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (G / 2)));
+          for (let q = 0; q <= n; q++) {
+            const c = Math.round((ay + ((by - ay) * q) / n) / G) * W + Math.round((ax + ((bx - ax) * q) / n) / G);
+            if (m[c] === EDGE) return false;
+          }
+        }
+        return true;
+      };
+      // a neck into a small end pad: the length along the run from the pad, and its width
+      const neckInto = (p: BoardPad, ll: number, pts: number[]): { len: number; width: number } | LaidStatus => {
+        if (!small(p)) return { len: 0, width: w };
+        const total = polyLength(pts);
+        const d = padDist(p);
+        for (let s = 0; s <= total; s += 0.05) {
+          const [x, y] = cutPts(pts, s, s).slice(0, 2) as [number, number];
+          if (d(x, y) > 1.5 * w + 1e-6) break;
+          if (d(x, y) < w / 2 - 1e-6 || !clear(ll, cutPts(pts, s, Math.min(total, s + w)), w)) continue;
+          for (const nk of neckClasses(p)) if (clear(ll, cutPts(pts, 0, s), widths[nk]!)) return { len: s, width: widths[nk]! };
+          break;
+        }
+        const at = blockedOn(ll, cutPts(pts, 0, Math.min(total, w + Math.max(p.w, p.h))), w);
+        return fail(`no room for a ${w} mm track out of ${label(pads.indexOf(p))} within ${r2(1.5 * w)} mm of its edge, nor for a neck${at ? `: at (${r2(at.x)}, ${r2(at.y)}) on ${layers[ll]}, ${at.why}` : ''}`, at?.x ?? p.x, at?.y ?? p.y);
+      };
+      const pieces: { l: number; pts: number[]; width: number }[] = [];
+      for (const [ri, run] of runs.entries()) {
+        const total = polyLength(run.pts);
+        const na = ri === 0 ? neckInto(pa, run.l, run.pts) : { len: 0, width: w };
+        if ('id' in na) return na;
+        const nb = ri === runs.length - 1 ? neckInto(pb, run.l, reversePts(run.pts)) : { len: 0, width: w };
+        if ('id' in nb) return nb;
+        if (na.len + nb.len >= total - 1e-6) {
+          // necks meet: all of it narrow, the narrower of the two
+          pieces.push({ l: run.l, pts: run.pts, width: Math.min(na.width, nb.width) });
+          continue;
+        }
+        if (na.len > 0) pieces.push({ l: run.l, pts: cutPts(run.pts, 0, na.len), width: na.width });
+        pieces.push({ l: run.l, pts: cutPts(run.pts, na.len, total - nb.len), width: w });
+        if (nb.len > 0) pieces.push({ l: run.l, pts: cutPts(run.pts, total - nb.len, total), width: nb.width });
+      }
+      for (const pc of pieces) {
+        if (clear(pc.l, pc.pts, pc.width)) continue;
+        const at = blockedOn(pc.l, pc.pts, pc.width);
+        return fail(`not laid as given: ${at ? `at (${r2(at.x)}, ${r2(at.y)}) on ${layers[pc.l]}, ${at.why}` : `a ${pc.width} mm track${on(pc.l)} does not keep its clearance there`}`, at?.x ?? pa.x, at?.y ?? pa.y);
+      }
+      for (const [x, y] of turns) {
+        const why = inWayAt(x, y, rules.viaPad, allLayers, true);
+        if (why) return fail(`no room for a via at (${r2(x)}, ${r2(y)}): ${why}`, x, y);
+      }
+      const [t0, v0] = [tracks.length, vias.length];
+      const copper: number[] = [];
+      for (const pc of pieces) {
+        const pts = pc.pts.map(r3);
+        tracks.push({ netId: t.netId, layer: layers[pc.l]!, width: pc.width, pts });
+        for (const [ax, ay, bx, by] of segmentsOf(pts)) stampSeg(pc.l, net, ax, ay, bx, by, pc.width);
+        copper.push(...copperCells(pc.l, pts, pc.width));
+      }
+      for (const [x, y] of turns) {
+        addVia(t.netId, net, x, y);
+        const c = Math.round(y / G) * W + Math.round(x / G);
+        for (const ll of allLayers) copper.push(ll * N + c);
+      }
+      return done(t0, v0, copper);
+    };
+    const layWay = (): LaidStatus => {
+      // the neck zone, round the end pads the stretch at hand starts or ends on (none between two
+      // points: there it never narrows)
+      let free = freeNeck(net, k);
+      const zone = (ends: number[]) => {
+        necksFor(k, a, b, { reach: 1.5 * w, pads: ends });
+        free = freeNeck(net, k);
+      };
+      zone([a]);
       const escapeOk = (st: number) => {
         const idx = escapeOf.get(st);
         const w = widths[classAt(net, k, st)]!;
@@ -651,7 +877,6 @@ function routeOnce(
         const p = pads[idx]!;
         return clearOf(net, e.l, w, [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]]);
       };
-      const on = (l: number | null) => (l === null ? '' : ` on ${layers[l]}`);
       let cur: number | null = null;
       if (t.layer) {
         const l = layerIdx.get(t.layer);
@@ -666,32 +891,106 @@ function routeOnce(
         const why = e ? [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]].map(([ax, ay, bx, by]) => inWayAt((ax! + bx!) / 2, (ay! + by!) / 2, w, [e.l], false, true) || inWayAt(bx!, by!, w, [e.l], false, true)).find((x) => x) : '';
         return fail(`${label(idx)} has no way out${on(cur)} for a ${w} mm track${why ? `: ${why}` : ''}`, p.x, p.y);
       };
-      let starts = padCells[a]!.filter((st) => onCur(st) && escapeOk(st));
+      // the layer in effect arriving at each point and leaving it
+      const arrive: (number | null)[] = [];
+      const leave: (number | null)[] = [];
+      {
+        let l = cur;
+        for (const p of t.points) {
+          arrive.push(l);
+          if (p.layer) {
+            const n = layerIdx.get(p.layer);
+            if (n === undefined) return fail(`the board has no ${p.layer}`, p.x, p.y);
+            l = n;
+          }
+          leave.push(l);
+        }
+      }
+      const lsOf = (l: number | null) => (l === null ? allLayers : [l]);
+      // the last point on copper laid before that joins pad a: it starts there (the way to it is
+      // laid already); the first after it on such copper joining pad b: it ends there (a T)
+      let i0 = -1;
+      let startAt = -1;
+      t.points.forEach((p, i) => {
+        const st = laidAt(a, p.x, p.y, lsOf(leave[i]!));
+        if (st >= 0) [i0, startAt] = [i, st];
+      });
+      let j1 = -1;
+      for (let j = i0 + 1; j < t.points.length && j1 < 0; j++) if (laidAt(b, t.points[j]!.x, t.points[j]!.y, lsOf(arrive[j]!)) >= 0) j1 = j;
+      if (i0 >= 0) cur = leave[i0]!;
+      let starts = i0 >= 0 ? [startAt] : padCells[a]!.filter((st) => onCur(st) && escapeOk(st));
       if (!starts.length) return noWayOut(a, pa);
       const full: number[] = [];
       const pins = new Set<number>();
-      let from = label(a);
-      let fromAt = [pa.x, pa.y] as [number, number];
-      for (const stop of [...t.points.map((p) => ({ ...p, pad: false })), { x: pb.x, y: pb.y, layer: undefined, pad: true }]) {
+      let from = i0 >= 0 ? `(${r2(t.points[i0]!.x)}, ${r2(t.points[i0]!.y)})` : label(a);
+      let fromAt = (i0 >= 0 ? [t.points[i0]!.x, t.points[i0]!.y] : [pa.x, pa.y]) as [number, number];
+      /** A pad's centre grid point on the layer the stretch is on (known), if it is one of the pad's own. */
+      const centreOf = (idx: number, l: number | null) => {
+        const p = pads[idx]!;
+        const ll = l ?? (p.drill ? null : (layerIdx.get(p.layers[0]!) ?? null));
+        if (ll === null) return -1;
+        const st = ll * N + Math.round(p.y / G) * W + Math.round(p.x / G);
+        return padCells[idx]!.includes(st) ? st : -1;
+      };
+      /** The states of the straight line from state s0 to grid point c1 on its layer: null if not at 0, 45 or 90°; blocked if the track does not fit along it. */
+      const straight = (s0: number, c1: number) => {
+        const l = Math.floor(s0 / N);
+        const c0 = s0 % N;
+        const [x0, y0, x1, y1] = [c0 % W, Math.floor(c0 / W), c1 % W, Math.floor(c1 / W)];
+        const [dx, dy] = [x1 - x0, y1 - y0];
+        if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return null;
+        const n = Math.max(Math.abs(dx), Math.abs(dy));
+        const cells: number[] = [s0];
+        let blocked = false;
+        for (let q = 1; q <= n; q++) {
+          const c = (y0 + Math.sign(dy) * q) * W + x0 + Math.sign(dx) * q;
+          if (!free(l, c)) blocked = true;
+          cells.push(l * N + c);
+        }
+        return { cells, blocked, l, from: [x0 * G, y0 * G] as const, to: [x1 * G, y1 * G] as const };
+      };
+      /** The nets of kept copper (not locked) on the straight line, within the clearance of a track this wide. */
+      const keptOn = (l: number, [ax, ay]: readonly [number, number], [bx, by]: readonly [number, number]) => {
+        const out = new Set<string>();
+        for (const tr of keptTracks) {
+          if (tr.locked || tr.netId === t.netId || tr.layer !== layers[l]) continue;
+          for (const [cx, cy, dx, dy] of segmentsOf(tr.pts)) if (segSegDist(ax, ay, bx, by, cx, cy, dx, dy) < rules.clearance + (w + tr.width) / 2 - 1e-3) out.add(tr.netId);
+        }
+        for (const v of keptVias) if (!v.locked && v.netId !== t.netId && segDist(ax, ay, bx, by)(v.x, v.y) < rules.clearance + (w + v.pad) / 2 - 1e-3) out.add(v.netId);
+        return out;
+      };
+      const stops = [
+        ...t.points.slice(i0 + 1, j1 >= 0 ? j1 + 1 : undefined).map((p, q) => ({ ...p, pad: false, join: j1 >= 0 && q === j1 - i0 - 1 })),
+        ...(j1 >= 0 ? [] : [{ x: pb.x, y: pb.y, layer: undefined, pad: true, join: false }]),
+      ];
+      let fromPad = i0 < 0;
+      for (const stop of stops) {
         const here = stop.pad ? label(b) : `(${r2(stop.x)}, ${r2(stop.y)})`;
+        zone([...(fromPad ? [a] : []), ...(stop.pad ? [b] : [])]);
         epoch++;
         const stamp = epoch;
         let goals: number[];
         let accept: ((st: number) => boolean) | undefined;
         if (stop.pad) {
-          goals = padCells[b]!.filter((st) => onCur(st) && escapeOk(st));
-          if (!goals.length) return noWayOut(b, pb);
+          const onPad = padCells[b]!.filter((st) => onCur(st) && escapeOk(st));
+          // (or copper laid before that joins pad b, as wide as this track: it ends where it meets it)
+          const root = find(b);
+          const joins = [...laidOn].filter(([st, x]) => x.w >= w - 1e-6 && find(x.pad) === root && onCur(st) && free(Math.floor(st / N), st % N)).map(([st]) => st);
+          if (!onPad.length && !joins.length) return noWayOut(b, pb);
           // (as for a routed connection: on the pad's centre line where the track fits there)
           const fits = (st: number) => free(Math.floor(st / N), st % N);
           const centred = (st: number) => fits(st) && !offCentre(net, classAt(net, k, st), st);
-          const deepest = new Set(deepestCells(goals));
-          accept = goals.some(centred) ? centred : goals.some(fits) ? fits : (st: number) => deepest.has(st);
+          const deepest = new Set(deepestCells(onPad));
+          const padOk = onPad.some(centred) ? centred : onPad.some(fits) ? fits : (st: number) => deepest.has(st);
+          const joined = new Set(joins);
+          accept = (st: number) => joined.has(st) || padOk(st);
+          goals = [...onPad, ...joins];
         } else {
           const i = Math.round(stop.x / G);
           const j = Math.round(stop.y / G);
           if (i < 0 || j < 0 || i >= W || j >= H) return fail(`${here} is off the board`, stop.x, stop.y);
           const c = j * W + i;
-          const ls = cur === null ? layers.map((_, l) => l) : [cur];
+          const ls = cur === null ? allLayers : [cur];
           goals = ls.filter((l) => free(l, c)).map((l) => l * N + c);
           if (!goals.length) {
             const v = maps[k]![ls[0]!]![c]!;
@@ -703,19 +1002,27 @@ function routeOnce(
         }
         for (const st of goals) goal[st] = stamp;
         const isGoal = (st: number) => goal[st] === stamp;
-        let [gx0, gy0, gx1, gy1] = [Infinity, Infinity, -Infinity, -Infinity];
-        for (const st of goals) {
-          const x = (st % N) % W;
-          const y = Math.floor((st % N) / W);
-          [gx0, gy0, gx1, gy1] = [Math.min(gx0, x), Math.min(gy0, y), Math.max(gx1, x), Math.max(gy1, y)];
-        }
-        const target = { x0: gx0, y0: gy0, x1: gx1, y1: gy1 };
-        const steady = { style: FREE, oneLayer: cur !== null };
-        const way = corridor(net, k, starts, goals, stamp);
         let path: number[] | null = null;
-        if (way) {
-          for (const r of [CORRIDOR, 3 * CORRIDOR]) if (!path) path = search(net, k, starts, isGoal, target, accept, widen(way, r), false, Infinity, steady);
-          path ??= search(net, k, starts, isGoal, target, accept, 0, true, Infinity, steady);
+        // the straight line where the stretch lies on one and the track fits all along it
+        const s0 = fromPad ? centreOf(a, cur) : starts.length === 1 ? starts[0]! : -1;
+        const c1 = stop.pad ? Math.round(pb.y / G) * W + Math.round(pb.x / G) : Math.round(stop.y / G) * W + Math.round(stop.x / G);
+        const line = s0 >= 0 ? straight(s0, c1) : null;
+        if (line && !line.blocked && isGoal(line.cells.at(-1)!) && (!accept || accept(line.cells.at(-1)!))) path = line.cells;
+        else if (line?.blocked) for (const n of keptOn(line.l, line.from, line.to)) laidWants.add(n);
+        if (!path) {
+          let [gx0, gy0, gx1, gy1] = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const st of goals) {
+            const x = (st % N) % W;
+            const y = Math.floor((st % N) / W);
+            [gx0, gy0, gx1, gy1] = [Math.min(gx0, x), Math.min(gy0, y), Math.max(gx1, x), Math.max(gy1, y)];
+          }
+          const target = { x0: gx0, y0: gy0, x1: gx1, y1: gy1 };
+          const steady = { style: FREE, oneLayer: cur !== null };
+          const way = corridor(net, k, starts, goals, stamp);
+          if (way) {
+            for (const r of [CORRIDOR, 3 * CORRIDOR]) if (!path) path = search(net, k, starts, isGoal, target, accept, widen(way, r), false, Infinity, steady);
+            path ??= search(net, k, starts, isGoal, target, accept, 0, true, Infinity, steady);
+          }
         }
         if (!path) {
           const [fx, fy] = fromAt;
@@ -724,19 +1031,19 @@ function routeOnce(
           return fail(`no way for a ${w} mm track from ${from} to ${here}${on(cur)}: at (${r2(block.x)}, ${r2(block.y)}) on ${layers[block.l]}, ${block.why}`, block.x, block.y);
         }
         full.push(...(full.length && full.at(-1) === path[0] ? path.slice(1) : path));
-        if (stop.pad) break;
+        if (stop.pad || stop.join) break;
         // a point: the track turns there as it is; a layer given goes on from there (a via)
         const end = path.at(-1)!;
         const c = end % N;
         pins.add(c);
         starts = [end];
+        fromPad = false;
         if (stop.layer) {
-          const next = layerIdx.get(stop.layer);
-          if (next === undefined) return fail(`the board has no ${stop.layer}`, stop.x, stop.y);
+          const next = layerIdx.get(stop.layer)!;
           if (next !== Math.floor(end / N)) {
             if (!viaFreeFor(net)(c) || !free(next, c)) {
               const [cx, cy] = [(c % W) * G, Math.floor(c / W) * G];
-              const why = viaFreeFor(net)(c) ? inWayAt(cx, cy, w, [next]) : inWayAt(cx, cy, rules.viaPad, layers.map((_, l) => l), true);
+              const why = viaFreeFor(net)(c) ? inWayAt(cx, cy, w, [next]) : inWayAt(cx, cy, rules.viaPad, allLayers, true);
               return fail(`no room for a via at ${here}${why ? `: ${why}` : ''}`, stop.x, stop.y);
             }
             starts = [next * N + c];
@@ -747,27 +1054,21 @@ function routeOnce(
         from = here;
         fromAt = [stop.x, stop.y];
       }
+      // (commit narrows where the stretches did: round the end pads it starts or ends on)
+      const [sa, sb] = [padCells[a]!.includes(full[0]!) ? a : -1, padCells[b]!.includes(full.at(-1)!) ? b : -1];
+      zone([sa, sb].filter((x) => x >= 0));
       const [t0, v0] = [tracks.length, vias.length];
-      const copper = commit(t.netId, net, k, full, padCells[a]!.includes(full[0]!) ? a : -1, padCells[b]!.includes(full.at(-1)!) ? b : -1, false, pins, own);
-      for (let q = t0; q < tracks.length; q++) tracks[q]!.laid = t.id;
-      for (let q = v0; q < vias.length; q++) vias[q]!.laid = t.id;
-      union(a, b);
-      groupCells.get(find(a))!.push(...copper);
-      return { id: t.id, laid: true };
+      const copper = commit(t.netId, net, k, full, sa, sb, false, pins, own);
+      return done(t0, v0, copper);
     };
-    const lay = (k: number, necked: boolean): LaidStatus => {
-      if (necked) necksFor(k, a, b);
-      try {
-        return layAt(k);
-      } finally {
-        neck.run = 0;
-      }
-    };
-    const first = lay(chosen, true);
-    if (first.laid || narrow === chosen) return first;
-    const done = lay(narrow, false);
-    // laid narrower than asked: still laid, and says why the width asked did not fit
-    return done.laid ? { ...done, why: `laid ${widths[narrow]} mm wide, not ${widths[chosen]} mm: ${first.why}`, ...(first.at ? { at: first.at } : {}) } : done;
+    if (t.exact) return layExact();
+    // the neck zone (zone): round the end pads too small for the width, within one and a half times
+    // the width of their edge (a fine-pitch connector's neighbours keep their ways out)
+    try {
+      return layWay();
+    } finally {
+      neck.run = 0;
+    }
   }
   /*
    * Fan-out first: pads on a net with a dedicated inner plane drop onto it before the signals are
@@ -1069,7 +1370,8 @@ function routeOnce(
   const reusedTracks = keptTracks.filter((t) => !t.locked).length;
   const reusedVias = keptVias.filter((v) => !v.locked).length;
   const reused = kept && (reusedTracks || reusedVias || !input.locked) ? { tracks: reusedTracks, vias: reusedVias } : undefined;
-  return { tracks, vias, failed, roots, zones, timedOut, blockage, reused, laid: laidStatus };
+  // copper laid twice (a stretch along another track of the net at least as wide): once
+  return { tracks: trimOverlaps(tracks, ownFrom), vias, failed, roots, zones, timedOut, blockage, reused, laid: laidStatus, laidWants };
 
   /**
    * Each open connection, again with the other nets' tracks and vias passable at a price (pads,

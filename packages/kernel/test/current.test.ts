@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getBuiltinPart } from '@4k7/parts';
 import { trackCurrentFor, trackRiseFor, trackWidthFor, type BoardView, type Diagnostic } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { buckTransaction } from './fixtures.ts';
@@ -339,6 +340,29 @@ describe('loads and the split (set_net loads)', () => {
     expect(net(k).why).toMatch(/source/);
     expect(track(k, 't2')).toMatchObject({ basis: 'bound', status: 'unverified' });
     expect(find(k.board(), 'DRC.CURRENT_UNVERIFIED')).toHaveLength(1);
+  });
+
+  it("an inductor from a regulator's switch node is the rail's source, also when its SW pin is a plain output the walk from the supply does not pass", () => {
+    // TPS54331 with PH an output, not pwr_out (as many cards have a buck's SW pin): +12V does not
+    // reach SW, and before, +3V3 had no source and fell back to bound
+    const k = new Kernel();
+    const d = k.committedDesign();
+    const card = structuredClone(getBuiltinPart('ti:TPS54331DR')!);
+    card.pins = card.pins.map((p) => (p.name === 'PH' ? { ...p, type: 'out' as const } : p));
+    d.parts[card.id] = card;
+    k.load(d);
+    k.transact(buckTransaction());
+    k.accept();
+    ok(k, [
+      { op: 'set_copper_mode', mode: 'drawn', keep: false },
+      { op: 'draw_track', from: 'L1.2', to: 'C2.1', width_mm: 1 },
+      { op: 'draw_track', from: 'C2.1', to: 'R1.1', width_mm: 0.25 },
+      { op: 'set_net', net: '+3V3', loads: [{ pin: 'C2.1', amps: 1.8 }, { pin: 'R1.1', amps: 0.001 }] },
+    ]);
+    expect(net(k)).toMatchObject({ basis: 'split', status: 'ok' });
+    expect(net(k).why).toBeUndefined();
+    expect(track(k, 't2')).toMatchObject({ basis: 'split', status: 'ok' });
+    expect(find(k.board(), 'DRC.CURRENT_UNVERIFIED')).toEqual([]);
   });
 
   it('loads that place less than max_current: the rest is reported, and copper the rest could flow through is not ok', () => {
