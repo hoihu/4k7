@@ -1,11 +1,11 @@
 /// <reference lib="webworker" />
 /**
- * Runs a transaction that asks the route helper (drawn copper: route nets / from, to) on a copy of
- * the working design, so the kernel worker stays responsive while it searches (up to half a
- * minute). It reports the copper laid so far a few times a second, the best result of the route op
- * running (what a stop keeps) and each route op's result; the main thread then applies the
- * transaction in the kernel with those results, which lays the same copper without routing again.
- * One transaction per worker; a stop ends the worker.
+ * Runs a transaction that asks the route helper (drawn copper: route nets / from, to, or a move
+ * whose broken copper is laid again) on a copy of the working design, so the kernel worker stays
+ * responsive while it searches (up to half a minute). It reports the copper laid so far a few
+ * times a second, the best result of the route op running (what a stop keeps) and each route op's
+ * result; the main thread then applies the transaction in the kernel with those results, which lays
+ * the same copper without routing again. One transaction per worker; a stop ends the worker.
  */
 import { Kernel } from '@4k7/kernel';
 import type { Design, RouteHelperResult } from '@4k7/schema';

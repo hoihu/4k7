@@ -182,7 +182,8 @@ describe('drawn copper follows the parts', () => {
     const t0 = trackOf(k.board(), 't1').pts;
     const u1 = part(b0, 'U1');
     const r = ok(k, [{ op: 'place', ref: 'U1', x_mm: u1.x + 1, y_mm: u1.y }]);
-    expect(r.results[0]!.effect).toMatch(/drawn copper followed U1: 1 track\(s\) moved with it; check: clear$/);
+    // (U1 and its small parts moved 1 mm into C2, which stays: the effect names the overlap)
+    expect(r.results[0]!.effect).toMatch(/drawn copper followed U1: 1 track\(s\) moved with it; placement: error DRC\.COURTYARD_OVERLAP: .*; check: clear$/);
     const b = k.board();
     const followers = b0.parts.filter((p) => p.follows === 'U1').map((p) => p.refdes);
     expect(followers).toContain('C3');
@@ -375,7 +376,8 @@ describe('joints survive a move', () => {
     ok(k, [{ op: 'route' }]);
     const t = k.board().drawn!.tracks.find((x) => x.pts.length >= 4 && Math.hypot(x.pts[2]! - x.pts[0]!, x.pts[3]! - x.pts[1]!) > 2)!;
     const [mx, my] = [(t.pts[0]! + t.pts[2]!) / 2, (t.pts[1]! + t.pts[3]!) / 2];
-    const r = ok(k, [{ op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '1k' } }, { op: 'place', ref: 'R9', x_mm: mx, y_mm: my }]);
+    // (the helper's copper would be laid again round the part: relay.test.ts)
+    const r = ok(k, [{ op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '1k' } }, { op: 'place', ref: 'R9', x_mm: mx, y_mm: my, reroute: false }]);
     expect(r.results[1]!.effect).toMatch(/; check: \d+ error\(s\)/);
   });
 });

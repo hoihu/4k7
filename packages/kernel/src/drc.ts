@@ -60,9 +60,10 @@ export function viaRuleDrc(b: BoardView, board: string, several = false): Diagno
 
 /**
  * Clearance between the copper of different nets on each layer. `focus`: only findings that
- * involve these drawn tracks and vias (by id), e.g. what an op just drew.
+ * involve these drawn tracks and vias (by id), e.g. what an op just drew. `every`: a finding for
+ * every two pieces too close, not one per pair of nets at a spot (to know each piece that is in one).
  */
-export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
+export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Diagnostic[] {
   const items: CopperItem[] = [];
   for (const p of b.parts) {
     for (const pad of p.pads) {
@@ -143,7 +144,7 @@ export function copperDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     const nets = [A.net, B.net].sort().join('|');
     const at = centre(A.shape);
     const key = `${nets}@${Math.round(at.x)},${Math.round(at.y)}`;
-    if (seen.has(key)) continue;
+    if (!every && seen.has(key)) continue;
     seen.add(key);
     out.push({
       code: gap <= 0 ? 'DRC.SHORT' : 'DRC.CLEARANCE',

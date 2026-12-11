@@ -1393,9 +1393,14 @@ function placedLabel(p: BoardPart): string {
   return `${p.by ?? 'user'}${p.intent.anchor ? ` (relative to ${p.intent.anchor})` : ''}`;
 }
 
-/** Who a part belongs with, for the agent: "U1.12" (declared with attach), "U1.12 (guessed)", "none" (declared). */
+/**
+ * Who a part belongs with, for the agent: "U1.12" (declared with attach), "U1.12 (guessed)", "none"
+ * (declared). The placer's guess only where it has an effect: a part placed automatically goes with
+ * the part it guessed when that moves; one that was placed or locked stays where it was put, so a
+ * guess for it would only mislead (48 placed LEDs listed as belonging to the transistor on their rail).
+ */
 function belongsLabel(p: BoardPart): { belongs_to?: string } {
-  if (p.follows) return { belongs_to: `${p.follows}${p.followsPin ? `.${p.followsPin}` : ''}${p.belongsDeclared ? '' : ' (guessed)'}` };
+  if (p.follows && (p.belongsDeclared || (!p.locked && !p.intent))) return { belongs_to: `${p.follows}${p.followsPin ? `.${p.followsPin}` : ''}${p.belongsDeclared ? '' : ' (guessed)'}` };
   return p.belongsDeclared ? { belongs_to: 'none' } : {};
 }
 
@@ -1560,7 +1565,20 @@ export function diagnosticsAnswer(list: Diagnostic[], filter: DiagnosticsFilter 
 }
 
 /** Compact board description for agents (design_query get_board). `drc`: which DRC findings to list (drcList). */
-export function boardSummary(b: BoardView, routed = true, drc?: DrcFilter) {
+export function boardSummary(b: BoardView, routed?: boolean, drc?: DrcFilter): ReturnType<typeof boardFacts>;
+export function boardSummary(b: BoardView, routed: boolean, drc: DrcFilter | undefined, brief: boolean | undefined): ReturnType<typeof boardFacts> | ReturnType<typeof briefFacts>;
+export function boardSummary(b: BoardView, routed = true, drc?: DrcFilter, brief = false) {
+  const all = boardFacts(b, routed, drc);
+  return brief ? briefFacts(all) : all;
+}
+
+/** get_board brief: only what a check after an edit reads, the findings and the routing. */
+function briefFacts(all: ReturnType<typeof boardFacts>) {
+  const { outline_mm, layers, drc, routing, placement_measures } = all;
+  return { outline_mm, layers, drc, ...('drc_found' in all ? { drc_found: all.drc_found } : {}), routing, placement_measures, brief: 'only the DRC findings and the routing: get_board without brief lists the parts, planes, stack-up and the rest' };
+}
+
+function boardFacts(b: BoardView, routed: boolean, drc?: DrcFilter) {
   return {
     outline_mm: b.outline,
     layers: b.layers.length,

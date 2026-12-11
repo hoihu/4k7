@@ -152,8 +152,22 @@ export function tokenCost(t: TokenCount, fallbackModel: string): number {
   return costUsd(t.model ?? fallbackModel, { input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite });
 }
 
+/**
+ * The next frame, for a picture of what was just drawn. A browser gives a hidden tab no frames, and
+ * a tool call that waited for one stood until the agent's call timed out (a board picture, 60 s):
+ * so a short while at most (the DOM is up to date after tick() either way).
+ */
+const nextFrame = () =>
+  new Promise<void>((done) => {
+    const timer = setTimeout(done, 250);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      done();
+    });
+  });
+
 /** An op of a transaction, as far as the route helper's worker needs to know it (see transactEdit). */
-type RouteAsk = { op?: string; nets?: string[]; from?: string; to?: string; fresh?: boolean };
+type RouteAsk = { op?: string; nets?: string[]; from?: string; to?: string; fresh?: boolean; rect?: unknown; parts?: string[] };
 
 /**
  * An enclosure render: its report, the facts it was measured against, and the board those are of
@@ -1145,7 +1159,7 @@ class AppState {
         // routed in the board worker, so the kernel stays responsive
         const b = await this.routedBoard();
         if (!b) return fail('query · get_board', 'The board could not be computed.');
-        return { content: JSON.stringify(boardSummary(b, true, q.data.drc)), isError: false, label: 'query · get_board', detail: `${b.stats.routed}/${b.stats.nets} nets routed` };
+        return { content: JSON.stringify(boardSummary(b, true, q.data.drc, q.data.brief)), isError: false, label: 'query · get_board', detail: `${b.stats.routed}/${b.stats.nets} nets routed` };
       }
       case 'sourcing':
         return sourcingTool(input, { stock: (boards, h) => this.sourcing.checkStock(boards, h), cost: (boards, h) => this.sourcing.checkCost(boards, h), values: (boards, h) => this.sourcing.checkValues(boards, h) }, this.sourcing.house);
@@ -1219,7 +1233,7 @@ class AppState {
           await tick();
           frame = sheets[i]!.pages.find((p) => p.number === args.page)!.rect;
         }
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        await nextFrame();
         const img = await renderSchematicPng(args.width, frame);
         const shown = sheets[this.sheet];
         return {
@@ -1263,7 +1277,7 @@ class AppState {
         const b = await this.routedBoard();
         if (!b) return fail('board image', 'The board could not be computed.');
         await tick();
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        await nextFrame();
         const m = Math.max(b.outline.w, b.outline.h) * 0.04 + 1;
         const region = args.region ? { x: Math.min(args.region[0], args.region[2]), y: Math.min(args.region[1], args.region[3]), w: Math.abs(args.region[2] - args.region[0]), h: Math.abs(args.region[3] - args.region[1]) } : null;
         if (region && (region.w < 0.5 || region.h < 0.5)) return fail('board image', 'The region is too small: give x0, y0, x1, y1 in mm at least 0.5 mm apart.');
@@ -1273,7 +1287,7 @@ class AppState {
         if (args.overlay) {
           this.overlayForce = args.overlay;
           await tick();
-          await new Promise((r) => requestAnimationFrame(() => r(null)));
+          await nextFrame();
         }
         try {
           const img = await renderBoardPng(args.width, frame);
@@ -1400,12 +1414,18 @@ class AppState {
    * A transaction for the kernel. One that asks the route helper on drawn copper (route nets /
    * from, to) searches in a worker first, so the kernel stays responsive and the user sees the
    * copper fill in and may stop it; the kernel then applies the transaction with what the helper
-   * found (the same copper, without routing again). Everything else goes straight to the kernel.
+   * found (the same copper, without routing again). So does one that turns out to need the helper:
+   * a move that breaks copper the helper laid, which is then laid again (the kernel refuses it with
+   * HELPER_NEEDED instead of searching itself). Everything else goes straight to the kernel.
    */
   private async transactEdit(tx: unknown, by?: 'user'): Promise<TransactionResult> {
     const ops = (tx as { ops?: RouteAsk[] })?.ops;
     const sources = await this.readSources(tx);
-    if (!Array.isArray(ops) || !ops.some((o) => o?.op === 'route')) return this.kernel.transact(tx, by, undefined, undefined, sources);
+    if (!Array.isArray(ops)) return this.kernel.transact(tx, by, undefined, undefined, sources);
+    if (!ops.some((o) => o?.op === 'route')) {
+      const r = await this.kernel.transact(tx, by, undefined, undefined, sources, true);
+      if (r.rejection?.code !== 'HELPER_NEEDED') return r;
+    }
     // one at a time (the agent may send two at once): each starts from the design the one before left
     const run = this.helperQueue.then(() => this.transactHelped(tx, by, ops, sources));
     this.helperQueue = run.catch(() => {});
@@ -1440,14 +1460,16 @@ class AppState {
   }
 
   private async transactHelped(tx: unknown, by: 'user' | undefined, ops: RouteAsk[], sources?: ImportSources): Promise<TransactionResult> {
-    const what = ops.filter((o) => o?.op === 'route').map((o) => (o.nets?.length ? o.nets.join(', ') : o.from ? `${o.from} → ${o.to}` : 'every open connection') + (o.fresh ? ', its own copper again' : '')).join('; ');
+    const what = ops.filter((o) => o?.op === 'route').map((o) => (o.nets?.length ? o.nets.join(', ') : o.from ? `${o.from} → ${o.to}` : o.fresh && (o.rect || o.parts?.length) ? (o.parts?.length ? `at ${o.parts.join(', ')}` : 'in the area') : 'every open connection') + (o.fresh ? ', its own copper again' : '')).join('; ') || 'the copper the move broke';
     // the results are laid only on the working copy they were found for; changed meanwhile (a drag,
     // an undo), the helper searches again on it, a few times, then the kernel routes itself
     for (let attempt = 0; attempt < 3; attempt++) {
       const { design, rev } = await this.kernel.draftSnapshot();
       const drawn = !!design.board?.drawn || Object.values(design.boards ?? {}).some((e) => e.settings?.drawn);
       if (!drawn && !ops.some((o) => o?.op === 'set_copper_mode')) return this.kernel.transact(tx, by, undefined, undefined, sources);
-      const run = await this.runHelper(design, tx, by ?? 'agent', ops.flatMap((o, i) => (o?.op === 'route' ? [i] : [])), what);
+      // (the copper a move broke is laid again as two more route steps per board, after the last op)
+      const after = Array.from({ length: 2 * (1 + Object.keys(design.boards ?? {}).length) }, (_, k) => ops.length + k);
+      const run = await this.runHelper(design, tx, by ?? 'agent', [...ops.flatMap((o, i) => (o?.op === 'route' ? [i] : [])), ...after], what);
       if (!run) return this.kernel.transact(tx, by, undefined, undefined, sources);
       const r = await this.kernel.transact(tx, by, run.results, rev, sources);
       if (r.rejection?.code !== 'STALE') return r;
