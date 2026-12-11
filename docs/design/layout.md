@@ -142,6 +142,15 @@ pours last). What changed:
   it left about 0.06 mm of copper round the hole held by four spokes (the file check's ring). Planes
   kept from 0.7.0 or earlier lose those rings and spokes when the board is built (`solidVias`, as
   `capsuleCuts` does), without routing again; other nets' cuts stay.
+- **Dead islands cut whole** (2026-12-10). The fill is worked out on the 0.1 mm grid, whose cells keep
+  `margin` (0.075 mm) further from other copper than the exact shape (`ZoneShape`) does, so the exact
+  shape reaches past an island's cells into the band round it. A dead island (pour copper that touches
+  nothing of its net, `Zone.removed`) was cut as rows of its cells grown by one cell, which left that
+  band behind: 0.07 mm strips beside a row of pads, specks along a diagonal track, up to 0.15 mm at
+  0.1 mm rules, in the drawing and in the Gerbers. Now every cell of the clearance nearer to a dead
+  island than to the kept fill (up to 1 mm, a tie kept) is cut with it (`deadIslandCuts`), so the cut's
+  edge lies inside the other copper's clearance. Planes kept from 0.7.0 or earlier have their row cuts
+  read back and cut again when the board is built (`regrowDeadCuts`), without routing again.
 - **Why it is open.** Each open connection says what blocks it (`RouteBlockage`): the nets whose
   copper lies across its way and where it first meets them, `enclosed` if no way exists even with all
   copper gone (pads or the edge close the pad off), or `plane` if a pad found no room for its via
