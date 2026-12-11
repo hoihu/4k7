@@ -351,6 +351,10 @@ widened: it is one track at one width all along, the net's where its pads take i
 narrower one they take (`dropClass`), so a 0603 pad on a 1 mm ground drops at the power width, not
 in a signal-width neck ending in a 1 mm stub as wide as two vias at the via (issue #359). The route
 helper adds no track or via that lies there exactly so already (the rest of a drop an erase left).
+A path that ends on, or changes layer at, a grid point where a via of its net already is (the grid
+knows a via only by its cell) joins that via, even where it lies a few hundredths off the point: a
+placed or thermal via, or a drop via moved onto its pad's centre line (`alignEnd`). Before, `addVia`
+added a second via there, a hole on top of a hole (`DRC.FAB_HOLE_SPACING`, issue #379).
 
 When the width with necks finds no way, a power track is still necked to the signal width all
 along. A net with a set width goes as before: at the widest width both end pads take, widened
