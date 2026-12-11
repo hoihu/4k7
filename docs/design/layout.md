@@ -571,9 +571,11 @@ none of them (nor the anchors and the helper mark) when the board goes back to t
 
 **What the helper cleans up and sizes** (2026-12-11, `routeDrawn` in copperops.ts). Before it
 searches for nets (not for one connection), the helper takes up its own copper left hanging on
-them (`hangingHelper`): a track with an end that meets no copper of its net (a pad or a pour on its
-layer, a via, another track on its layer), a via that joins fewer than two things (one where its
-net has a plane or pour to drop onto), and so on until nothing more hangs. Only copper marked
+them (`hangingHelper`): a track with an end that meets no copper of its net (a pad on its layer, a
+via, another track on its layer; the net's pour on its layer only where the other end meets one of
+those), a via that joins fewer than two things (one where its net has a plane or pour to drop
+onto), and so on until nothing more hangs. A piece that touches nothing but the pour is a leftover
+(issue #361: a ground drop left under an inductor after its part moved away). Only copper marked
 `by: 'helper'`; the agent's own counts as copper to land on and never goes. The effect names what
 went. Found on spiral2: three VBUS tracks erased by id left a fourth as a stub, which the next
 `route nets` routed past. A net of at most four pads with `max_current` and no width of its own
@@ -696,7 +698,8 @@ board's errors with drawn copper; before, copper DRC errors did not block it at 
 `DRC.CLEARANCE`, `DRC.EDGE_CLEARANCE` (now on straight edges too: the router never went near them,
 the agent may), the fab's limits, parts off the board or overlapping, `DRC.UNROUTED` ("not drawn
 yet", unless `propose open_connections` says why). Warnings are soft, the agent's judgement:
-`DRAW.DANGLING` (a track end meeting no copper of its net), `DRAW.ANGLE` (a piece off 45°, the
+`DRAW.DANGLING` (a track end meeting no copper of its net; an end in the net's pour counts as
+joined only where the track's other end meets a pad, via or track of the net), `DRAW.ANGLE` (a piece off 45°, the
 short jog onto a pad aside), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `PLANE.SPLIT_CROSSING`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
 
