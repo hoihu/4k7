@@ -337,7 +337,11 @@ where the full width would reach onto the pad takes the neck width too (the copp
 of the pad). `commit` (`routetracks.ts`) lays the path in runs per layer and width, each
 straightened and checked at its own width; a narrow run meets the wide one on its last grid point
 (the narrow track fits wherever the wide one does), and a stretch of fewer than `NECK_MIN` grid
-steps at the full width between two necks is laid narrow.
+steps at the full width between two necks is laid narrow. A drop to a plane (`routedrops.ts`) is not
+widened: it is one track at one width all along, the net's where its pads take it, else the widest
+narrower one they take (`dropClass`), so a 0603 pad on a 1 mm ground drops at the power width, not
+in a signal-width neck ending in a 1 mm stub as wide as two vias at the via (issue #359). The route
+helper adds no track or via that lies there exactly so already (the rest of a drop an erase left).
 
 When the width with necks finds no way, a power track is still necked to the signal width all
 along. A net with a set width goes as before: at the widest width both end pads take, widened
