@@ -45,6 +45,7 @@ export interface BoardFocus {
 const SPOT_CODES = new Set([
   'DRC.FAB_MASK_WEB',
   'DRC.FAB_HOLE_SPACING',
+  'DRC.HOLE_COPPER',
   'DRC.VIA_IN_PAD',
   'DRC.VIA_IN_PAD_FILL',
   'DRC.THERMAL_SPOKES',
