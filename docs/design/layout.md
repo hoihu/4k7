@@ -343,7 +343,13 @@ neck zone, each with the width it may narrow to there (the widest the pad takes,
 signal width). The search may use a zone point at that width where the full width does not fit,
 at a small cost per step (`NECK_COST`: the full width is preferred wherever it fits); a point
 where the full width would reach onto the pad takes the neck width too (the copper would stick out
-of the pad). `commit` (`routetracks.ts`) lays the path in runs per layer and width, each
+of the pad). A pad in a row of its part's pads of its net (each at most its short side from the
+next, `rowOf`) whose box is as long as the width is no small pad there: the track lands on the row
+at its full width, over the other pads of the row too, wherever that keeps its clearance; it narrows
+only where it does not fit, and on the pad itself where the wide end on its centre would not (the
+last source pin of a SOIC-8 beside its gate pin, `wideAt`). A 2 mm VBUS track into a MOSFET's source
+pins 1-3 came out with a 0.65 mm neck 1.5 mm long into pin 1 (`DRC.TRACK_CURRENT`, issue #377). A
+single small pad necks as before. `commit` (`routetracks.ts`) lays the path in runs per layer and width, each
 straightened and checked at its own width; a narrow run meets the wide one on its last grid point
 (the narrow track fits wherever the wide one does), and a stretch of fewer than `NECK_MIN` grid
 steps at the full width between two necks is laid narrow. A drop to a plane (`routedrops.ts`) is not
