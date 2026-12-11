@@ -1293,7 +1293,7 @@ function routeOnce(
         ? layers.filter((layer, l) => !pieces.some(({ rg }) => rg.l === l) && (tracks.some((t) => t.netId === v.netId && t.layer === layer && segmentsOf(t.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(v.x, v.y) <= t.width / 2 - r0)) || pads.some((p, q) => padNet[q] === net && (p.drill || p.layers.includes(layer)) && onPad(p)))).length
         : 0;
       if (pieces.length + onCopper < 2 || !(onCopper || pieces.some(({ rg, at }) => at === rg.main || rg.touched.has(at)))) continue;
-      stampVia(net, v.x, v.y, v.pad);
+      stampVia(net, v.x, v.y, v.pad, v.drill);
       vias.push(v);
       if (v.group) laid.set(v.group, (laid.get(v.group) ?? 0) + 1);
       // the copper it lies on reaches every layer through it (the planes then join that group)

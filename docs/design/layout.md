@@ -144,6 +144,11 @@ pours last). What changed:
   0.4 / 0.3 vias at 0.1 mm clearance on JLCPCB now cut 0.35 mm round the centre, not 0.3; the default
   0.6 / 0.3 vias at 0.2 mm keep 0.5. The limits enter the copper's key only where they cut more than a
   pad plus the clearance, so other boards keep their copper. Thermal reliefs are unchanged.
+- **Via spots keep the hole's distance** (2026-12-11). Where the fab's distance from a via's hole wall
+  to other copper (as above) reaches past its pad plus the clearance (a 0.45 / 0.3 via at 0.1 mm keeps
+  0.175 mm; 0.25 mm is asked without a profile), the grid's via class keeps a via's spot that far from
+  other nets' tracks, pads and vias, and a via stamped in keeps other copper that far from its hole, per
+  layer (`routegrid.ts stamp`); the route helper with drawn copper alike. `DRC.HOLE_COPPER` checks it.
 - **Vias join their plane solid** (2026-11-30). A plane or pour gives a thermal relief (a ring with
   four spokes, `set_plane_style thermal` and `spoke_mm`) only to its own net's pads; its own vias join
   it solid on every layer, in the raster and the exact shape alike, as KiCad's zone filler does. A via

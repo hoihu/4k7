@@ -3,7 +3,7 @@
  * integers, the clearance maps per width class with everything there from the start stamped in, each
  * pad's cells and escape, what the search's costs are made of, and the copper joined so far.
  */
-import { type BoardPad, type BoardPart, boardPolygon, type CopperLayer, cutoutBounds, cutoutDistance, keepoutDistance, type PlaneStyle, roundPadDist, type Track, type Via } from '@4k7/schema';
+import { type BoardPad, type BoardPart, boardPolygon, type CopperLayer, cutoutBounds, cutoutDistance, holeToCopper, keepoutDistance, type PlaneStyle, roundPadDist, type Track, type Via } from '@4k7/schema';
 import { r3, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { type KeptCopper } from './keep.ts';
 import { type RouteInput } from './router.ts';
@@ -301,10 +301,19 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     if (v === 0) m[i] = net;
     else if (v !== net) m[i] = MULTI;
   };
-  /** Mark cells within `reach(k)` of a shape; dist(x, y) is the distance from a point to it. */
-  const stamp = (l: number, net: number, x0: number, y0: number, x1: number, y1: number, extra: number, dist: (x: number, y: number) => number) => {
+  /*
+   * A via's hole keeps the fab's distance from copper not joined to it (holeToCopper, as the pours do
+   * in routepours.ts and DRC.HOLE_COPPER checks): where that reaches past its pad plus the clearance,
+   * a via's spot (class 2) keeps it from other copper, and other copper from a via's hole.
+   */
+  const holeReach = layers.map((name) => holeToCopper(input.holeCopper, false, name.startsWith('In')));
+  /** Mark cells within `reach(k)` of a shape; dist(x, y) is the distance from a point to it. `drill`: the shape is a via with this hole. */
+  const stamp = (l: number, net: number, x0: number, y0: number, x1: number, y1: number, extra: number, dist: (x: number, y: number) => number, drill = 0) => {
     for (const k of CLASSES) {
-      const reach = rules.clearance + extra + widths[k]! / 2 + G * 0.1;
+      let wall = rules.clearance + extra;
+      if (drill) wall = Math.max(wall, drill / 2 + holeReach[l]!);
+      if (k === 2) wall = Math.max(wall, extra + rules.viaDrill / 2 + holeReach[l]! - widths[2]! / 2);
+      const reach = wall + widths[k]! / 2 + G * 0.1;
       const i0 = Math.max(0, Math.floor((x0 - reach) / G));
       const i1 = Math.min(W - 1, Math.ceil((x1 + reach) / G));
       const j0 = Math.max(0, Math.floor((y0 - reach) / G));
@@ -332,8 +341,8 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
   const viaNear = new Uint8Array(W * H);
   const VIA_SPACING = rules.viaPad + rules.clearance;
   /** A via `size` wide (default the board's): copper on every layer, and no other via too close. */
-  const stampVia = (net: number, x: number, y: number, size = rules.viaPad) => {
-    for (let l = 0; l < L; l++) stamp(l, net, x, y, x, y, size / 2, (px, py) => Math.hypot(px - x, py - y));
+  const stampVia = (net: number, x: number, y: number, size = rules.viaPad, drill = rules.viaDrill) => {
+    for (let l = 0; l < L; l++) stamp(l, net, x, y, x, y, size / 2, (px, py) => Math.hypot(px - x, py - y), drill);
     const ci = Math.min(W - 1, Math.max(0, Math.round(x / G)));
     const cj = Math.min(H - 1, Math.max(0, Math.round(y / G)));
     viaAt[cj * W + ci] = net;
@@ -413,7 +422,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
   }
   pads.forEach((p, i) => stampPad(p, padNet[i]!));
   // the vias placed on purpose that are there from the start (see RouteInput.vias)
-  for (const v of input.vias?.fixed ?? []) stampVia(numOf(v.netId), v.x, v.y, v.pad);
+  for (const v of input.vias?.fixed ?? []) stampVia(numOf(v.netId), v.x, v.y, v.pad, v.drill);
   // and the stubs joining a pad's drop vias to it
   for (const t of input.vias?.stubs ?? []) {
     const l = layerIdx.get(t.layer);
@@ -435,7 +444,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     const l = layerIdx.get(t.layer)!;
     for (let q = 0; q + 3 < t.pts.length; q += 2) stampSeg(l, numOf(t.netId), t.pts[q]!, t.pts[q + 1]!, t.pts[q + 2]!, t.pts[q + 3]!, t.width);
   }
-  for (const v of keptVias) stampVia(numOf(v.netId), v.x, v.y, v.pad);
+  for (const v of keptVias) stampVia(numOf(v.netId), v.x, v.y, v.pad, v.drill);
   // the plane under a line at a set impedance stays whole: under its tracks laid before (drawn or
   // kept), only the plane's net. (On a dedicated plane layer only vias matter: tracks never go there.)
   const planeLayers = new Set((input.planes ?? []).filter((pl) => !OUTER.has(pl.layer)).map((pl) => layerIdx.get(pl.layer)));

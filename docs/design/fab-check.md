@@ -72,8 +72,10 @@ the board's fab profile: `viaRing` and `annularRing` (0.05 mm without one), and 
 (0.25 mm without them). One code for the three ring findings: each is the ring the fab measures falling
 short. Each hole gives one diagnostic per finding with its layers listed and the worst of them measured;
 the entities are the pin's pad (none for a via) and `net:` its net. Warnings, never refused: the model's
-own DRC (`DRC.FAB_VIA_RING`, the clearance) already holds the vias and pads to the profile, and these show
+own DRC (`DRC.FAB_VIA_RING`, the clearance, `DRC.HOLE_COPPER` with the same limits) already holds the vias and pads to the profile, and these show
 what the files make of it.
+`DRC.HOLE_COPPER` goes by the nets, the files by the copper: a via beside a pad of its own net that the
+copper joins only beyond the raster round the hole (JOIN) is `FAB.HOLE_COPPER` alone.
 
 The message is the finding's text after "Production files:", the entities its pads (up to six) and
 `net:` its nets, `at` the spot in the board's coordinates. The findings are held under the board's
