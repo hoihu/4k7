@@ -47,6 +47,60 @@ export interface Conn {
   a: number;
   b: number;
   len: number;
+  /** Off its net's trunk (RouteInput.trunks): laid at the class width, not the net's. */
+  thin?: boolean;
+}
+
+/** The pads (index into the parts' pads) of the nets with a trunk that are their source's or a load's (RouteInput.trunks). */
+export function trunkPads(input: RouteInput): Set<number> {
+  const out = new Set<number>();
+  let i = 0;
+  for (const part of input.parts)
+    for (const pad of part.pads) {
+      const t = pad.netId ? input.trunks?.[pad.netId] : undefined;
+      const k = `${part.componentId}:${pad.number}`;
+      if (t && (t.source.includes(k) || t.loads.includes(k))) out.add(i);
+      i++;
+    }
+  return out;
+}
+
+/**
+ * Marks the connections of a net with a trunk that lie off it as thin. On the net's tree (its
+ * connections), a connection is on the trunk when the pads on each side of it include a source's or
+ * a load's pad: it is on the way between the source and a load. See docs/design/layout.md §14.
+ */
+export function markThin(conns: Conn[], input: RouteInput): void {
+  if (!input.trunks || !Object.keys(input.trunks).length) return;
+  const ends = trunkPads(input);
+  const byNet = new Map<string, Conn[]>();
+  for (const c of conns) if (input.trunks[c.netId]) byNet.set(c.netId, [...(byNet.get(c.netId) ?? []), c]);
+  for (const list of byNet.values()) {
+    const adj = new Map<number, Conn[]>();
+    for (const c of list) for (const p of [c.a, c.b]) adj.set(p, [...(adj.get(p) ?? []), c]);
+    const total = [...adj.keys()].filter((p) => ends.has(p)).length;
+    // the end pads below each pad, from a root (iteratively: a net may have many pads)
+    const root = list[0]!.a;
+    const parent = new Map<number, number>([[root, -1]]);
+    const order: number[] = [];
+    const stack = [root];
+    while (stack.length) {
+      const p = stack.pop()!;
+      order.push(p);
+      for (const c of adj.get(p)!) {
+        const q = c.a === p ? c.b : c.a;
+        if (parent.has(q)) continue;
+        parent.set(q, p);
+        stack.push(q);
+      }
+    }
+    const below = new Map(order.map((p) => [p, ends.has(p) ? 1 : 0]));
+    for (const p of order.reverse()) if (parent.get(p)! >= 0) below.set(parent.get(p)!, below.get(parent.get(p)!)! + below.get(p)!);
+    for (const c of list) {
+      const n = below.get(parent.get(c.b) === c.a ? c.b : c.a) ?? 0;
+      c.thin = !(n > 0 && n < total);
+    }
+  }
 }
 
 /**

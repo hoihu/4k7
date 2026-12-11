@@ -2,7 +2,7 @@
  * One pass of the router, the way down to a plane (router.ts): the sites reserved for a pour's pads
  * before the signals, and the drops (a short track and a via) of what does not reach its plane.
  */
-import { G, inArea, MAX_STUB, now, OUTER, type PassGrid, type Plane, simplify } from './routegrid.ts';
+import { G, inArea, MAX_STUB, now, OUTER, type PassGrid, type Plane, simplify, trunkPads } from './routegrid.ts';
 import { type PassPours } from './routepours.ts';
 import { type PassSearch } from './routesearch.ts';
 import { type PassTracks } from './routetracks.ts';
@@ -33,9 +33,12 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
    * one they take (as routeConn's narrow width); without one of its own, on a power net, the power
    * width where they can take that; else the signal width.
    */
+  const ends = trunkPads(input);
+  const offTrunk = (netId: string, from: number[]) => !!input.trunks?.[netId] && !from.some((idx) => ends.has(idx));
   const dropClass = (netId: string, from: number[]) => {
     const takes = (w: number) => from.every((idx) => Math.min(pads[idx]!.w, pads[idx]!.h) >= w * 0.9);
-    const own = input.netWidths?.[netId];
+    // (a drop from pads off the net's trunk, none its source's or a load's: the class width)
+    const own = offTrunk(netId, from) ? undefined : input.netWidths?.[netId];
     if (own) return own <= rules.track || takes(own) ? trackClass(own) : widths.reduce((best, x, i) => (i !== 2 && x <= own && takes(x) && x > widths[best]! ? i : best), 0);
     return input.powerNets.has(netId) && takes(rules.powerTrack) ? 1 : 0;
   };
@@ -144,7 +147,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
         const [x0, y0, x1, y1] = q.area!;
         const path = search(rg.pnet, k, starts, inPour, { x0: x0 / G, y0: y0 / G, x1: x1 / G, y1: y1 / G }, undefined, 0, false, 2 * MAX_STUB);
         if (!path || path.length > MAX_STUB || path.some((st) => Math.floor(st / N) !== l)) continue;
-        groupCells.get(r)!.push(...commit(pl.netId, rg.pnet, k, path, padAt(r, path[0]!), -1));
+        groupCells.get(r)!.push(...commit(pl.netId, rg.pnet, k, path, padAt(r, path[0]!), -1, false, undefined, offTrunk(pl.netId, groupPads(r)) ? widths[k] : undefined));
         return true;
       }
       return false;
