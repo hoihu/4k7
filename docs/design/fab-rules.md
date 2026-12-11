@@ -32,7 +32,7 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 | `annularRing` | `DRC.FAB_RING` on plated component and mounting holes, (pad − drill) / 2 |
 | `pthDrill`, `npthDrill` | `DRC.FAB_HOLE` |
 | `holeToHole`, `padHoleToHole` | `DRC.FAB_HOLE_SPACING`: wall between holes; the second applies when a component or mounting hole is involved |
-| `holeToCopperInner`, `pthToCopperInner` | not in the DRC yet: `checkHoleClearance` in the files (fab-check.md), a via's / component hole's wall to copper not joined to it on inner layers |
+| `holeToCopperInner`, `pthToCopperInner` | `DRC.HOLE_COPPER` (`fabdrc.ts holeCopperDrc`): a via's / component hole's wall to copper not joined to it on inner layers (tracks, vias and pads of other nets, the planes' exact shapes); one error per hole naming the nearest copper and its layer. 0.25 mm without a profile (`holeToCopper` in `packages/schema/src/fab.ts`), as `checkHoleClearance` holds the files (fab-check.md). The router keeps it for its vias and the tracks round them (layout.md) |
 | `viaHoleToTrack`, `pthHoleToTrack` | the same on the outer layers |
 | `copperToEdge`, `copperToEdgeInner` | the edge-clearance rule floor (the inner value applies to 4-layer boards) |
 | `silkWidth` | `DRC.FAB_SILK` (outline graphics) |

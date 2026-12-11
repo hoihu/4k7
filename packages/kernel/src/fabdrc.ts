@@ -3,11 +3,10 @@
  * cannot guarantee by themselves because it comes from parts, holes, per-net widths or the board
  * size. Placement checks need no routing; copper checks (tracks, vias) run with the route.
  */
-import { fabRuleIssues, MASK_MARGIN } from '@4k7/schema';
-import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via } from '@4k7/schema';
-import { copperName, padGap } from './drc.ts';
-import { idOf, r3 } from './geom.ts';
-import { segSegDist } from './geom.ts';
+import { fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN } from '@4k7/schema';
+import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, ZoneShape } from '@4k7/schema';
+import { copperName, padGap, padShape, shapeGap, type Shape } from './drc.ts';
+import { idOf, r3, segDist, segSegDist } from './geom.ts';
 
 interface Hole {
   x: number;
@@ -21,6 +20,10 @@ interface Hole {
   part?: string;
   /** What the finding names besides the parts: the via's id, or its group's and the part of the pad the group is at. */
   ids?: string[];
+  /** Its net's id (a pad on no net has none), and the pad it is the hole of. */
+  net?: string;
+  pad?: BoardPad;
+  npth?: boolean;
 }
 
 const EPS = 0.001;
@@ -39,7 +42,7 @@ function viaHole(b: BoardView, v: Via, ids?: Map<Via, string>): Hole {
   const group = v.group ? ` of group ${v.group}${pad ? ` (${inPad ? 'in' : 'beside'} ${pad})` : ''}` : '';
   const what = `${id ? `via ${id} (${net})` : `via ${net}`}${group} at ${r3(v.x)}, ${r3(v.y)}`;
   const named = [id ?? v.group, pad?.slice(0, pad.lastIndexOf('.'))].filter((x): x is string => !!x);
-  return { x: v.x, y: v.y, d: v.drill, hx: 0, hy: 0, what, via: true, ...(named.length ? { ids: named } : {}) };
+  return { x: v.x, y: v.y, d: v.drill, hx: 0, hy: 0, what, via: true, net: v.netId, ...(named.length ? { ids: named } : {}) };
 }
 
 function holes(b: BoardView, vias: boolean, ids?: Map<Via, string>): Hole[] {
@@ -48,7 +51,7 @@ function holes(b: BoardView, vias: boolean, ids?: Map<Via, string>): Hole[] {
     for (const q of p.pads) {
       if (!q.drill) continue;
       const [hx, hy] = q.slot ? [(q.slot.w - q.drill) / 2, (q.slot.h - q.drill) / 2] : [0, 0];
-      out.push({ x: q.x, y: q.y, d: q.drill, hx, hy, what: `${p.refdes}.${q.number}`, via: false, part: p.refdes });
+      out.push({ x: q.x, y: q.y, d: q.drill, hx, hy, what: `${p.refdes}.${q.number}`, via: false, part: p.refdes, pad: q, ...(q.netId ? { net: q.netId } : {}), ...(q.npth ? { npth: true } : {}) });
     }
   }
   if (vias) for (const v of b.vias) out.push(viaHole(b, v, ids));
@@ -285,5 +288,162 @@ function filledVias(b: BoardView): Diagnostic[] {
     if (near) why.push(`${mm(Math.max(0, wall(near)))} from the hole of ${near.what} (needs ${mm(f.holeToHole)})`);
     if (why.length) out.push({ code: 'DRC.FAB_VIA_FILL', severity: 'error', message: `${name} is filled and capped, but ${why.join('; ')} (${b.fab!.house}'s limits for filled vias).`, at: { x: v.x, y: v.y }, entities: id ? [id] : [] });
   });
+  return out;
+}
+
+/** A hole as a capsule: its centre line and radius. */
+type Capsule = { ax: number; ay: number; bx: number; by: number; r: number };
+
+/** Whether a point is in a cut of a plane's shape (where its copper is taken out). */
+function inCut(c: ZoneShape['cuts'][number], x: number, y: number): boolean {
+  if (c.k === 'circle') return Math.hypot(x - c.x, y - c.y) <= c.d / 2;
+  if (c.k === 'rect') return x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h;
+  if (c.k === 'poly') return insidePolygon(c.pts, x, y) >= 0;
+  return strokeDist(c.pts, x, y) <= c.w / 2;
+}
+
+function strokeDist(pts: number[], x: number, y: number): number {
+  if (pts.length === 2) return Math.hypot(x - pts[0]!, y - pts[1]!);
+  let d = Infinity;
+  for (let i = 0; i + 3 < pts.length; i += 2) d = Math.min(d, segDist(pts[i]!, pts[i + 1]!, pts[i + 2]!, pts[i + 3]!)(x, y));
+  return d;
+}
+
+const cutBox = (c: ZoneShape['cuts'][number]): [number, number, number, number] => {
+  if (c.k === 'circle') return [c.x - c.d / 2, c.y - c.d / 2, c.x + c.d / 2, c.y + c.d / 2];
+  if (c.k === 'rect') return [c.x, c.y, c.x + c.w, c.y + c.h];
+  const xs = c.pts.filter((_, i) => i % 2 === 0);
+  const ys = c.pts.filter((_, i) => i % 2 === 1);
+  const g = c.k === 'stroke' ? c.w / 2 : 0;
+  return [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g];
+};
+
+/**
+ * How near a plane's copper (its exact shape: the outline, less the cuts, with the spokes drawn
+ * back, as the Gerber writes it) comes to a hole's wall, looked for out to `reach` from it along
+ * rays from the wall every 4°, 5 µm apart; Infinity when nothing is that near.
+ */
+function planeGap(sh: ZoneShape, h: Capsule, reach: number): number {
+  const box: [number, number, number, number] = [Math.min(h.ax, h.bx) - h.r - reach, Math.min(h.ay, h.by) - h.r - reach, Math.max(h.ax, h.bx) + h.r + reach, Math.max(h.ay, h.by) + h.r + reach];
+  const hits = (b: [number, number, number, number]) => b[0] <= box[2] && b[2] >= box[0] && b[1] <= box[3] && b[3] >= box[1];
+  const [x0, y0, x1, y1] = sh.outline;
+  const adds = sh.adds.filter((a) => hits(cutBox({ k: 'stroke', pts: a.pts, w: a.w })));
+  if (!hits([x0, y0, x1, y1]) && !adds.length) return Infinity;
+  const cuts = sh.cuts.filter((c) => hits(cutBox(c)));
+  // (most often one round cut takes the whole reach out)
+  const far = h.r + reach;
+  if (!adds.length && cuts.some((c) => c.k === 'circle' && Math.hypot(h.ax - c.x, h.ay - c.y) + Math.hypot(h.bx - h.ax, h.by - h.ay) + far <= c.d / 2)) return Infinity;
+  const copper = (x: number, y: number) =>
+    adds.some((a) => strokeDist(a.pts, x, y) <= a.w / 2) || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && (!sh.clip || insidePolygon(sh.clip, x, y) > 0) && !cuts.some((c) => inCut(c, x, y)));
+  const wall = segDist(h.ax, h.ay, h.bx, h.by);
+  const len = Math.hypot(h.bx - h.ax, h.by - h.ay);
+  const along = Math.max(1, Math.ceil(len / 0.1));
+  let gap = Infinity;
+  for (let k = 0; k <= (len ? along : 0); k++) {
+    const [cx, cy] = [h.ax + ((h.bx - h.ax) * k) / along, h.ay + ((h.by - h.ay) * k) / along];
+    for (let a = 0; a < 90; a++) {
+      const [nx, ny] = [Math.cos((a * Math.PI) / 45), Math.sin((a * Math.PI) / 45)];
+      for (let s = 0; s <= reach + 1e-9; s += 0.005) {
+        const [x, y] = [cx + nx * (h.r + s), cy + ny * (h.r + s)];
+        if (!copper(x, y)) continue;
+        gap = Math.min(gap, Math.max(0, wall(x, y) - h.r));
+        break;
+      }
+    }
+  }
+  return gap;
+}
+
+/**
+ * Plated holes (vias and component pins) whose wall comes nearer to copper not joined to them than
+ * the fab allows (holeToCopper): tracks, vias and pads of other nets on every layer, and the planes
+ * and pours as they are filled. The fab drills after it etches; a hole that near drifts into the
+ * other copper. The same distances as the production-file check (FAB.HOLE_COPPER), on the design's
+ * own geometry, so the finding shows before the files are made; with no fab profile, 0.25 mm as
+ * there. One finding per hole, at its nearest copper (the layers listed). `ids`: the router's vias
+ * by the ids get_copper lists them with. See docs/design/fab-rules.md.
+ */
+export function holeCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[] {
+  const l = b.fab?.limits;
+  const house = b.fab?.house ?? 'the fab';
+  type Cu = { net: string; shape: Shape; bb: [number, number, number, number]; what: string; pad?: BoardPad; part?: string; id?: string };
+  // other copper by layer, in 2 mm cells
+  const CELL = 2;
+  const cells = new Map<string, Cu[]>();
+  const put = (layer: string, c: Cu) => {
+    for (let i = Math.floor(c.bb[0] / CELL); i <= Math.floor(c.bb[2] / CELL); i++)
+      for (let j = Math.floor(c.bb[1] / CELL); j <= Math.floor(c.bb[3] / CELL); j++) {
+        const k = `${layer}|${i}|${j}`;
+        (cells.get(k) ?? cells.set(k, []).get(k)!).push(c);
+      }
+  };
+  for (const p of b.parts) {
+    for (const q of p.pads) {
+      const net = q.netId ? (b.netNames[q.netId] ?? q.netId) : 'not connected';
+      const c: Cu = { net: q.netId ?? `nc:${p.refdes}.${q.number}`, shape: padShape(q), bb: [q.x - q.w / 2, q.y - q.h / 2, q.x + q.w / 2, q.y + q.h / 2], what: `pad ${p.refdes}.${q.number} (${net})`, pad: q, part: p.refdes };
+      for (const layer of q.drill ? b.layers : q.layers) put(layer, c);
+    }
+  }
+  for (const t of b.tracks) {
+    const r = t.width / 2;
+    for (let i = 0; i + 3 < t.pts.length; i += 2) {
+      const [ax, ay, bx, by] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
+      put(t.layer, { net: t.netId, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}) });
+    }
+  }
+  for (const v of b.vias) {
+    const r = v.pad / 2;
+    const c: Cu = { net: v.netId, shape: { kind: 'seg', ax: v.x, ay: v.y, bx: v.x, by: v.y, r }, bb: [v.x - r, v.y - r, v.x + r, v.y + r], what: copperName(b, 'via', v), ...((idOf(v) ?? ids?.get(v)) ? { id: idOf(v) ?? ids?.get(v) } : {}) };
+    for (const layer of b.layers) put(layer, c);
+  }
+  const out: Diagnostic[] = [];
+  for (const h of holes(b, true, ids)) {
+    if (h.npth) continue;
+    const hole: Capsule = { ax: h.x - h.hx, ay: h.y - h.hy, bx: h.x + h.hx, by: h.y + h.hy, r: h.d / 2 };
+    const holeShape: Shape = { kind: 'seg', ...hole };
+    const found: { layer: CopperLayer; gap: number; need: number; what: string; part?: string; id?: string }[] = [];
+    for (const layer of b.layers) {
+      const need = holeToCopper(l, !h.via, layer.startsWith('In'));
+      const reach = hole.r + need;
+      const [x0, y0, x1, y1] = [Math.min(hole.ax, hole.bx) - reach, Math.min(hole.ay, hole.by) - reach, Math.max(hole.ax, hole.bx) + reach, Math.max(hole.ay, hole.by) + reach];
+      let near: (typeof found)[number] | undefined;
+      const seen = new Set<Cu>();
+      for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++)
+        for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++)
+          for (const c of cells.get(`${layer}|${i}|${j}`) ?? []) {
+            if (seen.has(c) || (h.pad && c.pad === h.pad) || (h.net && c.net === h.net)) continue;
+            seen.add(c);
+            if (c.bb[0] > x1 || c.bb[2] < x0 || c.bb[1] > y1 || c.bb[3] < y0) continue;
+            const gap = Math.max(0, shapeGap(holeShape, c.shape));
+            if (gap < need - EPS && (!near || gap < near.gap)) near = { layer, gap, need, what: c.what, ...(c.part ? { part: c.part } : {}), ...(c.id ? { id: c.id } : {}) };
+          }
+      for (const z of b.zones) {
+        if (z.layer !== layer || z.netId === h.net) continue;
+        const name = b.netNames[z.netId] ?? z.netId;
+        const what = `the ${name} ${b.planes.some((p) => p.netId === z.netId && p.layer === layer) ? 'plane' : 'pour'}`;
+        let gap = Infinity;
+        if (z.shape) gap = planeGap(z.shape, hole, need);
+        else
+          for (let i = 0; i + 3 < z.rects.length; i += 4) {
+            const [x, y, w, hh] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
+            if (x > x1 || x + w < x0 || y > y1 || y + hh < y0) continue;
+            gap = Math.min(gap, Math.max(0, shapeGap(holeShape, { kind: 'rect', x0: x, y0: y, x1: x + w, y1: y + hh })));
+          }
+        if (gap < need - EPS && (!near || gap < near.gap)) near = { layer, gap, need, what };
+      }
+      if (near) found.push(near);
+    }
+    if (!found.length) continue;
+    const worst = found.reduce((a, x) => (x.gap - x.need < a.gap - a.need ? x : a));
+    const on = [...new Set(found.map((x) => x.layer))];
+    const fix = h.via ? ' Move the via, or erase it and let route lay it again (the router keeps that distance).' : ' Move that copper away from the pin.';
+    out.push({
+      code: 'DRC.HOLE_COPPER',
+      severity: 'error',
+      message: `${h.what}: its ${mm(h.d)} hole is ${mm(worst.gap)} from ${worst.what} on ${worst.layer}${on.length > 1 ? ` (too near on ${on.join(', ')})` : ''}; ${house} needs ${mm(worst.need)} from a hole's wall to copper not joined to it.${fix}`,
+      at: { x: r3(h.x), y: r3(h.y) },
+      entities: [...new Set([h.part, ...(h.ids ?? []), worst.part, worst.id].filter((x): x is string => !!x))],
+    });
+  }
   return out;
 }

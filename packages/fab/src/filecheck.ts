@@ -10,7 +10,7 @@
  * a grid of RES (5 µm) round the hole, and sampled along rays out of the hole's wall, one per cell of
  * the wall's length: the ring is the shortest run of copper along a ray, to within one cell.
  */
-import type { FabLimits } from '@4k7/schema';
+import { holeToCopper, type FabLimits } from '@4k7/schema';
 import type { Box, DrillHit, FabSet } from './fabread.ts';
 import { draw, islandsOf, type Grid, type NetDesign } from './netcheck.ts';
 
@@ -139,8 +139,6 @@ export interface ClearanceFinding extends Omit<RingFinding, 'code'> {
   code: 'HOLE_COPPER';
 }
 
-/** The hole-to-copper limit where the profile gives none (mm): KiCad's default. */
-const HOLE_COPPER = 0.25;
 /** How far past the measured reach the raster goes (mm), so a hole's own copper (thermal spokes, its plane) is joined to it there. */
 const JOIN = 0.5;
 
@@ -148,7 +146,7 @@ const JOIN = 0.5;
  * Every plated hole's wall against copper not joined to it, on every copper layer: an inner plane
  * whose antipad is cut round the pad rather than the drill comes this close to the hole. Inner
  * layers are held to `holeToCopperInner` (a via) or `pthToCopperInner` (a hole at a design pad),
- * outer ones to `viaHoleToTrack` / `pthHoleToTrack`; absent, HOLE_COPPER. Copper is the hole's own
+ * outer ones to `viaHoleToTrack` / `pthHoleToTrack`; absent, 0.25 mm (holeToCopper). Copper is the hole's own
  * where it is joined, within the raster round the hole (JOIN past the limit), to the copper at the
  * wall or to a pad or via of the hole's net in the design; anything else counts as another net's.
  * Findings by hole, then layer from the top, one per layer: its nearest copper.
@@ -168,7 +166,7 @@ export function checkHoleClearance(set: FabSet, limits: Pick<FabLimits, 'holeToC
     const who = { rule, ...(net ? { net } : {}), ...(pad ? { pad: pad.name } : {}) } as const;
     for (const f of layers) {
       const inner = f.layer.side === 'inner';
-      const required = (pad ? (inner ? limits.pthToCopperInner : limits.pthHoleToTrack) : inner ? limits.holeToCopperInner : limits.viaHoleToTrack) ?? HOLE_COPPER;
+      const required = holeToCopper(limits, !!pad, inner);
       const reach = r + required + 3 * RES;
       const near: Box = [Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach];
       const box: Box = [near[0] - JOIN, near[1] - JOIN, near[2] + JOIN, near[3] + JOIN];

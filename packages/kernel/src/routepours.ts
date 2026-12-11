@@ -2,7 +2,7 @@
  * One pass of the router, its planes and pours (router.ts): the areas they may fill on the grid, in
  * islands, and their exact geometry.
  */
-import { boardPolygon, cutoutBounds, cutoutDistance, keepoutDistance, padCapsule, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, cutoutBounds, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
 import { r3, segDist } from './geom.ts';
 import { G, islandsOf, type PassGrid, type Plane } from './routegrid.ts';
 
@@ -25,7 +25,7 @@ export function passPours(grid: PassGrid) {
    * from the drill, even where its pad is smaller than the drill plus that and the clearance.
    */
   const hc = input.holeCopper ?? {};
-  const toCopper = (pth: boolean, layer: string) => (layer.startsWith('In') ? (pth ? hc.pthToCopperInner : hc.holeToCopperInner) : pth ? hc.pthHoleToTrack : hc.viaHoleToTrack) ?? 0.25;
+  const toCopper = (pth: boolean, layer: string) => holeToCopper(hc, pth, layer.startsWith('In'));
   const viaReach = (v: { drill: number }, layer: string) => v.drill / 2 + toCopper(false, layer);
   /** A plated pad's hole as a capsule (a slot's, or a point for a round hole), grown by the fab's distance. */
   const holeOf = (p: BoardPad, layer: string) => {

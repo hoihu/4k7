@@ -74,6 +74,19 @@ export interface FabProfile {
 /** How far the solder-mask opening of a pad reaches past its copper, each side (mm): the Gerber mask and the mask-web check use it. */
 export const MASK_MARGIN = 0.05;
 
+/** The distance from a plated hole's wall to copper not joined to it where the profile gives none (mm): KiCad's default. */
+export const HOLE_COPPER = 0.25;
+
+/**
+ * The fab's distance from a plated hole's wall to copper not joined to it: on inner layers
+ * holeToCopperInner (a via) or pthToCopperInner (a component hole), on outer ones viaHoleToTrack /
+ * pthHoleToTrack; absent, HOLE_COPPER. The DRC (DRC.HOLE_COPPER), the router and its pours, and the
+ * production-file check (FAB.HOLE_COPPER) all hold the copper to this. See docs/design/fab-rules.md.
+ */
+export function holeToCopper(l: Partial<Pick<FabLimits, 'holeToCopperInner' | 'pthToCopperInner' | 'viaHoleToTrack' | 'pthHoleToTrack'>> | undefined, pth: boolean, inner: boolean): number {
+  return (pth ? (inner ? l?.pthToCopperInner : l?.pthHoleToTrack) : inner ? l?.holeToCopperInner : l?.viaHoleToTrack) ?? HOLE_COPPER;
+}
+
 /** The cap height of a part's reference designator on the silkscreen (mm): from its body, 0.6–1 mm. */
 export const refdesHeight = (body: { w: number; h: number }) => Math.min(1, Math.max(0.6, Math.min(body.w, body.h) * 0.6));
 

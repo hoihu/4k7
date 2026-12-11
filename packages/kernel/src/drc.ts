@@ -7,7 +7,7 @@ import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLaye
 import { idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
-type Shape =
+export type Shape =
   | { kind: 'seg'; ax: number; ay: number; bx: number; by: number; r: number }
   | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number };
 
@@ -317,7 +317,7 @@ export function closePairs(items: CopperItem[], c: number, focus?: Set<string>):
   return hits.map(([l, m, gap]) => [items[l]!, items[m]!, gap]);
 }
 
-const padShape = (pad: BoardPad): Shape =>
+export const padShape = (pad: BoardPad): Shape =>
   pad.shape === 'round' ? { kind: 'seg', ...padCapsule(pad) } : { kind: 'rect', x0: pad.x - pad.w / 2, y0: pad.y - pad.h / 2, x1: pad.x + pad.w / 2, y1: pad.y + pad.h / 2 };
 
 /** The gap between the copper of two pads (0 where they touch). */
