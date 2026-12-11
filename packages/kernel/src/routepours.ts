@@ -260,20 +260,13 @@ export function passPours(grid: PassGrid) {
       clip = boardPolygon({ outline: input.outline, cornerRadius: cornerR, shape: input.shape ?? null }).map(r3);
       cuts.push({ k: 'stroke', pts: [...clip, clip[0]!, clip[1]!], w: r3(2 * e) });
     }
-    // islands that are not kept (no connection to the net): cut them out, grown into the
-    // clearance around them (always at least one grid cell wide)
-    for (let j = 0; j < H; j++) {
-      let start = -1;
-      for (let i = 0; i <= W; i++) {
-        const isl = i < W ? rg.island[j * W + i]! : -1;
-        const dead = isl >= 0 && !alive.has(isl);
-        if (dead && start < 0) start = i;
-        if (!dead && start >= 0) {
-          cuts.push({ k: 'rect', x: r3(start * G - G), y: r3(j * G - G), w: r3((i - start + 1) * G), h: r3(2 * G) });
-          start = -1;
-        }
-      }
+    // islands that are not kept (no connection to the net): cut out with the clearance round them
+    const kind = new Uint8Array(N);
+    for (let c = 0; c < N; c++) {
+      const isl = rg.island[c]!;
+      if (isl >= 0) kind[c] = alive.has(isl) ? 1 : 2;
     }
+    cuts.push(...deadIslandCuts(kind, W, H));
     const box: [number, number, number, number] = [e, e, r3(input.outline.w - e), r3(input.outline.h - e)];
     const outline: [number, number, number, number] = pl.area ? [r3(Math.max(box[0], pl.area[0])), r3(Math.max(box[1], pl.area[1])), r3(Math.min(box[2], pl.area[2])), r3(Math.min(box[3], pl.area[3]))] : box;
     if (pl.area && clip) {
@@ -289,6 +282,148 @@ export function passPours(grid: PassGrid) {
 }
 
 export type PassPours = ReturnType<typeof passPours>;
+
+/** A dead island's cut as planes routed with 0.7.0 or earlier made it: one row of grid cells, grown by one cell. */
+const oldDeadCut = (c: ZoneCut): c is Extract<ZoneCut, { k: 'rect' }> => {
+  const grid = (v: number) => Math.abs(v / G - Math.round(v / G)) < 1e-6;
+  return c.k === 'rect' && Math.abs(c.h - 2 * G) < 1e-6 && grid(c.x) && grid(c.y) && grid(c.w) && c.w > 1.5 * G;
+};
+const regrown = new WeakMap<Zone, Zone>();
+
+/**
+ * Planes routed with 0.7.0 or earlier cut their dead islands as rows of grid cells grown by one
+ * cell, which left slivers of the exact shape's copper beside pads and along diagonal tracks (see
+ * deadIslandCuts). A design keeps its planes' shapes with its copper, so this reads the dead cells
+ * back from those cuts and the kept fill from `rects`, and cuts the islands again as planeShape now
+ * does, when the board is built: no routing again. Other cuts stay as they were.
+ */
+export function regrowDeadCuts(zones: Zone[], outline: { w: number; h: number }): Zone[] {
+  let changed = false;
+  const out = zones.map((z) => {
+    if (!z.shape?.cuts.some(oldDeadCut)) return z;
+    changed = true;
+    const done = regrown.get(z);
+    if (done) return done;
+    const old = z.shape.cuts.filter(oldDeadCut);
+    // (the grid the plane was filled on: as big as the board, and as the copper kept, should the outline have changed since)
+    let [W, H] = [Math.ceil(outline.w / G) + 1, Math.ceil(outline.h / G) + 1];
+    for (let q = 0; q + 3 < z.rects.length; q += 4) [W, H] = [Math.max(W, Math.round((z.rects[q]! + z.rects[q + 2]!) / G) + 2), Math.max(H, Math.round((z.rects[q + 1]! + z.rects[q + 3]!) / G) + 2)];
+    for (const c of old) [W, H] = [Math.max(W, Math.round((c.x + c.w) / G) + 1), Math.max(H, Math.round(c.y / G) + 2)];
+    const kind = new Uint8Array(W * H);
+    for (let q = 0; q + 3 < z.rects.length; q += 4) {
+      const [i0, j0] = [Math.round((z.rects[q]! + G / 2) / G), Math.round((z.rects[q + 1]! + G / 2) / G)];
+      const [n, m] = [Math.round(z.rects[q + 2]! / G), Math.round(z.rects[q + 3]! / G)];
+      for (let j = Math.max(0, j0); j < Math.min(H, j0 + m); j++) kind.fill(1, j * W + Math.max(0, i0), j * W + Math.min(W, i0 + n));
+    }
+    for (const c of old) {
+      // (cells start … end - 1 of row j were cut from x = start·G − G to end·G, y = j·G − G to j·G + G)
+      const [start, j, n] = [Math.round(c.x / G) + 1, Math.round(c.y / G) + 1, Math.round(c.w / G) - 1];
+      if (j < 0 || j >= H) continue;
+      for (let i = Math.max(0, start); i < Math.min(W, start + n); i++) if (!kind[j * W + i]) kind[j * W + i] = 2;
+    }
+    const next = { ...z, shape: { ...z.shape, cuts: [...z.shape.cuts.filter((c) => !oldDeadCut(c)), ...deadIslandCuts(kind, W, H)] } };
+    regrown.set(z, next);
+    return next;
+  });
+  return changed ? out : zones;
+}
+
+/** How far from the fill a cell of the clearance is still given to the nearest island, mm. */
+const DEAD_REACH = 1;
+/** How much each dead-island cut overlaps its neighbours, mm (abutting cuts leave a hairline when drawn). */
+const DEAD_OVERLAP = 0.005;
+
+/**
+ * The cuts that take the pour islands left out of the fill (dead copper) out of the exact shape.
+ * `kind` holds a plane's grid cells: 1 in the fill that is kept, 2 in a dead island, 0 no fill.
+ *
+ * The grid keeps its cells `margin` further from other copper than the exact shape does, so the
+ * exact shape reaches past a dead island's cells into the band round it. Cutting only the cells left
+ * strips of that band behind, along a pad (0.07 mm wide) or a diagonal track (a row of specks):
+ * slivers of copper in the drawing and in the Gerbers. So every cell of the clearance nearer to a
+ * dead island than to the kept fill (up to DEAD_REACH) is cut with it: the cut's edge then lies
+ * between the two, inside the other copper's clearance, where the exact shape has no copper
+ * anyway. A cell as near to both stays (copper kept rather than cut). See docs/design/layout.md §5.1.
+ */
+export function deadIslandCuts(kind: Uint8Array, W: number, H: number): ZoneCut[] {
+  let [bi0, bi1, bj0, bj1] = [W, -1, H, -1];
+  for (let c = 0; c < W * H; c++) {
+    if (kind[c] !== 2) continue;
+    const i = c % W;
+    const j = (c - i) / W;
+    bi0 = Math.min(bi0, i);
+    bi1 = Math.max(bi1, i);
+    bj0 = Math.min(bj0, j);
+    bj1 = Math.max(bj1, j);
+  }
+  if (bi1 < 0) return [];
+  const R = Math.round(DEAD_REACH / G);
+  // the distance to the nearest filled cell and whose it is, in the dead islands' box grown by twice
+  // the reach (a cell up to R out may have its nearest filled cell R further)
+  const [x0, x1, y0, y1] = [Math.max(0, bi0 - 2 * R), Math.min(W - 1, bi1 + 2 * R), Math.max(0, bj0 - 2 * R), Math.min(H - 1, bj1 + 2 * R)];
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const dist = new Float32Array(w * h).fill(Infinity);
+  const owner = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const k = kind[(j + y0) * W + i + x0]!;
+      if (k) [dist[j * w + i], owner[j * w + i]] = [0, k];
+    }
+  }
+  // two chamfer passes, 8 neighbours (1 and √2): near enough to the true distance for this
+  const D = Math.SQRT2;
+  const relax = (c: number, i: number, j: number, step: number) => {
+    if (i < 0 || j < 0 || i >= w || j >= h) return;
+    const n = j * w + i;
+    const d = dist[n]! + step;
+    // (a tie goes to the kept fill)
+    if (d < dist[c]! - 1e-6 || (d < dist[c]! + 1e-6 && owner[n] === 1)) [dist[c], owner[c]] = [d, owner[n]!];
+  };
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const c = j * w + i;
+      relax(c, i - 1, j, 1);
+      relax(c, i - 1, j - 1, D);
+      relax(c, i, j - 1, 1);
+      relax(c, i + 1, j - 1, D);
+    }
+  }
+  for (let j = h - 1; j >= 0; j--) {
+    for (let i = w - 1; i >= 0; i--) {
+      const c = j * w + i;
+      relax(c, i + 1, j, 1);
+      relax(c, i + 1, j + 1, D);
+      relax(c, i, j + 1, 1);
+      relax(c, i - 1, j + 1, D);
+    }
+  }
+  // the cells given to a dead island, as rectangles: runs of a row, joined down while the run repeats
+  const cut = (i: number, j: number) => i >= bi0 - R && i <= bi1 + R && j >= bj0 - R && j <= bj1 + R && owner[(j - y0) * w + i - x0] === 2 && dist[(j - y0) * w + i - x0]! <= R;
+  const out: ZoneCut[] = [];
+  const e = DEAD_OVERLAP;
+  const close = (o: { i0: number; i1: number; j0: number }, j: number) =>
+    out.push({ k: 'rect', x: r3(o.i0 * G - G / 2 - e), y: r3(o.j0 * G - G / 2 - e), w: r3((o.i1 - o.i0) * G + 2 * e), h: r3((j - o.j0) * G + 2 * e) });
+  let open = new Map<string, { i0: number; i1: number; j0: number }>();
+  for (let j = Math.max(0, bj0 - R); j <= Math.min(H - 1, bj1 + R) + 1; j++) {
+    const next = new Map<string, { i0: number; i1: number; j0: number }>();
+    if (j <= Math.min(H - 1, bj1 + R)) {
+      let start = -1;
+      for (let i = Math.max(0, bi0 - R); i <= Math.min(W - 1, bi1 + R) + 1; i++) {
+        const on = i <= Math.min(W - 1, bi1 + R) && cut(i, j);
+        if (on && start < 0) start = i;
+        if (!on && start >= 0) {
+          const key = `${start}:${i}`;
+          next.set(key, open.get(key) ?? { i0: start, i1: i, j0: j });
+          start = -1;
+        }
+      }
+    }
+    for (const [key, o] of open) if (!next.has(key)) close(o, j);
+    open = next;
+  }
+  return out;
+}
 
 /**
  * Planes routed before 0.6.1 cut a pad of another net that is round but longer one way (an oval
