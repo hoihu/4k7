@@ -184,6 +184,11 @@ pours last). What changed:
   1.5 mm from the F.Cu pour of its output caps dropped to the In2.Cu plane through one via, and its
   3 A ran through that via and the thin plane. A pad with only other pads of its net near it, and no
   pour, still drops as before.
+- **No tracks between vias on the plane** (2026-12-11, issue #385). An outer pour of a net that also
+  has a full inner plane (GND on In1.Cu and on B.Cu) lays its drops only for the groups that do not
+  reach that plane (`onPlane` in `dropOnto`). Before, a pad whose drop via stood in a part of the pour
+  cut off from its main area (by signals or pads on that layer) got a track to another via of the net
+  there: both ends on the plane, carrying nothing, cutting the pour. The pour still fills round the via.
 - **Why it is open.** Each open connection says what blocks it (`RouteBlockage`): the nets whose
   copper lies across its way and where it first meets them, `enclosed` if no way exists even with all
   copper gone (pads or the edge close the pad off), or `plane` if a pad found no room for its via

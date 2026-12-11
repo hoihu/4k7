@@ -152,9 +152,26 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       }
       return false;
     };
+    /*
+     * Onto an outer pour of a net that also has a full inner plane: a group that reaches that
+     * plane is joined to the net's other such groups through it already. Its drop via standing in
+     * an island of the pour cut off from the main area is no reason to lay a track to another via
+     * of the net (both ends on the plane, carrying nothing, cutting the pour; issue #385). The
+     * pour still fills round it; only the groups off the plane drop onto the pour.
+     */
+    const onPlane = new Set(
+      OUTER.has(pl.layer)
+        ? planes
+            .filter((q) => q.netId === pl.netId && !OUTER.has(q.layer) && !q.area)
+            .flatMap((q) => {
+              const qr = region(q);
+              return qr.main === undefined ? [] : reachMain(q, qr);
+            })
+        : [],
+    );
     for (const r of roots) {
       const reaches = groupCells.get(r)!.some((st) => Math.floor(st / N) === rg.l && rg.island[st % N] === rg.main);
-      if (reaches || joinPour(r)) continue;
+      if (reaches || onPlane.has(r) || joinPour(r)) continue;
       // a site reserved before the signals that lies in the main area: laid as it is (no search,
       // so even once the time is up)
       const site = pads.findIndex((_, idx) => find(idx) === r && reserved.has(idx) && rg.island[reserved.get(idx)!.path.at(-1)! % N] === rg.main);
