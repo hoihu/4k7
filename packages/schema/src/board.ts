@@ -1645,7 +1645,7 @@ function boardFacts(b: BoardView, routed: boolean, drc?: DrcFilter) {
             vias: b.stats.vias,
             track_mm: b.stats.trackLength,
             ...(b.stopped ? { stopped: 'The user stopped the routing: this is the best pass it had finished. route runs it again from the start.' } : {}),
-            ...(b.reused ? { incremental: `${b.reused.tracks} of ${b.tracks.length} tracks and ${b.reused.vias} vias kept from the routing before; only what the change touched was routed again` } : {}),
+            ...(b.reused ? { incremental: `${b.reused.tracks} of ${b.tracks.length} tracks and ${b.reused.vias} vias kept from the routing before; only what the change touched was routed again (route fresh: true routes the whole board again)` } : {}),
             ...(b.unrouted.length ? { open: b.unrouted.slice(0, 20).map((u) => openSummary(b, u)), next: OPEN_NEXT } : {}),
           }
         : b.routing === 'stale'

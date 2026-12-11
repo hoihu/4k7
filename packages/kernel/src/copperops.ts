@@ -276,7 +276,7 @@ export function setCopperMode(d: Design, op: Extract<EditOp, { op: 'set_copper_m
     const b = boardOf(d);
     const n = b.drawn!.tracks.length + b.drawn!.vias.length;
     delete b.drawn;
-    return { op: op.op, effect: `copper back to the router (${n} drawn tracks and vias dropped); route lays it`, ids: ['board'] };
+    return { op: op.op, effect: `copper back to the router (${n} drawn tracks and vias dropped); route lays it, keeping what still holds of the router's copper from before (route fresh: true routes the whole board again)`, ids: ['board'] };
   }
   if (d.board?.drawn) return { op: op.op, effect: 'the copper is drawn already', ids: [] };
   const before = placedOf(d);
