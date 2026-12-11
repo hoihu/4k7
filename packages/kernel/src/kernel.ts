@@ -403,7 +403,10 @@ export class Kernel {
       const was = before.components[c.id];
       const card = cardOf(work, c.part);
       const cardWas = was && cardOf(before, was.part);
-      return was && card && cardWas && packageOf(card, c.params, work.packageDefaults)?.name !== packageOf(cardWas, was.params, before.packageDefaults)?.name;
+      if (!was || !card || !cardWas) return false;
+      const [now, then] = [packageOf(card, c.params, work.packageDefaults), packageOf(cardWas, was.params, before.packageDefaults)];
+      // (or set_footprint changed its pads under the same name: a pad widened)
+      return now?.name !== then?.name || JSON.stringify(now?.pads) !== JSON.stringify(then?.pads);
     });
     if (!grown.length) return [];
     return boardList(work).flatMap(({ id }) => {
@@ -1098,7 +1101,8 @@ export class Kernel {
   /** get_board for one board: routing is expensive, so the routed board where it has been computed, otherwise placement only (drawn copper routes nothing: always computed). */
   private boardAnswer(all: Design, id: string, drc?: DrcFilter, brief = false) {
     const d = this.focus(all, id);
-    const routed = d.board?.drawn ? this.board({}, id) : this.viewOfBoard(all, id);
+    // (the copper the design keeps for this placement too, as propose's checks read it: routedNow)
+    const routed = d.board?.drawn ? this.board({}, id) : (this.viewOfBoard(all, id) ?? this.routedNow(all, id));
     const b = routed ?? this.boardPlacement(id);
     return brief ? boardSummary(b, !!routed, drc, true) : { ...boardSummary(b, !!routed, drc), plane_plan: planePlan(d, b) };
   }

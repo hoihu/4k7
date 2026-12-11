@@ -826,7 +826,14 @@ schematic's, so such an edit used to answer with nothing new. Now the `set_param
 change (`C1: voltage=50V; package 0603 → 0805 (50V rating): …`), and where the board's copper is
 current (kept for this placement, or drawn) the transaction lays it once more and adds the
 `DRC.SHORT`, `DRC.CLEARANCE` and `DRC.VIA_IN_PAD` findings at that part's land to `introduced`
-(those that were not there before). An edit that changes no package lays nothing.
+(those that were not there before), also where `set_footprint` changes the pads under the same
+package name. An edit that changes no package and no pad lays nothing. The planes kept with the
+copper are cut again round every pad of another net whose cut no longer covers it (a USB-C shell's
+slotted pad widened 1.0 → 1.1 mm left the In2 plane 0.11 mm from it), as `planeShape` cuts it, and
+their fill's rectangles leave the box round that cut (`padCutsNow`), without routing again.
+`get_board` answers from that kept copper too, as `get_diagnostics` and `propose` do (it used to say
+"not computed here" with no findings until the board was routed or shown). A pour's finding is
+placed at the middle of its fill rectangle, which can be a long row: away from the pad it names.
 
 Bench (`bench/drawn.ts`, the 128-part board of `bench/board.ts`, 3 clusters):
 
