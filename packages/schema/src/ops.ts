@@ -946,7 +946,7 @@ export const EditCopperOp = z.object({
   ids: z.array(z.string()).min(1).describe('Your tracks and vias by id (t3, v1); they keep their ids'),
   move: z.tuple([z.number(), z.number()]).optional().describe('Shift them by [dx, dy] mm. Track ends on a via that moves go with it; a track end on a pad stays on its pad (the piece next to it stretches)'),
   via: z.array(mmPoint).max(64).optional().describe('One track: its new corners between its two ends, which stay'),
-  bend,
+  bend: bend.describe('With via: 45° corners put in between your points, as for draw_track. Alone (or with via []), on tracks as they lie: each piece off 45° becomes a 45° and a straight piece (the way given first, the other where that one is not clear of other copper), the other corners stay; refused, naming what is in the way, where neither is clear'),
   width_mm: z.number().positive().optional().describe('Tracks: the new width'),
   layer: copperLayer.optional().describe('Tracks: move them to this layer (vias at their ends join the layers)'),
   drill_mm: z.number().positive().optional().describe('Vias: the new drill'),

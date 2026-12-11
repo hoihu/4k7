@@ -648,7 +648,10 @@ reversed, shorting them (issue #370).
 - `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it
-  stretches.
+  stretches. `bend` without `via` (or with `via: []`), the fix `DRAW.ANGLE` names, keeps a track's
+  corners and turns each piece off 45° into a 45° and a straight piece: the way asked for, else the
+  other where that one comes too near other nets' copper or the edge; refused, naming the copper in
+  the way, where neither is clear (before, `via: []` drew the track straight from end to end).
 - `tune_length { track? | net?, target_mm? | match?, tolerance_mm?, gap_mm?, height_mm?, side?, near? }`
   (`tune.ts`): a meander of square bumps with 45° corners into a straight stretch of a drawn track,
   to reach a length or match a pair member or a group (docs/design/impedance.md §6); checked
