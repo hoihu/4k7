@@ -1304,6 +1304,17 @@ message and `ir_note` say the real drop can be higher. It errs low in two ways: 
 one node and carries no drop (a necked pour looks lossless), and copper is taken at 20 °C (a hot
 track drops about 4 % more per 10 °C).
 
+**Branch widths from the loads** (2026-12-11, hoihu/4k7#380). A net with stated loads, one source
+on the board (as the split's) and no rest of `max_current` too much for the class width (power or
+signal) on any track layer has a *trunk* (`routeTrunks`, current.ts): the router and the route
+helper lay its own width (`track_mm`, or the helper's width for the current) only on the
+connections of the net's tree (its minimum spanning tree of pads) that have a source or load pad on
+both sides, i.e. that lie on the way from the source to a load. The other connections, a stub to an
+0603 capacitor or a pull-up, and a drop to a pour or plane from pads that are neither source nor
+load, run at the class width. The trunk's connections are routed before the net's branches, so a
+branch joins the trunk's copper, not the other way round. `DRC.NECK` then holds such a net to its
+class width (the current check judges the trunk). A net without stated loads is laid as before.
+
 **Relief joints** (2026-11-21, `DRC.SPOKE_CURRENT`). A pad or via of a net with a current that
 joins its pour through thermal-relief spokes (a ring with four spokes, drawn back where no other
 net is in the way) is often the narrowest copper on the current's way. Its capacity is the spokes

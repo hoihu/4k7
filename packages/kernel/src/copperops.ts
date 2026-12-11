@@ -15,7 +15,7 @@ import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedO
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
-import { currentRise, layerCopper } from './current.ts';
+import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf } from './geom.ts';
 import { padPointDist } from './keep.ts';
@@ -1545,7 +1545,9 @@ export function checkCopper(d: Design, ids: Set<string>): Diagnostic[] {
   if (!d.board?.drawn || !ids.size) return [];
   const b = placedOf(d);
   const supplies = new Set(Object.values(d.nets).filter((n) => isPowerNet(n)).map((n) => n.id));
-  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => defaultWidth(d, id, b, layer), ids), ...impedanceDrc(b, ids, supplies)];
+  // (a net with a trunk runs at the class width off it: no neck below its own width; layout.md §14)
+  const trunks = routeTrunks(d, b);
+  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies)];
   const fab = b.fab?.limits;
   if (fab) {
     for (const t of b.drawn?.tracks ?? []) if (ids.has(t.id) && t.width < fab.track - 0.005) out.push({ code: 'DRC.FAB_TRACK', severity: 'error', message: `Track ${t.id} is ${t.width} mm wide; ${b.fab!.house} makes ${fab.track} mm at the narrowest.`, at: { x: t.pts[0]!, y: t.pts[1]! }, entities: [t.id] });
