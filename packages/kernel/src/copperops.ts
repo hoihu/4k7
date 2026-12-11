@@ -413,6 +413,7 @@ function layTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>): OpResul
     to: z.anchor,
     ...(op.layer ? { layer: op.layer } : {}),
     ...(op.width_mm !== undefined ? { width: r3(op.width_mm) } : {}),
+    ...(op.exact ? { exact: true } : {}),
     ...(through.length ? { through } : {}),
   };
   if (was >= 0) list[was] = track;
@@ -420,7 +421,7 @@ function layTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>): OpResul
   b.laid = list;
   d.board = b;
   const pts = (op.via ?? []).map(([x, y, l]) => `(${r3(x)}, ${r3(y)}${l ? ` → ${l}` : ''})`);
-  const what = `${a.label} → ${z.label} (${netName(d, netId!)}), ${op.layer ?? 'on the layers the router picks'}, ${op.width_mm !== undefined ? `${r3(op.width_mm)} mm` : "the net's width"}${pts.length ? `, through ${pts.join(', ')}` : ''}`;
+  const what = `${a.label} → ${z.label} (${netName(d, netId!)}), ${op.layer ?? (op.exact ? 'on its pad\'s layer' : 'on the layers the router picks')}, ${op.width_mm !== undefined ? `${r3(op.width_mm)} mm` : "the net's width"}${pts.length ? `, through ${pts.join(', ')}` : ''}${op.exact ? ', exactly as given' : ''}`;
   return { op: op.op, effect: `laid connection ${id}${was >= 0 ? ' (replaced)' : ''}: ${what}; route lays it first, as asked, and never rips it up (get_board laid_tracks)`, ids: ['board'] };
 }
 

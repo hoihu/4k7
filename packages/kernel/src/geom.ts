@@ -1,5 +1,5 @@
 /** Plain geometry the kernel's modules share: boxes, polylines as flat x, y lists, distances to segments. */
-import type { Rect } from '@4k7/schema';
+import { r3, type Rect, type Track } from '@4k7/schema';
 
 export { r3 } from '@4k7/schema';
 
@@ -78,3 +78,78 @@ export function segSegDist(ax: number, ay: number, bx: number, by: number, cx: n
 export const neckReach = (w: number) => Math.max(1, 2 * w);
 
 export const idOf = (x: object): string | undefined => (x as { id?: string }).id;
+
+/**
+ * Tracks from index `from` on, less the stretches that run along a track of the same net and
+ * layer at least as wide (on its centre line, overlapping it): copper laid twice is laid once, the
+ * rest of such a track meeting that one where it leaves it. Of two equally wide, the later gives
+ * way. Tracks before `from`, locked ones and drawn ones (with an id) stay as they are; what is left
+ * of a trimmed track keeps its fields. See docs/design/layout.md §5.8.
+ */
+export function trimOverlaps<T extends Track>(tracks: T[], from: number): T[] {
+  const EPS = 1e-3;
+  const out: T[] = tracks.slice(0, from);
+  // the tracks of each net and layer, by index
+  const alike = new Map<string, number[]>();
+  tracks.forEach((t, j) => {
+    const key = `${t.netId} ${t.layer}`;
+    (alike.get(key) ?? alike.set(key, []).get(key)!).push(j);
+  });
+  for (let i = from; i < tracks.length; i++) {
+    const b = tracks[i]!;
+    if (b.locked || 'id' in b) {
+      out.push(b);
+      continue;
+    }
+    // the segments that cover b's copper: of the same net and layer, wider, or as wide and before it
+    const cover: Seg[] = [];
+    for (const j of alike.get(`${b.netId} ${b.layer}`)!) {
+      const a = tracks[j]!;
+      if (j !== i && (a.width > b.width + 1e-9 || (Math.abs(a.width - b.width) <= 1e-9 && j < i))) cover.push(...segmentsOf(a.pts));
+    }
+    if (!cover.length) {
+      out.push(b);
+      continue;
+    }
+    // per segment of b, the stretches (0…1 along it) no collinear segment of those covers
+    const pieces: number[][] = [];
+    let trimmed = false;
+    for (const [ax, ay, bx, by] of segmentsOf(b.pts)) {
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 1e-9) continue;
+      const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+      const off = (x: number, y: number) => Math.abs((x - ax) * uy - (y - ay) * ux);
+      const along = (x: number, y: number) => ((x - ax) * ux + (y - ay) * uy) / len;
+      const covered: [number, number][] = [];
+      for (const [cx, cy, dx, dy] of cover) {
+        if (off(cx, cy) > EPS || off(dx, dy) > EPS) continue;
+        const [s0, s1] = [along(cx, cy), along(dx, dy)].sort((p, q) => p - q) as [number, number];
+        const [lo, hi] = [Math.max(0, s0), Math.min(1, s1)];
+        if ((hi - lo) * len > EPS) covered.push([lo, hi]);
+      }
+      covered.sort((p, q) => p[0] - q[0]);
+      let at = 0;
+      const keep: [number, number][] = [];
+      for (const [lo, hi] of covered) {
+        if (lo > at) keep.push([at, lo]);
+        at = Math.max(at, hi);
+      }
+      if (at < 1) keep.push([at, 1]);
+      if (covered.length) trimmed = true;
+      for (const [lo, hi] of keep) {
+        if ((hi - lo) * len <= EPS) continue;
+        const p = [ax + (bx - ax) * lo, ay + (by - ay) * lo, ax + (bx - ax) * hi, ay + (by - ay) * hi].map(r3);
+        const last = pieces.at(-1);
+        // (a piece going on from where the one before ended: the same polyline)
+        if (last && Math.abs(last.at(-2)! - p[0]!) < 1e-6 && Math.abs(last.at(-1)! - p[1]!) < 1e-6) last.push(p[2]!, p[3]!);
+        else pieces.push(p);
+      }
+    }
+    if (!trimmed) {
+      out.push(b);
+      continue;
+    }
+    for (const pts of pieces) out.push({ ...b, pts });
+  }
+  return out;
+}

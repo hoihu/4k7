@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { boardSummary, type BoardView, type Transaction } from '@4k7/schema';
+import { boardSummary, type BoardView, type PartCard, type Transaction } from '@4k7/schema';
 import { resolveBoard } from '../src/boards.ts';
+import { segmentsOf } from '../src/geom.ts';
+import { Kernel } from '../src/index.ts';
 import { buck as buckFixture } from './fixtures.ts';
 
 /**
@@ -169,16 +172,18 @@ describe('draw_track with router copper', () => {
     expect(b.unrouted).toEqual([]);
   });
 
-  it('says so when it is laid narrower than asked, and why', () => {
+  it('never narrows away from its pads: where the width asked does not fit, it is not laid and says what is in the way', () => {
     const k = buck();
-    // 1.2 mm does not fit past U1.1's way out at (9.6, 8.4); 0.5 mm, the widest both pads take, does
+    // 1.2 mm does not fit past U1.1's way out at (9.6, 8.4) (0.5 mm would: it is not laid at that)
     k.transact({ summary: 'sw', ops: [{ op: 'draw_track', from: 'U1.8', to: 'D1.1', layer: 'F.Cu', width_mm: 1.2, via: [[9.6, 8.4]] }] });
     k.transact({ summary: 'route', ops: [{ op: 'route' }] });
     const b = k.board();
-    expect(b.laid![0]!.laid).toBe(true);
-    expect(b.laid![0]!.why).toMatch(/^laid 0\.5 mm wide, not 1\.2 mm: \(9\.6, 8\.4\) has no room for a 1\.2 mm track on F\.Cu: the way out of pad U1\.1 \(BOOT\) is [\d.]+ mm from it \(0\.2 mm needed\)$/);
-    expect(state(b, 't1')).toBe(`laid, but ${b.laid![0]!.why}`);
-    expect(notLaid(b, 't1')).toBe('');
+    expect(b.laid![0]!.laid).toBe(false);
+    expect(b.laid![0]!.why).toMatch(/^\(9\.6, 8\.4\) has no room for a 1\.2 mm track on F\.Cu: the way out of pad U1\.1 \(BOOT\) is [\d.]+ mm from it \(0\.2 mm needed\)$/);
+    expect(notLaid(b, 't1')).toContain('the way out of pad U1.1 (BOOT)');
+    // (the router routes the connection its own way)
+    expect(b.tracks.some((t) => t.laid)).toBe(false);
+    expect(b.unrouted).toEqual([]);
   });
 
   it('says why on the second board of a design too', () => {
@@ -214,3 +219,119 @@ describe('draw_track with router copper', () => {
 const notLaid = (b: BoardView, id: string) => b.diagnostics.find((x) => x.code === 'DRC.TRACK_NOT_LAID' && x.message.startsWith(`${id} `))?.message ?? '';
 /** get_board's laid_tracks state of `id`. */
 const state = (b: BoardView, id: string) => (boardSummary(b) as { laid_tracks?: { id: string; state: string }[] }).laid_tracks?.find((t) => t.id === id)?.state ?? '';
+
+/*
+ * spiral2's VBUS (December 2026): a USB-C receptacle (HRO TYPE-C-31-M-12, VBUS on two 0.6 mm pads
+ * among 0.3 mm signal pads at 0.5 mm pitch, its locating pegs' NPTH holes MH7/MH8 beside them) to a
+ * P-MOSFET's source pins (SOIC-8), laid at 1.2 mm in two connections that share a point, and a thin
+ * branch to a capacitor. The corner of that board, moved 30 mm left and 130 mm up.
+ */
+describe('a power track laid from a USB-C receptacle (spiral2)', () => {
+  const cards = JSON.parse(readFileSync(new URL('./usbc-vbus.json', import.meta.url), 'utf8')) as Record<string, PartCard>;
+  function board(lay: Transaction['ops']) {
+    const k = new Kernel();
+    const d = k.committedDesign();
+    Object.assign(d.parts, cards);
+    k.load(d);
+    const r = k.transact({
+      summary: 'usb-c',
+      ops: [
+        // spiral2's rules (JLCPCB's limits)
+        { op: 'set_board', width_mm: 40, height_mm: 20, layers: 4, clearance_mm: 0.127, track_mm: 0.127, via_drill_mm: 0.3, via_pad_mm: 0.5 },
+        { op: 'add_part', part: 'korean:TYPE-C-31-M-12', refdes: 'J2' },
+        { op: 'add_part', part: 'alpha:AO4407A', refdes: 'Q1' },
+        { op: 'add_part', part: 'generic:C', refdes: 'C78', params: { capacitance: '10uF', voltage: '25V', package: '0805' } },
+        { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '5.1k' } },
+        { op: 'add_part', part: 'generic:R', refdes: 'R2', params: { resistance: '5.1k' } },
+        { op: 'add_part', part: 'generic:CONN_1x4', refdes: 'J3' },
+        { op: 'connect', pins: ['J2.3', 'J2.4', 'J2.13', 'J2.14', 'Q1.1', 'Q1.2', 'Q1.3', 'C78.1'], net: 'VBUS' },
+        { op: 'connect', pins: ['J2.1', 'J2.2', 'J2.15', 'J2.16', 'J2.17', 'C78.2', 'R1.2', 'R2.2', 'J3.4'], net: 'GND' },
+        { op: 'connect', pins: ['J2.5', 'R1.1'], net: 'CC1' },
+        { op: 'connect', pins: ['J2.12', 'R2.1'], net: 'CC2' },
+        { op: 'connect', pins: ['J2.7', 'J2.9', 'J3.1'], net: 'DM' },
+        { op: 'connect', pins: ['J2.8', 'J2.10', 'J3.2'], net: 'DP' },
+        { op: 'connect', pins: ['Q1.5', 'Q1.6', 'Q1.7', 'Q1.8', 'J3.3'], net: '+5V' },
+        { op: 'set_net', net: 'VBUS', external: true, voltage: 5, max_current: 3, loads: [{ pin: 'Q1.1', amps: 1 }, { pin: 'Q1.2', amps: 1 }, { pin: 'Q1.3', amps: 1 }] },
+        { op: 'set_plane', layer: 'In1.Cu', net: 'GND' },
+        { op: 'set_plane', layer: 'In2.Cu', net: '+5V' },
+        { op: 'place', ref: 'J2', x_mm: 30, y_mm: 16.3, rot: 0, lock: true },
+        { op: 'place', ref: 'Q1', x_mm: 6.995, y_mm: 13.8, rot: 90 },
+        { op: 'place', ref: 'C78', x_mm: 27.614, y_mm: 7.4, rot: 0 },
+        { op: 'place', ref: 'R1', x_mm: 24, y_mm: 4, rot: 90 },
+        { op: 'place', ref: 'R2', x_mm: 36, y_mm: 4, rot: 90 },
+        { op: 'place', ref: 'J3', x_mm: 16, y_mm: 3, rot: 90 },
+        { op: 'add_hole', diameter_mm: 0.6, x_mm: 27.11, y_mm: 13.7 },
+        { op: 'add_hole', diameter_mm: 0.6, x_mm: 32.89, y_mm: 13.7 },
+        ...lay,
+        { op: 'route' },
+      ],
+    });
+    if (r.status !== 'ok') throw new Error(JSON.stringify(r));
+    return k.board();
+  }
+  const trunk: Transaction['ops'] = [
+    { op: 'draw_track', from: 'J2.3', to: 'Q1.1', layer: 'F.Cu', width_mm: 1.2, via: [[27.6, 9.6], [10.4, 9.6]] },
+    { op: 'draw_track', from: 'J2.13', to: 'J2.3', layer: 'F.Cu', width_mm: 1.2, via: [[32.4, 9.6], [27.6, 9.6]] },
+    { op: 'draw_track', from: 'C78.1', to: 'J2.3', layer: 'F.Cu', width_mm: 0.4 },
+  ];
+  const padOf = (b: BoardView, ref: string, n: string) => b.parts.find((p) => p.refdes === ref)!.pads.find((p) => p.number === n)!;
+  const fromEdge = (p: { x: number; y: number; w: number; h: number }, x: number, y: number) => Math.hypot(Math.max(Math.abs(x - p.x) - p.w / 2, 0), Math.max(Math.abs(y - p.y) - p.h / 2, 0));
+
+  it('one straight 1.2 mm trunk with a single T at J2; narrow only within about a millimetre of the pads; nothing laid twice', () => {
+    const b = board(trunk);
+    expect(b.laid!.map((t) => [t.id, t.laid])).toEqual([['t1', true], ['t2', true], ['t3', true]]);
+    const vbus = b.tracks.filter((t) => b.netNames[t.netId] === 'VBUS' && t.laid);
+    // the trunk: 1.2 mm, every piece straight up from a VBUS pad, along y = 9.6, or the 45° into Q1.1
+    const wide = vbus.filter((t) => t.width === 1.2).flatMap((t) => segmentsOf(t.pts));
+    for (const [ax, ay, bx, by] of wide) {
+      const along = ay === 9.6 && by === 9.6;
+      const up = ax === bx && (ax === 27.6 || ax === 32.4);
+      const diagonal = Math.abs(Math.abs(bx - ax) - Math.abs(by - ay)) < 1e-6 && Math.min(ax, bx) >= 8.9 && Math.max(ax, bx) <= 10.4;
+      expect(along || up || diagonal).toBe(true);
+    }
+    // from x = 10.4 to x = 32.4 along y = 9.6, no gap
+    const xs = wide.filter(([, ay, , by]) => ay === 9.6 && by === 9.6).map(([ax, , bx]) => [Math.min(ax, bx), Math.max(ax, bx)] as const).sort((p, q) => p[0] - q[0]);
+    expect(xs[0]![0]).toBe(10.4);
+    let reach = xs[0]![1];
+    for (const [lo, hi] of xs.slice(1)) (expect(lo).toBeLessThanOrEqual(reach + 1e-6), (reach = Math.max(reach, hi)));
+    expect(reach).toBe(32.4);
+    // the T: J2.13's connection ends on the trunk where J2.3's stub meets it; J2.3 gets one stub
+    expect(b.tracks.filter((t) => t.laid === 't2').some((t) => t.pts.at(-2) === 27.6 && t.pts.at(-1) === 9.6)).toBe(true);
+    expect(vbus.filter((t) => t.pts.includes(27.6) && segmentsOf(t.pts).some(([ax, ay, bx]) => ax === 27.6 && bx === 27.6 && ay > 10))).toHaveLength(2);
+    // the necks: into J2.3, J2.13 and Q1.1, each within 1.5 mm of its pad's edge
+    const ends = [padOf(b, 'J2', '3'), padOf(b, 'J2', '13'), padOf(b, 'Q1', '1')];
+    for (const t of vbus.filter((t) => t.width < 1.2 && t.laid !== 't3')) {
+      const near = Math.min(...ends.map((p) => Math.max(...segmentsOf(t.pts).flatMap(([ax, ay, bx, by]) => [fromEdge(p, ax, ay), fromEdge(p, bx, by)]))));
+      expect(near).toBeLessThanOrEqual(1.5);
+    }
+    // the C78 branch: straight down onto the trunk, a T, not on to J2.3
+    const c78 = padOf(b, 'C78', '1');
+    expect(b.tracks.filter((t) => t.laid === 't3').map((t) => t.pts)).toEqual([[c78.x, c78.y, c78.x, 9.6]]);
+    // nothing laid twice, no neck on the trunk, no clearance error (the NPTH holes kept to)
+    const segs = b.tracks.filter((t) => b.netNames[t.netId] === 'VBUS').flatMap((t) => segmentsOf(t.pts).map((sg) => ({ sg, w: t.width })));
+    for (const [i, a] of segs.entries()) {
+      for (const c of segs.slice(i + 1)) {
+        const [ax, ay, bx, by] = a.sg;
+        const [cx, cy, dx, dy] = c.sg;
+        if (ay === by && cy === dy && ay === cy) expect(Math.min(Math.max(ax, bx), Math.max(cx, dx)) - Math.max(Math.min(ax, bx), Math.min(cx, dx))).toBeLessThanOrEqual(1e-6);
+        if (ax === bx && cx === dx && ax === cx) expect(Math.min(Math.max(ay, by), Math.max(cy, dy)) - Math.max(Math.min(ay, by), Math.min(cy, dy))).toBeLessThanOrEqual(1e-6);
+      }
+    }
+    expect(b.diagnostics.filter((x) => x.code === 'DRC.NECK' && x.message.includes('VBUS') && !x.message.includes('0.4 mm'))).toEqual([]);
+    expect(b.diagnostics.filter((x) => x.severity === 'error' && x.code.startsWith('DRC.') && x.code !== 'DRC.COURTYARD_OVERLAP')).toEqual([]);
+    expect(b.unrouted).toEqual([]);
+  });
+
+  it("exact: the agent's polyline as it is, the rest routed round it", () => {
+    const b = board([
+      { op: 'draw_track', from: 'J2.3', to: 'Q1.1', layer: 'F.Cu', width_mm: 1.2, via: [[27.6, 9.6], [10.4, 9.6]], exact: true },
+      { op: 'draw_track', from: 'J2.13', to: 'J2.3', layer: 'F.Cu', width_mm: 1.2, via: [[32.4, 9.6], [27.6, 9.6]], exact: true },
+      { op: 'draw_track', from: 'C78.1', to: 'J2.3', layer: 'F.Cu', width_mm: 0.4 },
+    ]);
+    expect(b.laid!.map((t) => [t.id, t.laid, t.exact])).toEqual([['t1', true, true], ['t2', true, true], ['t3', true, undefined]]);
+    const t1 = b.tracks.filter((t) => t.laid === 't1');
+    expect(t1.find((t) => t.width === 1.2)!.pts.slice(-4, -2)).toEqual([10.4, 9.6]);
+    expect(b.diagnostics.filter((x) => x.severity === 'error' && x.code.startsWith('DRC.') && x.code !== 'DRC.COURTYARD_OVERLAP')).toEqual([]);
+    expect(b.unrouted).toEqual([]);
+  });
+});

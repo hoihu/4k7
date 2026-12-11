@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardPad, BoardPart, BoardRules, BoardView, CopperLayer, Design } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { acidDrc, neckDrc } from '../src/drc.ts';
-import { segDist, segmentsOf } from '../src/geom.ts';
+import { segDist, segmentsOf, trimOverlaps } from '../src/geom.ts';
 import { route } from '../src/router.ts';
 import { buck } from './fixtures.ts';
 
@@ -122,6 +122,123 @@ describe('connections the agent laid (draw_track with router copper)', () => {
   });
 });
 
+describe('connections the agent laid: one width, straight lines, junctions laid once', () => {
+  const pad = (number: string, x: number, y: number, w: number, h: number, netId: string): BoardPad => ({ number, x, y, w, h, shape: 'rect', netId, layers: ['F.Cu'] });
+  const chip = (refdes: string, pads: BoardPad[]) => ({ componentId: refdes, refdes, x: 0, y: 0, rot: 0, pads, courtyard: { x: pads[0]!.x - 1, y: pads[0]!.y - 1, w: 2, h: 2 } }) as unknown as BoardPart;
+  const rect = (p: BoardPad, x: number, y: number) => Math.hypot(Math.max(Math.abs(x - p.x) - p.w / 2, 0), Math.max(Math.abs(y - p.y) - p.h / 2, 0));
+  /** Pairs of the net's segments on one layer that run along each other (on one line, overlapping): copper laid twice. */
+  const twice = (tracks: { netId: string; layer: string; pts: number[] }[], net: string) => {
+    const segs = tracks.filter((t) => t.netId === net).flatMap((t) => segmentsOf(t.pts).map((sg) => ({ sg, layer: t.layer })));
+    const out: number[][] = [];
+    segs.forEach((a, i) =>
+      segs.slice(i + 1).forEach((b) => {
+        if (a.layer !== b.layer) return;
+        const [ax, ay, bx, by] = a.sg;
+        const len = Math.hypot(bx - ax, by - ay);
+        const off = (x: number, y: number) => Math.abs(((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / len);
+        if (off(b.sg[0], b.sg[1]) > 1e-3 || off(b.sg[2], b.sg[3]) > 1e-3) return;
+        const t = (x: number, y: number) => ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len;
+        const [lo, hi] = [t(b.sg[0], b.sg[1]), t(b.sg[2], b.sg[3])].sort((p, q) => p - q) as [number, number];
+        if (Math.min(len, hi) - Math.max(0, lo) > 1e-3) out.push([...a.sg, ...b.sg]);
+      }),
+    );
+    return out;
+  };
+
+  it('lays the straight line between two points on one, at its width, narrowing only into the small pad, near it and as wide as the pad', () => {
+    // a 0.6 mm pad at (3, 8) to a 1.5 mm one at (17, 3), 1.2 mm wide, up from the small pad and across
+    const parts = [chip('J1', [pad('1', 3, 8, 0.6, 1.1, 'P')]), chip('Q1', [pad('1', 17, 3, 1.5, 1.5, 'P')])];
+    const r = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu'], rules: RULES, parts, powerNets: new Set(['P']), laid: [{ id: 't1', netId: 'P', from: 0, to: 1, width: 1.2, layer: 'F.Cu', points: [{ x: 3, y: 5 }, { x: 17, y: 5 }] }] });
+    expect(r.laid).toEqual([{ id: 't1', laid: true }]);
+    const mine = r.tracks.filter((t) => t.laid === 't1');
+    expect([...new Set(mine.map((t) => t.width))].sort()).toEqual([0.6, 1.2]);
+    // the neck: straight out of the pad, within 1.5 times the width of its edge
+    for (const t of mine.filter((t) => t.width === 0.6)) for (const [ax, ay, bx, by] of segmentsOf(t.pts)) expect([ax, bx]).toEqual([3, 3]), expect(Math.max(rect(parts[0]!.pads[0]!, ax, ay), rect(parts[0]!.pads[0]!, bx, by))).toBeLessThanOrEqual(1.8);
+    // the rest at 1.2 mm, exactly the line through the points: no jog
+    const wide = mine.filter((t) => t.width === 1.2).flatMap((t) => segmentsOf(t.pts));
+    expect(wide.every(([ax, ay, bx, by]) => (ax === bx && ax === 3) || (ay === by && ay === 5) || (ax === bx && ax === 17))).toBe(true);
+    expect(wide.some(([ax, ay, bx, by]) => ay === 5 && by === 5 && Math.min(ax, bx) === 3 && Math.max(ax, bx) === 17)).toBe(true);
+  });
+
+  it('two connections of a net meeting at a point (or within half the width of it): the later ends there, a T, the stretch they share laid once', () => {
+    // like a USB-C receptacle's two VBUS pads joined and run to a MOSFET: J1.1 (8, 8) up to (8, 5)
+    // and across to Q1; J1.2 (12, 8) up to (12, 5) and across to (8.3, 5), 0.3 mm off the first's corner
+    const parts = [chip('J1', [pad('1', 8, 8, 0.6, 1.1, 'P'), pad('2', 12, 8, 0.6, 1.1, 'P')]), chip('Q1', [pad('1', 2, 5, 1.5, 1.5, 'P')])];
+    const laid = [
+      { id: 't1', netId: 'P', from: 0, to: 2, width: 1.2, layer: 'F.Cu' as const, points: [{ x: 8, y: 5 }] },
+      { id: 't2', netId: 'P', from: 1, to: 0, width: 1.2, layer: 'F.Cu' as const, points: [{ x: 12, y: 5 }, { x: 8.3, y: 5 }] },
+    ];
+    const r = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu'], rules: RULES, parts, powerNets: new Set(['P']), laid });
+    expect(r.laid).toEqual([{ id: 't1', laid: true }, { id: 't2', laid: true }]);
+    // t2 ends on t1's corner, as wide: nothing goes down to J1.1 a second time
+    const t2 = r.tracks.filter((t) => t.laid === 't2');
+    expect(t2.some((t) => t.width === 1.2 && t.pts.at(-2) === 8 && t.pts.at(-1) === 5)).toBe(true);
+    expect(t2.every((t) => t.pts.every((v, i) => i % 2 === 1 || v >= 8))).toBe(true);
+    expect(twice(r.tracks, 'P')).toEqual([]);
+    expect(r.connected('P', parts[0]!.pads[1]!, parts[1]!.pads[0]!)).toBe(true);
+  });
+
+  it('a thin branch laid to a pad its net reaches already ends on the wide copper laid before (a T), not beside it on the pad', () => {
+    // a 0.4 mm branch from C1 (6, 1) to J1.1, which the 1.2 mm trunk already leaves at y = 5
+    const parts = [chip('J1', [pad('1', 8, 8, 0.6, 1.1, 'P')]), chip('Q1', [pad('1', 2, 5, 1.5, 1.5, 'P')]), chip('C1', [pad('1', 6, 1, 0.6, 0.9, 'P')])];
+    const laid = [
+      { id: 't1', netId: 'P', from: 0, to: 1, width: 1.2, layer: 'F.Cu' as const, points: [{ x: 8, y: 5 }] },
+      { id: 't2', netId: 'P', from: 2, to: 0, width: 0.4, layer: 'F.Cu' as const, points: [] },
+    ];
+    const r = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu'], rules: RULES, parts, powerNets: new Set(['P']), laid });
+    expect(r.laid).toEqual([{ id: 't1', laid: true }, { id: 't2', laid: true }]);
+    const t2 = r.tracks.filter((t) => t.laid === 't2');
+    // straight down from C1 onto the trunk's centre line, not on to J1.1
+    expect(t2.map((t) => t.pts)).toEqual([[6, 1, 6, 5]]);
+  });
+
+  it('exact: the polyline as given, necked into the small pad only; refused where it does not keep its clearance, naming what is in the way', () => {
+    const parts = [chip('J1', [pad('1', 3, 8, 0.6, 1.1, 'P')]), chip('Q1', [pad('1', 17, 3, 1.5, 1.5, 'P')])];
+    const t1 = { id: 't1', netId: 'P', from: 0, to: 1, width: 1.2, exact: true, points: [{ x: 3, y: 5 }, { x: 17.3, y: 5.2 }] };
+    const r = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu'], rules: RULES, parts, powerNets: new Set(['P']), laid: [t1] });
+    expect(r.laid).toEqual([{ id: 't1', laid: true }]);
+    const mine = r.tracks.filter((t) => t.laid === 't1');
+    // as given, off the grid and off 45° too: (17.3, 5.2), then to the pad's centre
+    expect(mine.map((t) => t.width)).toEqual([0.6, 1.2]);
+    expect(mine[0]!.pts[0]).toBe(3);
+    expect(mine[0]!.pts[1]).toBe(8);
+    expect(rect(parts[0]!.pads[0]!, mine[0]!.pts[2]!, mine[0]!.pts[3]!)).toBeLessThanOrEqual(1.8);
+    expect(mine[1]!.pts.slice(2)).toEqual([3, 5, 17.3, 5.2, 17, 3]);
+    // a pad of another net on the way: not laid, and the router makes the connection its own way
+    const blocked = [...parts, chip('X1', [pad('1', 10, 5, 1, 1, 'X')]), chip('X2', [pad('1', 10, 9, 1, 1, 'X')])];
+    const r2 = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu', 'B.Cu'], rules: RULES, parts: blocked, powerNets: new Set(['P']), laid: [t1] });
+    expect(r2.laid![0]).toMatchObject({ id: 't1', laid: false, why: expect.stringMatching(/^not laid as given: at \([\d.]+, [\d.]+\) on F\.Cu, pad X1\.1 \(X\) is [\d.]+ mm from it \(0\.2 mm needed\)$/) });
+    expect(r2.connected('P', parts[0]!.pads[0]!, parts[1]!.pads[0]!)).toBe(true);
+  });
+
+  it('kept copper of another net on the straight line between two points is routed again round it, not the line bent round it', () => {
+    // B was routed before straight down across y = 5 on F.Cu; A is laid along y = 5 on F.Cu
+    const parts = [chip('P1', [pad('1', 2, 5, 1, 1, 'A')]), chip('P2', [pad('1', 18, 5, 1, 1, 'A')]), chip('Q1', [pad('1', 10, 1.5, 1, 1, 'B')]), chip('Q2', [pad('1', 10, 8.5, 1, 1, 'B')])];
+    const keep = { tracks: [{ netId: 'B', layer: 'F.Cu' as const, width: RULES.track, pts: [10, 1.5, 10, 8.5] }], vias: [] };
+    const r = route({ outline: { w: 20, h: 10 }, layers: ['F.Cu', 'B.Cu'], rules: RULES, parts, powerNets: new Set(), keep, laid: [{ id: 't1', netId: 'A', from: 0, to: 1, layer: 'F.Cu', points: [{ x: 5, y: 5 }, { x: 15, y: 5 }] }] });
+    expect(r.laid).toEqual([{ id: 't1', laid: true }]);
+    expect(r.tracks.filter((t) => t.laid === 't1').map((t) => t.pts)).toEqual([[2, 5, 18, 5]]);
+    expect(r.failed).toEqual([]);
+    expect(r.tracks.some((t) => t.netId === 'B' && t.layer === 'B.Cu')).toBe(true);
+  });
+});
+
+describe('copper laid twice is laid once (trimOverlaps)', () => {
+  const t = (pts: number[], width: number, more: object = {}) => ({ netId: 'P', layer: 'F.Cu' as const, width, pts, ...more });
+  it('a stretch along a wider track of the net, or along an equally wide one before it, is taken out; the rest stays', () => {
+    const wide = t([0, 0, 10, 0], 1.2);
+    const out = trimOverlaps([wide, t([2, 0, 5, 0, 5, 3], 0.5), t([8, 0, 12, 0], 1.2), t([0, 1, 10, 1], 1.2)], 1);
+    expect(out.map((x) => x.pts)).toEqual([[0, 0, 10, 0], [5, 0, 5, 3], [10, 0, 12, 0], [0, 1, 10, 1]]);
+  });
+  it('splits a track the overlap runs through the middle of; locked and drawn tracks, and those before `from`, stay', () => {
+    const out = trimOverlaps([t([4, 0, 6, 0], 1.2), t([0, 0, 10, 0], 1.2), t([4, 0, 6, 0], 0.5, { locked: true }), t([4, 0, 6, 0], 0.5, { id: 't9' })], 1);
+    expect(out.map((x) => x.pts)).toEqual([[4, 0, 6, 0], [0, 0, 4, 0], [6, 0, 10, 0], [4, 0, 6, 0], [4, 0, 6, 0]]);
+    // another net, another layer, or wider than what it runs along: not touched
+    const other = [t([0, 0, 10, 0], 0.5), { ...t([0, 0, 10, 0], 0.5), netId: 'Q' }, { ...t([0, 0, 10, 0], 0.5), layer: 'B.Cu' as const }, t([0, 0, 10, 0], 1)];
+    expect(trimOverlaps(other, 1)).toEqual(other);
+  });
+});
+
 describe('a net wider than its pads', () => {
   const pad = (number: string, x: number, y: number, w: number, h: number, netId: string): BoardPad => ({ number, x, y, w, h, shape: 'rect', netId, layers: ['F.Cu'] });
   const chip = (refdes: string, pads: BoardPad[]) => {
@@ -231,24 +348,16 @@ describe('a net wider than its pads', () => {
       expect(neckDrc({ parts, tracks: r.tracks, netNames: {} } as unknown as BoardView, widthOf)).toEqual([]);
     });
 
-    it('where the wide track with a neck finds no way, is laid at the width the pads take', () => {
+    it('where the wide track with a neck finds no way, is not laid (it never narrows away from its pads) and says what is in the way', () => {
       // a wall of pads with a 0.8 mm gap, far from the small pad: only 0.25 mm passes
       const parts = [...ends(), part('W1', wall('X', [0.5, 1.5, 2.5, 3.5])), part('W2', wall('Y', [5.3, 6.3, 7.3, 8.3, 9.3]))];
       const r = at(parts);
-      // laid, and says why not at the width asked: the gap in W2 is too narrow for it
-      expect(r.laid).toEqual([{ id: 't1', laid: true, why: expect.stringMatching(/^laid 0\.25 mm wide, not 0\.5 mm: no way for a 0\.5 mm track from U1\.1 to J1\.1 on F\.Cu: at \([\d.]+, [\d.]+\) on F\.Cu, pad W2\.\d \(Y\) is [\d.]+ mm from it \(0\.2 mm needed\)/), at: expect.any(Object) }]);
-      const mine = r.tracks.filter((t) => t.laid === 't1');
-      expect(mine.length).toBeGreaterThan(0);
-      // at the signal width all along (a power track is not widened again), through the gap
-      const len = lengths(mine, 'P');
-      expect([...len.keys()]).toEqual([RULES.track]);
-      expect(len.get(RULES.track)!).toBeGreaterThan(15);
-      expect(mine.some((t) => segmentsOf(t.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(10, 4.4) < 0.2))).toBe(true);
+      expect(r.laid).toEqual([{ id: 't1', laid: false, why: expect.stringMatching(/^no way for a 0\.5 mm track from U1\.1 to J1\.1 on F\.Cu: at \([\d.]+, [\d.]+\) on F\.Cu, pad W2\.\d \(Y\) is [\d.]+ mm from it \(0\.2 mm needed\)/), at: expect.any(Object) }]);
+      expect(r.tracks.some((t) => t.laid)).toBe(false);
+      // the router routes the connection its own way
       expect(r.connected('P', parts[0]!.pads[0]!, parts[1]!.pads[0]!)).toBe(true);
       expect(r.failed.filter((f) => f.netId === 'P')).toEqual([]);
       clearOfPads(r, parts, RULES.clearance);
-      // longer than a neck: DRC.NECK says so
-      expect(neckDrc({ parts, tracks: r.tracks, netNames: {} } as unknown as BoardView, widthOf).map((d) => d.code)).toEqual(['DRC.NECK']);
     });
 
     it('with no way at either width, is not laid and says why', () => {
@@ -256,7 +365,7 @@ describe('a net wider than its pads', () => {
       const parts = [...ends(), part('W1', wall('X', [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5]))];
       const r = at(parts);
       // where the wall closes the way, and the pads that close it
-      expect(r.laid).toEqual([{ id: 't1', laid: false, why: expect.stringMatching(/^no way for a 0\.25 mm track from U1\.1 to J1\.1 on F\.Cu: at \([\d.]+, [\d.]+\) on F\.Cu, pad W1\.\d+ \(X\) is [\d.]+ mm from it \(0\.2 mm needed\); pad W1\.\d+ \(X\)/), at: { x: expect.any(Number), y: expect.any(Number) } }]);
+      expect(r.laid).toEqual([{ id: 't1', laid: false, why: expect.stringMatching(/^no way for a 0\.5 mm track from U1\.1 to J1\.1 on F\.Cu: at \([\d.]+, [\d.]+\) on F\.Cu, pad W1\.\d+ \(X\) is [\d.]+ mm from it \(0\.2 mm needed\); pad W1\.\d+ \(X\)/), at: { x: expect.any(Number), y: expect.any(Number) } }]);
       expect(Math.abs(r.laid![0]!.at!.x - 10)).toBeLessThan(1);
       expect(r.tracks.some((t) => t.laid)).toBe(false);
     });

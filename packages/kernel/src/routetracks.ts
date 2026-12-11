@@ -669,7 +669,8 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
   // width class, and the copper held for them (a via's on every layer: l = -1)
   const reserved = new Map<number, { path: number[]; k: number }>();
   const held: { net: number; l: number; ax: number; ay: number; bx: number; by: number; w: number }[] = [];
-  const clearOf = (net: number, l: number, width: number, segs: [number, number, number, number][]) => {
+  /** Whether segments of a net (width wide, on layer l) keep the clearance from everything of other nets laid so far, and from the ways out kept for other nets' pads (unless `escapes` is false). */
+  const clearOf = (net: number, l: number, width: number, segs: [number, number, number, number][], escapesToo = true) => {
     const need = rules.clearance + width / 2 - 1e-3;
     const layer = layers[l]!;
     for (const [ax, ay, bx, by] of segs) {
@@ -683,7 +684,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
         const d = padDist(p);
         for (let i = 0; i <= steps; i++) if (d(ax + ((bx - ax) * i) / steps, ay + ((by - ay) * i) / steps) < need) return false;
         // a reserved escape stub of another net
-        const e = escapes[q];
+        const e = escapesToo ? escapes[q] : null;
         if (e && e.l === l) {
           const stub = rules.clearance + (width + rules.track) / 2 - 1e-3;
           for (const [cx, cy, dx, dy] of [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]] as const) {

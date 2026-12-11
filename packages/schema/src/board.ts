@@ -184,6 +184,8 @@ export interface LaidTrack {
   layer?: CopperLayer;
   /** mm; absent: the net's width (its own, else the power or signal width). */
   width?: number;
+  /** Laid exactly as given: the polyline from pad to pad through the points (only necked into a pad too small for it), not a way the router finds between them. */
+  exact?: boolean;
   /**
    * The points it goes through, in order: each relative to the end pad it was nearer when laid
    * (mm from that pad's centre, not turned with the part), so it moves with that part; `layer`:
@@ -1240,7 +1242,7 @@ export interface CurrentView {
   copperUm: Partial<Record<CopperLayer, number>>;
   /** Every net with a max_current and copper, and every power net with copper but none (unknown). */
   nets: CurrentNet[];
-  /** Every track counted of a net with a current (not those inside the net's own pour, nor pieces up to 1 mm). */
+  /** Every track counted of a net with a current (not those inside the net's own pour, nor pieces up to 1 mm off its pads). */
   tracks: CurrentTrack[];
   /** The via groups that are the only way across between two layers' copper (cuts), of a net with a current. */
   vias: CurrentVias[];
@@ -1296,7 +1298,7 @@ export interface BoardView {
    * The connections the agent laid with draw_track (BoardSettings.laid), as they stand on this
    * placement: ends as "U1.3", points in board mm; after routing, whether each was laid as asked.
    */
-  laid?: { id: string; netId: string; from: string; to: string; layer?: CopperLayer; width?: number; through: { x: number; y: number; layer?: CopperLayer }[]; laid?: boolean; why?: string; at?: { x: number; y: number } }[];
+  laid?: { id: string; netId: string; from: string; to: string; layer?: CopperLayer; width?: number; exact?: boolean; through: { x: number; y: number; layer?: CopperLayer }[]; laid?: boolean; why?: string; at?: { x: number; y: number } }[];
   /** Nets with locked copper (BoardSettings.locked): how much; after routing, how much of it still holds. */
   locked?: { netId: string; tracks: number; vias: number; heldTracks?: number; heldVias?: number }[];
   /** Identifies this placement (parts, nets, outline, rules); the route step records it. */
