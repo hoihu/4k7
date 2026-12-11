@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BoardPad, BoardPart, BoardView } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { exploreMain, refinable, refinePlacement } from '../src/refine.ts';
-import { buck } from './fixtures.ts';
+import type { Transaction } from '@4k7/schema';
+import { buck, twoBoards } from './fixtures.ts';
 
 /** A part at (x, y) with 1 × 1 mm pads at the given offsets on the given nets (rotation 0). */
 function part(refdes: string, x: number, y: number, pads: [number, number, string][], more: Partial<BoardPart> = {}): BoardPart {
@@ -115,5 +116,69 @@ describe('placement in the design', () => {
       expect(r.options.map((o) => o.routability)).toEqual([...r.options.map((o) => o.routability)].sort((x, y) => x - y));
       expect(k.transact({ summary: 'apply', ops: [{ op: 'propose_placement', parts: improved.parts as never }] }).status).toBe('ok');
     } else expect(r.explored).toMatch(/^no turn, shift or swap/);
+  });
+
+  /*
+   * An LDO (AMS1117, SOT-223: its VOUT tab on +3V3 at 0.8 A) between its source J1 on the left
+   * and its load J2 on the right, at 90° with the tab towards the load; J3's pull-ups (R1, R2 to
+   * +3V3) below. Counting every connection's mm alike, explore turned U2 to 270° (hoihu/4k7#375):
+   * the tab away from its load, a few signal mm shorter. Weighted by current it stays.
+   */
+  const ldo = (s = '', sheet?: string): Transaction['ops'] => {
+    const on = sheet ? { sheet } : {};
+    return [
+      { op: 'add_part', part: 'generic:CONN_1x2', refdes: `J1${s}`, ...on },
+      { op: 'add_part', part: 'generic:CONN_1x2', refdes: `J2${s}`, ...on },
+      { op: 'add_part', part: 'generic:CONN_1x4', refdes: `J3${s}`, ...on },
+      { op: 'add_part', part: 'ams:AMS1117-3.3', refdes: `U2${s}`, ...on },
+      { op: 'add_part', part: 'generic:R', refdes: `R1${s}`, params: { resistance: '4.7k' }, ...on },
+      { op: 'add_part', part: 'generic:R', refdes: `R2${s}`, params: { resistance: '4.7k' }, ...on },
+      { op: 'connect', pins: [`J1${s}.1`, `U2${s}.VIN`], net: `+5V${s}` },
+      { op: 'connect', pins: [`J1${s}.2`, `J2${s}.2`, `U2${s}.GND`, `J3${s}.4`], net: 'GND' },
+      { op: 'connect', pins: [`J2${s}.1`, `U2${s}.VOUT`, `R1${s}.1`, `R2${s}.1`], net: `+3V3${s}` },
+      { op: 'set_net', net: `+3V3${s}`, voltage: 3.3, max_current: 0.8 },
+      { op: 'connect', pins: [`J3${s}.2`, `R1${s}.2`], net: `SDA${s}` },
+      { op: 'connect', pins: [`J3${s}.3`, `R2${s}.2`], net: `SCL${s}` },
+      { op: 'connect', pins: [`J3${s}.1`], net: `INT${s}` },
+    ];
+  };
+  const arrangement = (s: string, j1: [number, number], j3: [number, number], rot: 90 | 270 = 90) => ({
+    parts: [
+      { ref: `J1${s}`, x_mm: j1[0], y_mm: j1[1], rot: 0 as const },
+      { ref: `U2${s}`, x_mm: 20, y_mm: 15, rot },
+      { ref: `J2${s}`, x_mm: 36, y_mm: 15, rot: 0 as const },
+      { ref: `J3${s}`, x_mm: j3[0], y_mm: j3[1], rot: 0 as const },
+    ],
+    width_mm: 40,
+    height_mm: 30,
+  });
+  type Explored = { options: { parts?: { ref: string; rot?: number }[]; turned?: string[] }[]; explored?: string };
+  const u2After = (r: Explored, ref: string) => r.options.find((o) => o.parts)?.parts?.find((p) => p.ref === ref)?.rot ?? 90;
+
+  it('try_placements explore weighs a power connection by its current: it keeps a regulator\'s tab towards its load', () => {
+    const k = new Kernel();
+    expect(k.transact({ summary: 'ldo', ops: ldo() }).status).toBe('ok');
+    const r = k.query({ op: 'try_placements', candidates: [arrangement('', [4, 15], [20, 26])] }) as Explored;
+    expect(u2After(r, 'U2')).toBe(90);
+    expect(r.options.some((o) => o.turned)).toBe(false);
+  });
+
+  it('try_placements says when explore turned a part with a power tab', () => {
+    const k = new Kernel();
+    expect(k.transact({ summary: 'ldo', ops: ldo() }).status).toBe('ok');
+    // the source above, the pull-ups below: turning U2 round is worth it here, and said
+    const r = k.query({ op: 'try_placements', candidates: [arrangement('', [20, 4], [20, 26])] }) as Explored;
+    const o = r.options.find((x) => x.parts)!;
+    expect(u2After(r, 'U2')).not.toBe(90);
+    expect(o.turned).toEqual([expect.stringMatching(/^U2 turned 90→(180|270): its \+3V3 tab faces another way/)]);
+  });
+
+  it('on the second board too: the LDO on the LED board keeps its tab towards its load', () => {
+    const k = twoBoards();
+    const t = k.transact({ summary: 'ldo', ops: ldo('0', 'LED') });
+    expect(t.status, JSON.stringify(t.rejection)).toBe('ok');
+    const r = k.query({ op: 'try_placements', board: 'LED board', candidates: [arrangement('0', [4, 15], [20, 26])] }) as Explored;
+    expect(u2After(r, 'U20')).toBe(90);
+    expect(r.options.some((o) => o.turned)).toBe(false);
   });
 });

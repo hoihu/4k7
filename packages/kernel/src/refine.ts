@@ -15,7 +15,7 @@
  * checks the result on the placement as the placer then makes it. Every move keeps the parts
  * clear of each other and inside the outline as the placer keeps them.
  */
-import { cutoutDistance, insideBoard, matingOf, padHasPin, type BoardView } from '@4k7/schema';
+import { cutoutDistance, insideBoard, matingOf, padHasPin, type BoardPart, type BoardView } from '@4k7/schema';
 import { CONGESTION_WEIGHT, CROSSING_MM, Grid, boardOf } from './congestion.ts';
 import { boxInKeepout, partForbidden } from './keepgeo.ts';
 
@@ -77,11 +77,33 @@ export function refinable(b: Pick<BoardView, 'parts'>): Set<string> {
 }
 
 /**
+ * A part's tab: its largest pad, at least twice the area of any other, on a net in `weights` (a
+ * regulator's output tab, a power part's exposed pad). Its other pads on that net (SOT-223's pin 2
+ * beside the VOUT tab) are left out of the weighted measure: the current leaves through the tab,
+ * so that net's ratsnest is drawn from there. The tab's pad index, or -1.
+ */
+export function tabOf(p: Pick<BoardPart, 'pads'>, weights: Map<string, number>): number {
+  let k = -1;
+  p.pads.forEach((q, j) => {
+    if (k < 0 || q.w * q.h > p.pads[k]!.w * p.pads[k]!.h) k = j;
+  });
+  const t = p.pads[k];
+  if (!t?.netId || !weights.has(t.netId) || p.pads.some((q, j) => j !== k && q.w * q.h * 2 > t.w * t.h)) return -1;
+  return k;
+}
+
+/** The pads `tabOf` leaves out of the weighted measure: the tab's part's other pads on its net. */
+export function besideTab(p: Pick<BoardPart, 'pads'>, weights: Map<string, number>): Set<number> {
+  const k = tabOf(p, weights);
+  return new Set(k < 0 ? [] : p.pads.flatMap((q, j) => (j !== k && q.netId === p.pads[k]!.netId ? [j] : [])));
+}
+
+/**
  * The board as the searches see it. `planeNets`: nets on a dedicated inner plane (left out);
  * `margin`: how far the placer keeps its own parts' courtyards inside the outline (parts someone
  * placed may go up to the edge clearance).
  */
-function model(b: BoardView, planeNets: Set<string>, margin: number) {
+function model(b: BoardView, planeNets: Set<string>, margin: number, weights?: Map<string, number>) {
   const parts = b.parts.map((p) => {
     // the pads and the courtyard as at rotation 0, round the part's centre
     const back = (360 - p.rot) % 360;
@@ -109,17 +131,20 @@ function model(b: BoardView, planeNets: Set<string>, margin: number) {
   // nets as small numbers, each with its pads (part, pad); the measured ones only
   const netNo = new Map<string, number>();
   const members: { i: number; k: number }[][] = [];
-  parts.forEach((q, i) =>
+  parts.forEach((q, i) => {
+    const beside = weights ? besideTab(q.p, weights) : new Set<number>();
     q.pads.forEach((pad, k) => {
-      if (!pad.net || planeNets.has(pad.net)) return;
+      if (!pad.net || planeNets.has(pad.net) || beside.has(k)) return;
       let n = netNo.get(pad.net);
       if (n === undefined) {
         netNo.set(pad.net, (n = members.length));
         members.push([]);
       }
       members[n]!.push({ i, k });
-    }),
-  );
+    });
+  });
+  // what a mm of each net's ratsnest counts (exploreMain: a power net's more, see netWeights in trial.ts)
+  const weightOf = [...netNo.entries()].sort((a, c) => a[1] - c[1]).map(([id]) => weights?.get(id) ?? 1);
   const netsOf = parts.map((q) => [...new Set(q.pads.flatMap((x) => (x.net && netNo.has(x.net) ? [netNo.get(x.net)!] : [])))]);
 
   /** The net's ratsnest (minimum spanning tree, as ratsnest() draws it), the parts in `over` where it says. */
@@ -164,6 +189,7 @@ function model(b: BoardView, planeNets: Set<string>, margin: number) {
   };
   const trees = members.map((_, n) => treeOf(n));
   const len = (ls: Line[]) => ls.reduce((s, l) => s + Math.hypot(l.x2 - l.x1, l.y2 - l.y1), 0);
+  const wlen = (ls: Line[]) => ls.reduce((s, l) => s + weightOf[l.net]! * Math.hypot(l.x2 - l.x1, l.y2 - l.y1), 0);
   // the congestion of the lines as they stand (the room the pads leave is taken as it is now)
   const grid = new Grid(boardOf(b));
   for (const l of trees.flat()) grid.add(l);
@@ -268,7 +294,7 @@ function model(b: BoardView, planeNets: Set<string>, margin: number) {
     attach.forEach((a, i) => {
       if (a && (over.has(i) || over.has(a.pa))) attached += attachCost(i, over) - attachCost(i);
     });
-    return CROSSING_MM * (crossingsOf(come) - crossingsOf(gone)) + len(come) - len(gone) + CONGESTION_WEIGHT * grid.delta(gone, come) + attached;
+    return CROSSING_MM * (crossingsOf(come) - crossingsOf(gone)) + wlen(come) - wlen(gone) + CONGESTION_WEIGHT * grid.delta(gone, come) + attached;
   };
   /** Take the moves in `over`. */
   const apply = (over: Map<number, Pose>) => {
@@ -349,10 +375,12 @@ export function refinePlacement(b: BoardView, movable: Set<string>, planeNets: S
  * together), always with the parts that follow it (belongs_to, as the placer moves them along).
  * The first change that helps is taken, and the search goes on round the list until a full round
  * finds none or `budgetMs` is up. Returns the main parts' new places (only those that changed).
+ * `weights`: what a mm of a net's ratsnest counts (absent: 1), so a power connection weighs more
+ * than a pull-up's, drawn from a part's tab on that net (tabOf; try_placements, trial.ts netWeights).
  */
-export function exploreMain(b: BoardView, mains: string[], planeNets: Set<string>, margin: number, budgetMs = 3000): RefineResult {
+export function exploreMain(b: BoardView, mains: string[], planeNets: Set<string>, margin: number, budgetMs = 3000, weights?: Map<string, number>): RefineResult {
   const t0 = Date.now();
-  const m = model(b, planeNets, margin);
+  const m = model(b, planeNets, margin, weights);
   const before = m.measure();
   const main = mains.map((r) => m.byRef.get(r)).filter((i): i is number => i !== undefined);
   // each main part's followers: the parts that belong with it (directly or through another), not placed by anyone

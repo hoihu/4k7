@@ -1289,7 +1289,7 @@ export const QueryOp = z.discriminatedUnion('op', [
       .min(1)
       .max(8),
     route: z.boolean().optional().describe('Also route each option for a few seconds (a trial: how many connections it closes). Slower; use it to choose between options whose ratsnest is close'),
-    explore: z.boolean().optional().describe('Then improve on the best option (default true): turn its main parts, swap two of them, shift one a few mm, keeping each change that makes the ratsnest cross less and shorter; the result is one more option, with its parts to apply'),
+    explore: z.boolean().optional().describe('Then improve on the best option (default true): turn its main parts, swap two of them, shift one a few mm, keeping each change that makes the ratsnest cross less and shorter, the lines of a power net weighed by its current (1, +1 for a supply rail, +1 per amp of max_current; from the tab of a regulator on it); the result is one more option, with its parts to apply, and turned names a part with a power tab it turned (check that tab still faces its load)'),
   }).describe('Compare arrangements of the main parts without changing the design: each is placed as propose_placement would place it (small parts round them, refined) and measured (ratsnest length, crossing ratsnest lines, congestion, overlaps, board size; with route a trial routing). Then the kernel improves on the best (explore) and adds that as an option. Lists the current placement too, then the options best first. Apply the winner with design_edit propose_placement and its parts'),
   z.object({
     op: z.literal('suggest_moves'), board: boardRef,
