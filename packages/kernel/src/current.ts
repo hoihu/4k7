@@ -262,6 +262,40 @@ function irDropOf(cu: NetCopper, split: ReturnType<typeof solveSplit>, voltage: 
   };
 }
 
+/** Where a net's current has a known way: the pads (`partId:padNumber`) of its one source and of its stated loads. */
+export type Trunk = { source: string[]; loads: string[] };
+
+/**
+ * The nets whose wide copper only needs to run between their source and their loads: loads stated
+ * (set_net loads), one source on this board (as the split's), and what of the net's current no load
+ * places (max_current less the loads) fits the class width (power or signal) on every track layer.
+ * The router and the drawn-copper helper lay the net's width only on the connections of its tree
+ * between those pads, the others at the class width. See docs/design/layout.md §14.
+ */
+export function routeTrunks(d: Design, b: BoardView): Record<string, Trunk> {
+  const out: Record<string, Trunk> = {};
+  const sources = powerSources(d);
+  const copperUm = layerCopper(b);
+  const layers = b.layers.filter((l) => l === 'F.Cu' || l === 'B.Cu' || !b.planes.some((pl) => pl.layer === l));
+  const key = (part: BoardPart, pad: BoardPad) => `${part.componentId}:${pad.number}`;
+  for (const n of Object.values(d.nets)) {
+    const stated = statedLoads(d, n.id);
+    const src = sources.get(n.id) ?? [];
+    if (!stated.length || src.length !== 1) continue;
+    const pinsOf = (componentId: string, pins: string[]) =>
+      b.parts.flatMap((part) => (part.componentId !== componentId ? [] : part.pads.filter((q) => q.netId === n.id && padPins(q).some((x) => pins.includes(x) || pins.includes(x.toUpperCase()))).map((q) => key(part, q))));
+    const source = pinsOf(src[0]!.componentId, src[0]!.pins);
+    const loads = stated.flatMap((l) => pinsOf(l.componentId, l.pins));
+    if (!source.length || !loads.length) continue;
+    const sum = stated.reduce((s, l) => s + l.amps, 0);
+    const rest = Math.max(0, (n.attrs.maxCurrent ?? 0) - sum);
+    const w = isPowerNet(n) ? b.rules.powerTrack : b.rules.track;
+    if (rest > 1e-9 && layers.some((l) => trackCurrentFor(w, copperUm[l] ?? 35, currentRise(b.rules)) < rest)) continue;
+    out[n.id] = { source, loads };
+  }
+  return out;
+}
+
 /** The loads set_net loads states on a net, less those of a part or pin no longer on it (the schematic's part of netLoads: SEM.LDO_DISSIPATION uses it too). */
 export function statedLoads(d: Design, netId: string): NetLoad[] {
   const out: NetLoad[] = [];

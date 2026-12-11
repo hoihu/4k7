@@ -13,13 +13,14 @@
  * routed to the last connection matters more than tidy tracks or few vias. The best pass wins.
  */
 import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
+import type { Trunk } from './current.ts';
 import { offPads } from './drc.ts';
 import { neckReach, polyLength, r3, reversePts, segDist, segmentsOf, segSegDist, trimOverlaps } from './geom.ts';
 import { Heap } from './heap.ts';
 import { keptCopper, type KeptCopper } from './keep.ts';
 import { routeLines } from './pairroute.ts';
 import { passDrops } from './routedrops.ts';
-import { type Conn, CORRIDOR, cutPts, EDGE, G, HISTORY_STEP, inArea, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
+import { type Conn, CORRIDOR, cutPts, EDGE, G, HISTORY_STEP, inArea, markThin, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
 import { passPours } from './routepours.ts';
 import { passSearch } from './routesearch.ts';
 import { passTracks } from './routetracks.ts';
@@ -49,6 +50,13 @@ export interface RouteInput {
   powerNets: Set<string>;
   /** Track width per net (the user's choice, mm), where its pads allow it; else the class width. */
   netWidths?: Record<string, number>;
+  /**
+   * Nets whose current has a known way (routeTrunks, current.ts): the pads of the source and the
+   * loads. Only the connections between them take the net's width (netWidths); the others, and the
+   * drops of other pads, the class width. They are routed after the rest, so the trunk's copper is
+   * there first and a branch joins it, not the other way round.
+   */
+  trunks?: Record<string, Trunk>;
   /**
    * How far the pours keep from a net's copper, where it is more than their own clearance: a line
    * at a set impedance (a coplanar line's gap to the ground beside it, or a microstrip's distance
@@ -213,6 +221,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   const pads: BoardPad[] = input.parts.flatMap((p) => p.pads);
   const owner = input.parts.flatMap((p) => p.pads.map(() => p));
   const conns = connections(pads);
+  markThin(conns, input);
   let best: ReturnType<typeof routeOnce> | null = null;
   // nets with a dedicated (inner) plane are connected through it, not with tracks; so are two
   // pads of a net inside the same area plane of it (its other pads get tracks)
@@ -233,7 +242,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   const pairs: Conn[] = (input.drawn?.only?.pairs ?? []).map(([a, b]) => ({ netId: a.netId!, a: pads.indexOf(a), b: pads.indexOf(b), len: Math.hypot(a.x - b.x, a.y - b.y) }));
   // shortest first; the nets asked to go first (route_first) before all others, in every pass
   const first = (c: Conn) => (input.routeFirst?.has(c.netId) ? 0 : 1);
-  const firstOrder = [...pairs, ...conns.filter((c) => !throughPlane.has(c) && inScope(c) && !dedicated.has(c.netId) && !viaArea(c))].sort((x, y) => first(x) - first(y) || x.len - y.len || x.netId.localeCompare(y.netId) || x.a - y.a);
+  const firstOrder = [...pairs, ...conns.filter((c) => !throughPlane.has(c) && inScope(c) && !dedicated.has(c.netId) && !viaArea(c))].sort((x, y) => first(x) - first(y) || +!!x.thin - +!!y.thin || x.len - y.len || x.netId.localeCompare(y.netId) || x.a - y.a);
   let order = firstOrder;
   const t0 = now();
   const deadline = t0 + (input.budgetMs ?? 90_000);
@@ -1172,7 +1181,8 @@ function routeOnce(
     // the net's own width, else on a power net the power width; near a pad too small for it the
     // track narrows to the widest width that pad takes (a neck, see necks), and runs at its width
     // again clear of it
-    const own = input.netWidths?.[c.netId];
+    // (a connection off its net's trunk: the class width, as if the net had none of its own)
+    const own = c.thin ? undefined : input.netWidths?.[c.netId];
     const chosen = own ? trackClass(own) : input.powerNets.has(c.netId) ? 1 : 0;
     // a power track that finds no way is necked down to the signal width all along. A width the
     // user set for the net is a requirement: failing that, the widest both end pads take, widened
@@ -1243,7 +1253,7 @@ function routeOnce(
       return path;
     }
     // (a route may also start on copper laid earlier for this net: then it starts right there)
-    const copper = commit(c.netId, net, k, path, padAt(find(c.b), path[0]!), padAt(find(c.a), path.at(-1)!));
+    const copper = commit(c.netId, net, k, path, padAt(find(c.b), path[0]!), padAt(find(c.a), path.at(-1)!), false, undefined, c.thin ? widths[chosen] : undefined);
     neck.run = 0;
     union(c.a, c.b);
     groupCells.get(find(c.a))!.push(...copper);

@@ -8,7 +8,7 @@ import { boardName, ownTrackWidth } from './boards.ts';
 import { stableJson } from './canonical.ts';
 import { type Board as CongestionBoard, congestion } from './congestion.ts';
 import { boardInputs, Memo } from './derive.ts';
-import { currentCheck, currentDrc } from './current.ts';
+import { currentCheck, currentDrc, routeTrunks } from './current.ts';
 import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
 import { viewOf } from './drawing.ts';
 import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
@@ -301,7 +301,7 @@ const COPPER_FORMAT = 2;
  */
 export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; route?: boolean; onProgress?: (p: RouteProgress) => void; onBest?: (c: StoredCopper) => void } = {}): BoardView {
   if (!b.parts.length || (b.routing !== 'done' && !opts.route)) return b;
-  const { powerNets, planes, netWidths, key, basis } = routeSetup(d, b);
+  const { powerNets, planes, netWidths, trunks, key, basis } = routeSetup(d, b);
   const pads = b.parts.flatMap((p) => p.pads);
   const kept = d.board?.copper?.key === key ? d.board.copper : null;
   // routed before for another placement on the same board: the router keeps what still holds of
@@ -414,7 +414,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
   // (worked out from the nets' max_current and current_rise_c afresh on kept copper: no re-route)
   routed.current = currentCheck(d, routed);
   const viaIds = b.drawn ? undefined : new Map(routerCopperIds(d, b, routed).vias);
-  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeViaDrc(routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? netWidths[id] ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
+  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeViaDrc(routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
   // a connection the agent laid that found no way: the router routed it its own way, and says why
   for (const t of routed.laid ?? []) {
     if (t.laid !== false) continue;
@@ -490,7 +490,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
  * vias placed on purpose and, with drawn copper, that copper; `extra` adds to it.
  */
 export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInput> = {}): RouteInput {
-  const { powerNets, planes, netWidths, gaps, routeFirst, netLayers, holeCopper } = routeSetup(d, b);
+  const { powerNets, planes, netWidths, trunks, gaps, routeFirst, netLayers, holeCopper } = routeSetup(d, b);
   // the lines at a set impedance and the planes under them (the router keeps those planes whole)
   const lines: NonNullable<RouteInput['lines']> = [];
   for (const v of b.impedance ?? []) {
@@ -506,6 +506,7 @@ export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInp
     parts: b.parts,
     powerNets,
     netWidths,
+    ...(Object.keys(trunks).length ? { trunks } : {}),
     ...(routeFirst.size ? { routeFirst } : {}),
     ...(Object.keys(netLayers).length ? { netLayers } : {}),
     ...(Object.keys(gaps).length ? { pourGaps: gaps } : {}),
@@ -594,6 +595,10 @@ function routeSetup(d: Design, b: BoardView) {
   // a net's own width on this board, or the one its impedance rule gives (on its first layer)
   const netWidths: Record<string, number> = Object.fromEntries(Object.values(d.nets).flatMap((n) => { const w = ownTrackWidth(d, n); return w ? [[n.id, w.mm]] : []; }));
   for (const v of b.impedance ?? []) if (v.layers[0]) for (const id of v.nets) netWidths[id] = v.layers[0].width;
+  // a net with stated loads and one source: its width only on the way between them (layout.md §14)
+  const trunks = routeTrunks(d, b);
+  // (in the keys only where the net has a width of its own: else the trunk changes nothing the router lays)
+  const keyTrunks = Object.entries(trunks).filter(([id]) => netWidths[id]);
   // how far the pours keep from a line at a set impedance
   const gaps = pourGaps(b.impedance);
   // the fab's distance from a hole's wall to other copper, which the pours keep (routepours.ts)
@@ -609,7 +614,7 @@ function routeSetup(d: Design, b: BoardView) {
   const routeFirst = new Set(Object.values(d.nets).filter((n) => n.attrs.routeFirst).map((n) => n.id));
   const netLayers: Record<string, CopperLayer> = Object.fromEntries(Object.values(d.nets).flatMap((n) => (n.attrs.layer && b.layers.includes(n.attrs.layer) ? [[n.id, n.attrs.layer]] : [])));
   const steer = routeFirst.size || Object.keys(netLayers).length ? ['steer', [...routeFirst].sort(), Object.entries(netLayers).sort()] : [];
-  const key = hash(stableJson([COPPER_FORMAT, b.placementKey, [...powerNets].sort(), Object.entries(netWidths).sort(), ...(b.drawn ? ['drawn', b.drawn] : []), ...(Object.keys(gaps).length ? ['gaps', Object.entries(gaps).sort()] : []), ...(holesCut ? ['holes', holeCopper ?? {}] : []), ...(locked.length ? ['locked', locked] : []), ...steer]));
+  const key = hash(stableJson([COPPER_FORMAT, b.placementKey, [...powerNets].sort(), Object.entries(netWidths).sort(), ...(b.drawn ? ['drawn', b.drawn] : []), ...(Object.keys(gaps).length ? ['gaps', Object.entries(gaps).sort()] : []), ...(holesCut ? ['holes', holeCopper ?? {}] : []), ...(locked.length ? ['locked', locked] : []), ...(keyTrunks.length ? ['trunks', keyTrunks.sort()] : []), ...steer]));
   // the pads dropping through vias the agent placed (add_vias drop), per net
   const drops = (d.board?.vias ?? []).filter((g) => g.kind === 'drop');
   // the connections the agent laid (a change routes that net again)
@@ -622,10 +627,10 @@ function routeSetup(d: Design, b: BoardView) {
     nets: Object.fromEntries(
       Object.keys(d.nets)
         .sort()
-        .map((id) => [id, hash(stableJson([powerNets.has(id), netWidths[id] ?? null, drops.filter((g) => g.netId === id).map((g) => [g.pad, g.offsets ?? g.count ?? null, g.drill ?? null, g.size ?? null]), planes.filter((pl) => pl.netId === id).map((pl) => [pl.layer, !!pl.area, pl.style ?? null]), ...(gaps[id] !== undefined ? [gaps[id]] : []), ...(laid.some((t) => t.netId === id) ? ['laid', laid.filter((t) => t.netId === id)] : []), ...(locked.some((l) => l.netId === id) ? ['locked', locked.filter((l) => l.netId === id)] : []), ...(routeFirst.has(id) ? ['first'] : []), ...(netLayers[id] ? ['layer', netLayers[id]] : [])]))]),
+        .map((id) => [id, hash(stableJson([powerNets.has(id), netWidths[id] ?? null, drops.filter((g) => g.netId === id).map((g) => [g.pad, g.offsets ?? g.count ?? null, g.drill ?? null, g.size ?? null]), planes.filter((pl) => pl.netId === id).map((pl) => [pl.layer, !!pl.area, pl.style ?? null]), ...(gaps[id] !== undefined ? [gaps[id]] : []), ...(laid.some((t) => t.netId === id) ? ['laid', laid.filter((t) => t.netId === id)] : []), ...(locked.some((l) => l.netId === id) ? ['locked', locked.filter((l) => l.netId === id)] : []), ...(routeFirst.has(id) ? ['first'] : []), ...(netLayers[id] ? ['layer', netLayers[id]] : []), ...(trunks[id] && netWidths[id] ? ['trunk', trunks[id]] : [])]))]),
     ),
   };
-  return { powerNets, planes, netWidths, gaps, routeFirst, netLayers, holeCopper, key, basis };
+  return { powerNets, planes, netWidths, trunks, gaps, routeFirst, netLayers, holeCopper, key, basis };
 }
 
 /** The key copper routed for this design's board now would be kept under (see BoardSettings.copper). */
