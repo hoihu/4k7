@@ -831,8 +831,8 @@ const HANG_EPS = 0.005;
 
 /**
  * The helper's copper left hanging, until nothing more is (on `nets`, or every net): a track with an
- * end that meets no copper of its net (a pad or a pour on its layer, a via, another track on its
- * layer), a via that joins fewer than two things (one where its net has a plane or pour to drop
+ * end that meets no copper of its net (a pad on its layer, a via, another track on its layer; a pour
+ * on its layer only where its other end meets one of those), a via that joins fewer than two things (one where its net has a plane or pour to drop
  * onto). Your own copper is never among them: it only counts as copper to land on. Taking a piece up
  * can leave the next one hanging, so a broken connection goes back to its next pad or junction.
  * `gone`: copper to count as taken up already. Returns the ids, `gone` included.
@@ -858,13 +858,15 @@ function hangingHelper(board: BoardView, dc: DrawnCopper, nets: Set<string> | nu
     const lands = (t: Track, x: number, y: number) =>
       ps.some((q) => onLayer(q, t.layer) && padPointDist(q, x, y) <= t.width / 2 + HANG_EPS) ||
       vs.some((v) => there(v) && Math.hypot(v.x - x, v.y - y) <= (v.pad + t.width) / 2 + HANG_EPS) ||
-      ts.some((o) => o !== t && there(o) && o.layer === t.layer && segs.get(o)!.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + HANG_EPS)) ||
-      pour(netId, t.layer, x, y);
+      ts.some((o) => o !== t && there(o) && o.layer === t.layer && segs.get(o)!.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + HANG_EPS));
     for (let more = true; more; ) {
       more = false;
       for (const t of ts) {
         if (!mine(t as DrawnTrack) || !there(t)) continue;
-        if (lands(t, t.pts[0]!, t.pts[1]!) && lands(t, t.pts.at(-2)!, t.pts.at(-1)!)) continue;
+        const [x0, y0, x1, y1] = [t.pts[0]!, t.pts[1]!, t.pts.at(-2)!, t.pts.at(-1)!];
+        const [a, z] = [lands(t, x0, y0), lands(t, x1, y1)];
+        // (an end may stop in the pour only where the other meets copper: a piece that touches nothing but the pour is a leftover)
+        if ((a || z) && (a || pour(netId, t.layer, x0, y0)) && (z || pour(netId, t.layer, x1, y1))) continue;
         out.add(idOf(t)!);
         more = true;
       }

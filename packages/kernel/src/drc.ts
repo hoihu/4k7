@@ -491,7 +491,9 @@ export function edgeCrossings(pts: number[], x0: number, y0: number, x1: number,
 /**
  * Soft checks of drawn copper (warnings: the agent may mean it, and may waive one by its id). A
  * track end that lands on no copper of its net (a pad on its layer, a via, another of its tracks on
- * its layer) is dangling; a piece that is not a multiple of 45° is off the usual directions.
+ * its layer) is dangling; an end in its net's pour counts as landed only where the other end lands
+ * (a track touching nothing but the pour is a leftover); a piece that is not a multiple of 45° is
+ * off the usual directions.
  * `focus`: only these tracks (by id).
  */
 export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
@@ -501,14 +503,20 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
   for (const t of b.drawn?.tracks ?? []) {
     const id = t.id;
     if (focus && !focus.has(id)) continue;
-    const lands = (x: number, y: number) =>
+    const meets = (x: number, y: number) =>
       pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= t.width / 2 + EPS) ||
       b.vias.some((v) => v.netId === t.netId && Math.hypot(v.x - x, v.y - y) <= (v.pad + t.width) / 2 + EPS) ||
-      b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + EPS)) ||
-      // (a pour: as filled, or where it will fill when only the placement is known, as for the check of an op)
-      (b.zones.length ? b.zones.some((z) => z.netId === t.netId && z.layer === t.layer && inRects(z.rects, x, y)) : b.planes.some((pl) => pl.netId === t.netId && pl.layer === t.layer && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3]))));
-    for (const [x, y, which] of [[t.pts[0]!, t.pts[1]!, 'start'], [t.pts.at(-2)!, t.pts.at(-1)!, 'end']] as const) {
-      if (!lands(x, y)) out.push({ code: 'DRAW.DANGLING', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}): its ${which} at ${x.toFixed(2)}, ${y.toFixed(2)} meets no copper of its net.`, at: { x, y }, entities: [id] });
+      b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + EPS));
+    // (a pour: as filled, or where it will fill when only the placement is known, as for the check of an op)
+    const poured = (x: number, y: number) =>
+      b.zones.length ? b.zones.some((z) => z.netId === t.netId && z.layer === t.layer && inRects(z.rects, x, y)) : b.planes.some((pl) => pl.netId === t.netId && pl.layer === t.layer && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
+    const ends = [[t.pts[0]!, t.pts[1]!, 'start'], [t.pts.at(-2)!, t.pts.at(-1)!, 'end']] as const;
+    const met = ends.map(([x, y]) => meets(x, y));
+    // an end may stop in its net's pour where the other end meets copper; a track that touches nothing but the pour is a leftover
+    for (const [i, [x, y, which]] of ends.entries()) {
+      if (met[i] || (met[1 - i] && poured(x, y))) continue;
+      const only = poured(x, y) ? ', only its pour' : '';
+      out.push({ code: 'DRAW.DANGLING', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}): its ${which} at ${x.toFixed(2)}, ${y.toFixed(2)} meets no copper of its net${only}.`, at: { x, y }, entities: [id] });
     }
     const odd = segmentsOf(t.pts).find(([ax, ay, bx, by]) => {
       const a = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
