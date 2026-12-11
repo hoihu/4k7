@@ -160,6 +160,13 @@ pours last). What changed:
   island than to the kept fill (up to 1 mm, a tie kept) is cut with it (`deadIslandCuts`), so the cut's
   edge lies inside the other copper's clearance. Planes kept from 0.7.0 or earlier have their row cuts
   read back and cut again when the board is built (`regrowDeadCuts`), without routing again.
+- **A local pour before the plane** (2026-12-11). A pad of a net with an inner plane and a local
+  pour on its own outer layer (`set_plane under`/`rect`, holding other pads of the net) joins that
+  pour with a short track on its layer, within `MAX_STUB` (3 mm), instead of a via of its own down
+  to the plane; only where no such track fits does it drop (`passDrops`). Before, a buck's inductor
+  1.5 mm from the F.Cu pour of its output caps dropped to the In2.Cu plane through one via, and its
+  3 A ran through that via and the thin plane. A pad with only other pads of its net near it, and no
+  pour, still drops as before.
 - **Why it is open.** Each open connection says what blocks it (`RouteBlockage`): the nets whose
   copper lies across its way and where it first meets them, `enclosed` if no way exists even with all
   copper gone (pads or the edge close the pad off), or `plane` if a pad found no room for its via
