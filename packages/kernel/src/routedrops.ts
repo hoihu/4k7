@@ -2,7 +2,7 @@
  * One pass of the router, the way down to a plane (router.ts): the sites reserved for a pour's pads
  * before the signals, and the drops (a short track and a via) of what does not reach its plane.
  */
-import { G, inArea, MAX_STUB, now, type PassGrid, simplify } from './routegrid.ts';
+import { G, inArea, MAX_STUB, now, OUTER, type PassGrid, type Plane, simplify } from './routegrid.ts';
 import { type PassPours } from './routepours.ts';
 import { type PassSearch } from './routesearch.ts';
 import { type PassTracks } from './routetracks.ts';
@@ -118,9 +118,38 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
     const roots = [...new Set(pads.map((_, idx) => find(idx)).filter((r) => padNet[r] === rg.pnet))].filter((r) => !pl.area || pads.some((p, idx) => find(idx) === r && inArea(pl, p)));
     // copper of the drops so far → the via it leads down to: a later drop may simply join it
     const dropCopper = new Map<number, { x: number; y: number }>();
+    /*
+     * Onto an inner plane: a group beside a local pour of the net on its own layer (an area on an
+     * outer layer holding other pads of the net, which drop) joins that pour with a short track
+     * there (within MAX_STUB) instead of a via of its own, so its current does not run through
+     * one via and the thin plane (a buck's inductor beside the pour of its output caps). Only
+     * where that fails does it drop. See docs/design/layout.md (a local pour before the plane).
+     */
+    const localPours = OUTER.has(pl.layer) ? [] : planes.filter((q) => q.netId === pl.netId && q.area && OUTER.has(q.layer) && pads.some((p, idx) => padNet[idx] === rg.pnet && p.layers.includes(q.layer) && inArea(q, p)));
+    const pourRegions = new Map<Plane, ReturnType<typeof region>>();
+    const joinPour = (r: number) => {
+      for (const q of localPours) {
+        const l = layerIdx.get(q.layer)!;
+        const starts = groupCells.get(r)!.filter((st) => Math.floor(st / N) === l);
+        if (!starts.length || now() > deadline) continue;
+        let qr = pourRegions.get(q);
+        if (!qr) pourRegions.set(q, (qr = region(q)));
+        if (qr.main === undefined) continue;
+        const inPour = (st: number) => Math.floor(st / N) === l && qr.island[st % N] === qr.main;
+        // (a group already in the pour drops as before: the pour reaches the plane through those)
+        if (starts.some(inPour)) continue;
+        const k = dropClass(pl.netId, groupPads(r));
+        const [x0, y0, x1, y1] = q.area!;
+        const path = search(rg.pnet, k, starts, inPour, { x0: x0 / G, y0: y0 / G, x1: x1 / G, y1: y1 / G }, undefined, 0, false, 2 * MAX_STUB);
+        if (!path || path.length > MAX_STUB || path.some((st) => Math.floor(st / N) !== l)) continue;
+        groupCells.get(r)!.push(...commit(pl.netId, rg.pnet, k, path, padAt(r, path[0]!), -1));
+        return true;
+      }
+      return false;
+    };
     for (const r of roots) {
       const reaches = groupCells.get(r)!.some((st) => Math.floor(st / N) === rg.l && rg.island[st % N] === rg.main);
-      if (reaches) continue;
+      if (reaches || joinPour(r)) continue;
       // a site reserved before the signals that lies in the main area: laid as it is (no search,
       // so even once the time is up)
       const site = pads.findIndex((_, idx) => find(idx) === r && reserved.has(idx) && rg.island[reserved.get(idx)!.path.at(-1)! % N] === rg.main);
