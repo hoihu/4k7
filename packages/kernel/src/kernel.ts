@@ -69,7 +69,7 @@ import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
 import { reviewDiagnostics, reviewScopesAnswer } from './review.ts';
-import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
+import { copperKey, layoutBoard, placedOf, planePlan, routerCopperIds } from './board.ts';
 import { copperDrc } from './drc.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
@@ -137,6 +137,8 @@ export function commitsAtOnce(ops: readonly { op: string }[], nothingPending: bo
 const specResults = new Memo<SpecResult>('spec', 8);
 /** The findings of the fresh reviewer runs, by the records and the scopes' circuit (review.ts). */
 const reviewResults = new Memo<Diagnostic[]>('reviews', 8);
+/** get_copper on the router's copper lists at most this many tracks and this many vias (a routed board has hundreds). */
+const ROUTER_COPPER_CAP = 100;
 
 /** What the app read for a query (Kernel.query): the agent's guides by topic (each design doc as it is), and the stored projects as for transact. */
 export interface QueryContext {
@@ -289,6 +291,11 @@ export class Kernel {
    * too close), for get_diagnostics: from the copper where it is routed or drawn, else from the
    * placement (pads that touch). The board's other findings are the layout's. See docs/design/layout.md.
    */
+  /** One code's findings of each board (get_diagnostics code: a board finding), from the copper where it is routed or drawn, else the placement. */
+  private boardFindings(d: Design, code: string): Diagnostic[] {
+    return boardList(d).flatMap(({ id }) => (this.routedNow(d, id) ?? placedOf(this.focus(d, id))).diagnostics.filter((x) => x.code === code));
+  }
+
   private copperShorts(d: Design): Diagnostic[] {
     return boardList(d).flatMap(({ id }) => {
       const b = this.routedNow(d, id) ?? placedOf(this.focus(d, id));
@@ -931,8 +938,14 @@ export class Kernel {
         const impedance = rule ? { impedance: impedanceText(resolveRule(rule, lineBoard(nd)), (id) => d.nets[id]?.name ?? id) } : {};
         return { id: n.id, name: n.name, kind, attrs: n.attrs, pins, ...onBoards, track, current, ...impedance, ...vias };
       }
-      case 'get_diagnostics':
-        return diagnosticsAnswer(this.diagnostics(), q);
+      case 'get_diagnostics': {
+        // a board finding asked for by its code (DRC.FAB_HOLE_SPACING, say) that the design's own list
+        // does not carry: from each board as get_board has it, routing nothing
+        const own = this.diagnostics();
+        const code = q.code;
+        const more = code?.startsWith('DRC.') && !own.some((x) => x.code === code) ? this.boardFindings(all, code) : [];
+        return diagnosticsAnswer([...own, ...more], q);
+      }
       case 'get_current_map': {
         const b = this.routedNow(all, bid);
         if (!b) return { routed: false, note: 'The board is not routed (or its routing is out of date): route it first, then ask again.' };
@@ -1019,16 +1032,33 @@ export class Kernel {
       }
       case 'get_copper': {
         const b = this.board({}, bid);
-        if (!b.drawn) return { copper: 'the router\'s (set_copper_mode drawn makes it yours)', tracks: b.tracks.length, vias: b.vias.length };
         const nets = q.nets ? new Set(q.nets.map((n) => findNet(d, n)?.id ?? n)) : null;
         const r = q.rect;
         const inRect = (x: number, y: number) => !r || (x >= r.x_mm && y >= r.y_mm && x <= r.x_mm + r.width_mm && y <= r.y_mm + r.height_mm);
         const ref = (a?: { componentId: string; pad: string }) => (a ? `${d.components[a.componentId]?.refdes ?? a.componentId}.${a.pad}` : undefined);
         const name = (id: string) => d.nets[id]?.name ?? id;
+        const pts = (p: number[]) => Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i]!, p[2 * i + 1]!]);
+        if (!b.drawn) {
+          // the router's copper, read-only, by the ids the takeover would give it (docs/design/layout.md)
+          const ids = routerCopperIds(d, placedOf(d), b);
+          const tracks = ids.tracks
+            .filter(([t]) => (!nets || nets.has(t.netId)) && t.pts.some((v, i) => i % 2 === 0 && inRect(v, t.pts[i + 1]!)))
+            .map(([t, id]) => ({ id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts) }));
+          const vid = new Map(ids.vias);
+          const vias = b.vias.filter((v) => (!nets || nets.has(v.netId)) && inRect(v.x, v.y)).map((v) => ({ ...(vid.has(v) ? { id: vid.get(v) } : { group: v.group }), net: name(v.netId), at: [v.x, v.y], drill: v.drill, size: v.pad }));
+          const more = Math.max(0, tracks.length - ROUTER_COPPER_CAP) + Math.max(0, vias.length - ROUTER_COPPER_CAP);
+          return {
+            copper: `the router's, read-only: ids as set_copper_mode drawn keep: true would give them (to edit it, take it over with that; route again and they may change)${b.routing === 'done' ? '' : '. Not routed for this placement: route first'}`,
+            total: { tracks: b.tracks.length, vias: b.vias.length },
+            tracks: tracks.slice(0, ROUTER_COPPER_CAP),
+            vias: vias.slice(0, ROUTER_COPPER_CAP),
+            ...(more ? { more: `${more} more not listed (${tracks.length} tracks, ${vias.length} vias match): narrow with nets or rect` } : {}),
+          };
+        }
         return {
           tracks: b.drawn.tracks
             .filter((t) => (!nets || nets.has(t.netId)) && t.pts.some((v, i) => i % 2 === 0 && inRect(v, t.pts[i + 1]!)))
-            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: Array.from({ length: t.pts.length / 2 }, (_, i) => [t.pts[2 * i]!, t.pts[2 * i + 1]!]), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
+            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
           vias: b.drawn.vias.filter((v) => (!nets || nets.has(v.netId)) && inRect(v.x, v.y)).map((v) => ({ id: v.id, net: name(v.netId), at: [v.x, v.y], drill: v.drill, size: v.pad, ...(v.fill ? { fill: v.fill } : {}), ...(v.by ? { by: v.by } : {}) })),
         };
       }
