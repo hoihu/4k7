@@ -53,6 +53,11 @@ with the Gerber writer); the web is the copper gap between two pads of different
 Below `maskBridge` a house drops the web and the two pads share one opening, which bridges in reflow. JLCPCB and
 PCBWay publish 0.1 mm; Eurocircuits' classification does not, so its presets carry no `maskBridge` and nothing is
 checked (an imported profile can give `mask_bridge_mm`). A limit not published is left out, not guessed.
+One finding per pair of parts, at the narrowest web; of equal ones the lowest pin numbers, so a turned part
+names the same pair. The message gives both pads (size, centre), the copper gap, the 0.05 mm expansion, the web
+and the limit; inside a footprint also the part's typical neighbour gap (median over each pad and its nearest
+same-size pad in line, the named pair left out) and how many more of its pairs are too thin, so a one-off pair
+("closer than the rest") stands apart from a footprint too tight everywhere (2026-12-12, #386).
 
 **Via-in-pad** (2026-11-30; opt-in since 2026-12-01). A via whose hole lies in a pad's copper draws
 some of the joint's solder down its hole unless it is filled with epoxy and capped (IPC-4761 type VII;
