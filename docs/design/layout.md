@@ -1244,7 +1244,11 @@ track piece between the points where something meets it at w·t/(ρ·L) (ρ = 1.
 layer's copper), each via's barrel (π · drill · 25 µm, the board's thickness long), pads and each
 pour island one node. The source is held at 0 V, each load draws its current from its pads, and
 conjugate gradients solve the Laplacian (a tree, most nets, comes out as the sum of the loads
-downstream; a loop splits by conductance). Each track then carries its largest piece's current,
+downstream; a loop splits by conductance). A connector source with several pads on the net (a USB-C
+receptacle's two VBUS pads) is fed in parallel by its mating plug: each pad hangs off the 0 V node
+through 40 mΩ per contact it carries (its pins on the net), so the current enters split by contacts
+and a crossbar between the pads carries only what the copper beyond makes it (#382); the IR drop is
+measured from the pads, without the contacts'. Each track then carries its largest piece's current,
 basis `split`. Loads that add up to less than `max_current` leave the rest unplaced ("0.6 of 2 A
 placed"): it may flow anywhere, so each piece is checked for its share plus that rest, and is
 `over` only where its share alone is too much. Loads the copper does not reach (not routed yet)
