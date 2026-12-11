@@ -9,6 +9,7 @@ import type { BringUpPlan, BringUpRail, Design } from '@4k7/schema';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { cardOf, componentsSorted, natCmp } from './doc.ts';
 import { powerTreeAnswer } from './powertree.ts';
+import { loadsDraw } from './current.ts';
 import { isTestPoint, sourcePin, testPointLabel } from './testpoints.ts';
 
 /** The rail as get_power_tree gives it (the fields read here). */
@@ -18,7 +19,7 @@ interface TreeRail {
   source: { kind: 'regulator' | 'connector' | 'battery' | 'unknown'; ref?: string; regulator?: 'linear' | 'switching'; from?: string; board?: string };
   through?: { ref: string; category: string; from: string }[];
   feeds?: string[];
-  loads?: { pin: string; a: number }[];
+  loads?: { pin: string; a: number; scenario?: string }[];
   boards?: string[];
   crosses?: { a: string; a_board: string; b: string; b_board: string; pins: number }[];
   current: { max_a: number | 'unknown'; basis: string };
@@ -62,7 +63,8 @@ export function bringUpPlan(d: Design): BringUpPlan {
   const draw = (r: TreeRail, path = new Set<string>()): { a: number | 'unknown'; basis: 'loads' | 'max_current' | 'unknown' } => {
     const max = r.current.basis === 'max_current' && typeof r.current.max_a === 'number' ? { a: r.current.max_a, basis: 'max_current' as const } : { a: 'unknown' as const, basis: 'unknown' as const };
     if (path.has(r.net)) return max;
-    let sum = (r.loads ?? []).reduce((s, l) => s + l.a, 0);
+    // (loads in scenarios: the heaviest scenario's)
+    let sum = loadsDraw((r.loads ?? []).map((l) => ({ componentId: '', pins: [], amps: l.a, ...(l.scenario ? { scenario: l.scenario } : {}) })));
     // 'max_current' as soon as a rail below counts with its max_current, not its loads
     let basis: 'loads' | 'max_current' = 'loads';
     for (const name of r.feeds ?? []) {

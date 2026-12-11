@@ -427,10 +427,10 @@ export function setNet(d: Design, op: Extract<EditOp, { op: 'set_net' }>): OpRes
           const other = hs[0]!.comp.pins[hs[0]!.pin.number];
           reject({ code: 'NET_MISMATCH', message: `${l.pin} is ${other ? `on ${d.nets[other]?.name ?? other}` : 'not connected'}, not on ${net.name}: a load is a pin of the net it draws from.` });
         }
-        return { componentId: on[0]!.comp.id, pins: on.map((h) => h.pin.number), amps: l.amps };
+        return { componentId: on[0]!.comp.id, pins: on.map((h) => h.pin.number), amps: l.amps, ...(l.scenario ? { scenario: l.scenario } : {}) };
       });
     }
-    changes.push(op.loads === null ? 'no loads' : `loads ${op.loads.map((l) => `${l.pin} ${l.amps} A`).join(', ')}`);
+    changes.push(op.loads === null ? 'no loads' : `loads ${op.loads.map((l) => `${l.pin} ${l.amps} A${l.scenario ? ` (${l.scenario})` : ''}`).join(', ')}`);
   }
   // board: track_mm on that board only (docs/design/multi-board.md)
   if (op.board !== undefined && op.track_mm === undefined) reject({ code: 'INVALID_OP', message: 'set_net board names the board a track_mm is for: give track_mm too (the other settings are the net\'s on every board).' });

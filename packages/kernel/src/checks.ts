@@ -19,7 +19,7 @@ import {
 } from '@4k7/schema';
 import { sameValue, describeConstraint } from './netops.ts';
 import { packageThermal, seriesPaths, THERMAL_AMBIENT_C, THERMAL_JUNCTION_C, type PackageThermal } from '@4k7/parts';
-import { statedLoads } from './current.ts';
+import { loadsDraw, statedLoads } from './current.ts';
 import { powerWalk } from './power.ts';
 import { mateChecks } from './mates.ts';
 import { allocRefdes, applyWaivers, cardOf, componentsSorted, isGroundNet, isPowerNet, natCmp, netMembers, type NetPin } from './doc.ts';
@@ -474,7 +474,7 @@ function pinCurrentChecks(ctx: Ctx) {
       const own = loads.filter((l) => l.componentId === comp.id);
       const amps = own.length
         ? own.reduce((s, l) => s + (l.pins.includes(pin.number) ? l.amps / l.pins.length : 0), 0)
-        : loads.reduce((s, l) => s + l.amps, 0);
+        : loadsDraw(loads);
       if (amps <= pin.maxCurrent) continue;
       push(ctx, amps > 2 * pin.maxCurrent ? 'error' : 'warning', 'SEM.PIN_CURRENT', [pinRef(comp, pin), netRef(net)],
         `${pinRef(comp, pin)} drives ${net.name}, whose loads draw ${ma(amps)} mA; the pin is rated ${ma(pin.maxCurrent)} mA. ` +
@@ -550,7 +550,7 @@ export function linearRegulators(d: Design): LinearRegulator[] {
     }
     Object.assign(r, { vin, vout });
     const own = outNet.attrs.maxCurrent && outNet.attrs.maxCurrent > 0 ? outNet.attrs.maxCurrent : undefined;
-    const amps = own ?? statedLoads(d, outNet.id).reduce((s, l) => s + l.amps, 0);
+    const amps = own ?? loadsDraw(statedLoads(d, outNet.id));
     if (!(amps > 0)) {
       r.missing = 'current';
       continue;
