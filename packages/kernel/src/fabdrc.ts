@@ -6,6 +6,7 @@
 import { fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN } from '@4k7/schema';
 import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, ZoneShape } from '@4k7/schema';
 import { copperName, padGap, padShape, shapeGap, type Shape } from './drc.ts';
+import { natCmp } from './doc.ts';
 import { idOf, r3, segDist, segSegDist } from './geom.ts';
 
 interface Hole {
@@ -99,17 +100,22 @@ function spacing(b: BoardView, viaPairs: boolean, ids?: Map<Via, string>): Diagn
  * left between two openings is the web, and a house cannot hold one thinner than its limit (it
  * drops the web, and the two pads share one opening: solder bridges). Pads of one net are let be
  * (they join anyway). Between pads of one part the footprint decides (a warning); between parts
- * the layout does (an error). One finding per pair of parts, at its narrowest web.
+ * the layout does (an error). One finding per pair of parts, at its narrowest web (of equal ones the
+ * lowest pin numbers, so a turned part names the same pair). The message gives what was measured and,
+ * inside a footprint, how many other pairs are too thin and the part's typical neighbour gap, so a
+ * one-off stands out from a footprint whose every pair is too close (docs/design/fab-rules.md).
  */
 function maskWebs(b: BoardView): Diagnostic[] {
   const min = b.fab!.limits.maskBridge;
   if (min === undefined) return [];
-  const pads = b.parts.flatMap((p) => p.pads.filter((q) => !q.npth).map((q) => ({ p: p.refdes, q })));
+  type Pad = { p: string; q: BoardPad };
+  const pads: Pad[] = b.parts.flatMap((p) => p.pads.filter((q) => !q.npth).map((q) => ({ p: p.refdes, q })));
   pads.sort((a, c) => a.q.x - c.q.x);
   const reach = Math.max(0, ...pads.map((a) => a.q.w)) + min + 2 * MASK_MARGIN;
   // (a through-hole pad is open on both sides; the inner layers have no mask)
   const faces = (q: BoardPad): CopperLayer[] => (q.drill ? ['F.Cu', 'B.Cu'] : q.layers.filter((l) => l === 'F.Cu' || l === 'B.Cu'));
-  const worst = new Map<string, { web: number; a: (typeof pads)[number]; c: (typeof pads)[number] }>();
+  const name = (a: Pad) => `${a.p}.${a.q.number}`;
+  const worst = new Map<string, { gap: number; a: Pad; c: Pad; n: number }>();
   for (let i = 0; i < pads.length; i++) {
     const A = pads[i]!;
     for (let j = i + 1; j < pads.length; j++) {
@@ -117,25 +123,59 @@ function maskWebs(b: BoardView): Diagnostic[] {
       if (C.q.x - A.q.x > reach) break; // sweep on x
       if (A.q.netId && A.q.netId === C.q.netId) continue;
       if (!faces(A.q).some((l) => faces(C.q).includes(l))) continue;
-      const web = padGap(A.q, C.q) - 2 * MASK_MARGIN;
-      if (web >= min - EPS) continue;
+      const gap = padGap(A.q, C.q);
+      if (gap - 2 * MASK_MARGIN >= min - EPS) continue;
+      const [a, c] = natCmp(name(A), name(C)) <= 0 ? [A, C] : [C, A];
       const key = [A.p, C.p].sort().join('|');
       const w = worst.get(key);
-      if (!w || web < w.web) worst.set(key, { web, a: A, c: C });
+      const n = (w?.n ?? 0) + 1;
+      if (!w || gap < w.gap - EPS || (gap <= w.gap + EPS && natCmp(`${name(a)} ${name(c)}`, `${name(w.a)} ${name(w.c)}`) < 0)) worst.set(key, { gap, a, c, n });
+      else w.n = n;
     }
   }
   const out: Diagnostic[] = [];
-  for (const { web, a, c } of worst.values()) {
+  for (const { gap, a, c, n } of worst.values()) {
     const same = a.p === c.p;
+    const pad = (x: Pad) => `${x.q.w} × ${x.q.h} mm at ${r3(x.q.x)}, ${r3(x.q.y)}`;
+    let why = ' Move the parts apart.';
+    if (same) {
+      const typical = rowGap(b.parts.find((p) => p.refdes === a.p)!.pads, a.q, c.q);
+      const odd = typical !== undefined && typical > gap + EPS;
+      const rest = typical === undefined ? '' : ` ${a.p}'s other neighbouring pads in a row are typically ${mm(typical)} apart${odd ? ': this pair is closer than the rest.' : '.'}`;
+      const more = n > 1 ? ` ${n - 1} more pair${n > 2 ? 's' : ''} of ${a.p} ${n > 2 ? 'are' : 'is'} below ${mm(min)} of web too.` : '';
+      why = `${rest}${more} ${odd ? 'Check these two pads in the footprint.' : 'The footprint sets that spacing: narrower pads fix it (set_footprint).'}`;
+    }
     out.push({
       code: 'DRC.FAB_MASK_WEB',
       severity: same ? 'warning' : 'error',
-      message: `${a.p}.${a.q.number} and ${c.p}.${c.q.number}: ${mm(Math.max(0, web))} of solder mask between the pad openings (${b.fab!.house} holds ${mm(min)}); the web is dropped and the two pads share one opening, which bridges in reflow.${same ? ' The footprint sets that spacing.' : ' Move the parts apart.'}`,
+      message: `${name(a)} and ${name(c)}: ${mm(Math.max(0, gap - 2 * MASK_MARGIN))} of solder mask between the pad openings (${b.fab!.house} holds ${mm(min)}). The pads (${pad(a)}; ${pad(c)}) are ${mm(gap)} of copper apart and the mask opens ${mm(MASK_MARGIN)} past each pad, so the web is dropped and the two pads share one opening, which bridges in reflow.${why}`,
       at: { x: (a.q.x + c.q.x) / 2, y: (a.q.y + c.q.y) / 2 },
       entities: [...new Set([a.p, c.p])],
     });
   }
   return out;
+}
+
+/**
+ * The median copper gap between neighbouring pads in a row of a part: each pad and the nearest pad of
+ * the same size with its centre in line, leaving out the pair `x`–`y`; undefined when there is no other.
+ * (A pair of mutual neighbours counts twice, which leaves the median as it is.)
+ */
+function rowGap(pads: BoardPad[], x: BoardPad, y: BoardPad): number | undefined {
+  const gaps: number[] = [];
+  for (const A of pads) {
+    let best: { d: number; C: BoardPad } | undefined;
+    for (const C of pads) {
+      if (C === A || C.w !== A.w || C.h !== A.h || (Math.abs(A.x - C.x) > EPS && Math.abs(A.y - C.y) > EPS)) continue;
+      const d = Math.hypot(A.x - C.x, A.y - C.y);
+      if (!best || d < best.d) best = { d, C };
+    }
+    if (!best || (A === x && best.C === y) || (A === y && best.C === x)) continue;
+    gaps.push(padGap(A, best.C));
+  }
+  if (!gaps.length) return undefined;
+  gaps.sort((u, v) => u - v);
+  return gaps[Math.floor(gaps.length / 2)];
 }
 
 /**
