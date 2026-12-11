@@ -133,6 +133,36 @@ describe('server access', () => {
 });
 
 describe('MCP server', () => {
+  it('forwards a note on 4k7 itself with the kind of run it comes from, and nothing else with it', async () => {
+    const got: { tool: string; input: unknown }[] = [];
+    const server = new LocalServer({
+      accessKey: KEY,
+      ports: [0],
+      local: async (tool, input) => {
+        got.push({ tool, input });
+        return { isError: false, content: [{ type: 'text', text: 'Noted.' }] };
+      },
+    });
+    const note = { title: 'the page text lost the columns of the pin table', kind: 'bug', area: 'parts', detail: 'ADIN2111, page 14: the pin table came as one column of numbers and one of names.' };
+    for (const mode of ['ingest', 'chat', 'cli'] as const) {
+      const mcp = createMcpServer(server, { mode });
+      const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+      await mcp.connect(serverT);
+      const client = new Client({ name: 'claude-code', version: '1.0.0' });
+      await client.connect(clientT);
+      cleanups.push(() => client.close());
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      expect(names).toContain('app_feedback');
+      if (mode === 'ingest') expect(names).toEqual(['submit_part', 'app_feedback']);
+      await client.callTool({ name: 'app_feedback', arguments: note });
+      await client.callTool({ name: mode === 'ingest' ? 'submit_part' : 'design_query', arguments: { op: 'get_summary' } });
+      expect(got.splice(0)).toEqual([
+        { tool: 'app_feedback', input: { ...note, from: mode } },
+        { tool: mode === 'ingest' ? 'submit_part' : 'design_query', input: { op: 'get_summary' } },
+      ]);
+    }
+  });
+
   it('lists the tools and drives the kernel through a connected tab', async () => {
     const { server, port } = await startServer();
     const tab = connectTab(port, KEY);
@@ -147,7 +177,7 @@ describe('MCP server', () => {
 
     expect(client.getInstructions()).toMatch(/4k7/);
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    expect(tools).toEqual(['get_context', 'design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure', 'propose', 'reach_gate', 'propose_plan', 'wait_for_review', 'review', 'report_finding']);
+    expect(tools).toEqual(['get_context', 'design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure', 'propose', 'reach_gate', 'app_feedback', 'propose_plan', 'wait_for_review', 'review', 'report_finding']);
 
     const res = await client.callTool({
       name: 'design_edit',

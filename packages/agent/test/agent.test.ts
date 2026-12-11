@@ -112,9 +112,9 @@ describe('one agent, two engines', () => {
   it('gives the in-app agent and Claude Code the same design tools and guide', () => {
     const names = (e: 'app' | 'chat' | 'cli') => agentTools(e).map((t) => t.name);
     const design = ['design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure'];
-    expect(names('app')).toEqual([...design, 'view_attachment', 'ask_user', 'propose_plan', 'update_plan', 'reach_gate']);
-    expect(names('chat')).toEqual(['get_context', ...design, 'view_attachment', 'propose', 'reach_gate']);
-    expect(names('cli')).toEqual(['get_context', ...design, 'propose', 'reach_gate', 'propose_plan', 'wait_for_review']);
+    expect(names('app')).toEqual([...design, 'view_attachment', 'ask_user', 'propose_plan', 'update_plan', 'reach_gate', 'app_feedback']);
+    expect(names('chat')).toEqual(['get_context', ...design, 'view_attachment', 'propose', 'reach_gate', 'app_feedback']);
+    expect(names('cli')).toEqual(['get_context', ...design, 'propose', 'reach_gate', 'app_feedback', 'propose_plan', 'wait_for_review']);
     expect(SYSTEM_PROMPT).toContain(DESIGN_GUIDE);
     expect(MCP_INSTRUCTIONS).toContain(DESIGN_GUIDE);
   });

@@ -18,7 +18,8 @@ export const VERSION: string = pkg.version;
 const RUN_INSTRUCTIONS = '4k7 tools. How to use them is in your instructions.';
 
 /**
- * 'cli': Claude Code CLI drives the app; 'chat': it answers the app's chat; 'ingest': it imports a datasheet;
+ * 'cli': Claude Code CLI drives the app; 'chat': it answers the app's chat; 'ingest': it imports a datasheet
+ * (submit_part, and app_feedback for what got in the import's way);
  * 'eval': the headless eval server, the cli tools plus ask_user, answered from the task's script (docs/ARCHITECTURE.md §3.9);
  * 'review': a reviewer run ChatRunner started for one scope, only the reviewer's tools (reviewerTools; its
  * report_finding goes to the run's ReviewSession; docs/design/reviewers.md §5).
@@ -56,7 +57,9 @@ export function createMcpServer(server: LocalServer, opts: { mode?: McpMode; rev
       return { isError: true, content: [{ type: 'text' as const, text: `Unknown tool ${name}` }] };
     }
     const args = req.params.arguments ?? {};
-    const r = review && name === 'review' ? await review.review(args) : review && name === TOOL_NAMES.reportFinding ? await review.report(args) : await server.call(name, args);
+    // (a note on 4k7 itself goes to the tab with the kind of run it comes from: the importer's is kept with the import)
+    const forward = name === TOOL_NAMES.feedback ? { ...args, from: mode } : args;
+    const r = review && name === 'review' ? await review.review(args) : review && name === TOOL_NAMES.reportFinding ? await review.report(args) : await server.call(name, forward);
     review?.saw(name, args, r);
     return { isError: r.isError, content: r.content };
   });

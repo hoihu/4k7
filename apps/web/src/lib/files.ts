@@ -1,10 +1,10 @@
 /**
- * Imported parts, artwork and datasheets, kept on this computer by the local server
- * (~/.4k7/library, ~/.4k7/artwork, ~/.4k7/datasheets) for every project.
+ * Imported parts, artwork, datasheets and the agent's notes on 4k7, kept on this computer by the local
+ * server (~/.4k7/library, ~/.4k7/artwork, ~/.4k7/datasheets, ~/.4k7/feedback) for every project.
  */
-import type { Artwork, PartCard } from '@4k7/schema';
+import type { Artwork, FeedbackNote, PartCard } from '@4k7/schema';
 import { disk } from './disk.svelte.ts';
-import { ARTWORK_FORMAT_VERSION, LIBRARY_FORMAT_VERSION, readStored, stamp, type Stamped, type Stored, type StoredDatasheet } from './persist.ts';
+import { ARTWORK_FORMAT_VERSION, FEEDBACK_FORMAT_VERSION, LIBRARY_FORMAT_VERSION, readStored, stamp, type Stamped, type Stored, type StoredDatasheet } from './persist.ts';
 
 /** Whether the record stored under this key was written by a newer version (saving would destroy it). */
 async function newerStored(store: 'library' | 'artwork', key: string, current: number): Promise<boolean> {
@@ -42,6 +42,21 @@ export async function saveArtwork(a: Artwork): Promise<void> {
 
 export async function deleteArtwork(id: string): Promise<void> {
   await disk.deleteRecord('artwork', id);
+}
+
+/* ------------------------- the agent's notes on 4k7 ------------------------- */
+
+/** What the agent noted about 4k7 itself (app_feedback), kept on this computer for every project. */
+export async function loadFeedback(): Promise<Stored<FeedbackNote>> {
+  return readStored(await disk.records<Stamped<FeedbackNote>>('feedback'), FEEDBACK_FORMAT_VERSION);
+}
+
+export async function saveFeedback(note: FeedbackNote): Promise<void> {
+  await disk.putRecord('feedback', note.id, stamp(note, FEEDBACK_FORMAT_VERSION));
+}
+
+export async function deleteFeedback(id: string): Promise<void> {
+  await disk.deleteRecord('feedback', id);
 }
 
 export async function saveDatasheet(hash: string, sheet: StoredDatasheet): Promise<void> {

@@ -8,6 +8,7 @@ import type { TrackedPlan } from '@4k7/schema';
 import { BUDGET_HARD, budgetState, hasBudget, type Budget } from './budget.ts';
 import { GATE_GO_ON, Gates, modePolicy, type Mode } from './gate.ts';
 import { reviewAtGate, type ReviewStaleOptions } from './review.ts';
+import { Friction } from './friction.ts';
 import { doingStep, formatPlan, recordPlan, updatePlan } from './plan.ts';
 import { SYSTEM_PROMPT, formatDesignContext, formatReview, formatVerification } from './prompt.ts';
 import { runKernelTool, unknownTool, type ToolExecutor, type ToolOutcome } from './tools.ts';
@@ -55,6 +56,8 @@ export class Agent {
   proposalStep: number | undefined;
   /** The last gate reached (reach_gate), which the next gate card compares with. */
   readonly gates = new Gates();
+  /** Reminds the agent once, in a run with failed calls, to note what got in its way (app_feedback). */
+  private readonly friction = new Friction();
 
   constructor(private opts: AgentOptions) {}
 
@@ -101,6 +104,7 @@ export class Agent {
     }
     this.messages.push({ role: 'user', content });
 
+    this.friction.reset();
     let fixRounds = 0;
     // the drawing warnings there were before the turn: only new ones are reviewed, once
     const before = new Set(snap.diagnostics.filter(drawingWarning).map(findingKey));
@@ -217,7 +221,7 @@ export class Agent {
           }
           const r = await this.execTool(u.name, u.input);
           emit({ type: 'tool', id: u.id, name: u.name, label: r.label, ok: !r.isError, detail: r.detail });
-          results.push({ type: 'tool_result', tool_use_id: u.id, content: truncate(r.content), ...(r.images?.length ? { images: r.images } : {}), ...(r.isError ? { is_error: true } : {}) });
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: truncate(r.content) + this.friction.hint(u.name, r.isError), ...(r.images?.length ? { images: r.images } : {}), ...(r.isError ? { is_error: true } : {}) });
         }
         if (question) {
           this.pending = { askId: question.id, otherResults: results };

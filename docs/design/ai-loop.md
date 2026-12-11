@@ -150,7 +150,7 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   nor other local pages reach the server; no call is forwarded before the key matches; one connected tab at a time.
 - **Tools**: one set for every engine (`agentTools(engine)` in `packages/schema/src/tools.ts`), run by one executor
   in the tab (`App.runTool`): `design_query`, `design_edit`, `calc`, `sourcing`, `import_part`, `pending_import`,
-  `artwork`, `read_datasheet`, `get_schematic_image`. Only how a turn starts and ends differs: Claude Code gets
+  `artwork`, `read_datasheet`, `get_schematic_image`, `app_feedback` (§7). Only how a turn starts and ends differs: Claude Code gets
   `get_context` (design state + canvas selection + pending changeset), `propose` (hands the working copy to the user;
   **refused while errors are open**, or while a spec item is violated without `spec_open`, commits directly in Auto mode) and, from a terminal, `wait_for_review` (blocks until
   the user accepts or rejects); the in-app agent gets the state with each message and asks with `ask_user`. A question with a `default` (one of its options) does not
@@ -214,3 +214,44 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
     exit before printing its last step, so the session is read back with `opencode export` afterwards.
   - The welcome message lists every agent and whether it is installed (`harnesses`); OpenCode's model list follows later.
 - Not yet: proxying the user's stdio MCP servers and CORS-blocked providers through the relay.
+
+## 7. The agent's notes on 4k7 (`app_feedback`), implemented
+
+The agent is the one who works with the router, the placer, the checks and the op catalogue, so it sees best where
+they get in the way. It writes that down while it works, and the user picks the notes up later.
+
+- **The tool**: every engine that designs has `app_feedback { title, kind, area, detail }` (`FEEDBACK_TOOL`,
+  `packages/schema/src/feedback.ts`; the datasheet importer has it too, see below; a reviewer does not). `kind` is `bug`, `missing`,
+  `unclear`, `slow` or `idea`; `area` is `schematic`, `placement`, `routing`, `checks`, `parts`, `sourcing`, `fab`,
+  `enclosure`, `tools` or `other`. It is about 4k7 itself, never about the user's design. It changes nothing in the
+  design, does not end the turn and asks the user nothing; the answer is "Noted. Go on with the task".
+- **When**: the guide every engine gets (`DESIGN_GUIDE`, "Notes on 4k7 itself") tells the agent to note a thing at the
+  moment it costs effort. An agent busy with its task does not think of it by itself, so a run is reminded once: the
+  third tool call of a run that failed or was refused ends with one line saying so (`Friction`,
+  `packages/agent/src/friction.ts`: the in-app loop for its own runs, `App.handleServerCall` for a coding agent, where
+  `get_context` or a chat message starts a run). A run without failed calls is never reminded, a note made before the
+  third failure settles it, and a reviewer's run gets none. No model call is added for it.
+- **What is kept**: the tab adds who noted it (the coding agent or the API and model), the app's version and the last
+  eight tool calls before the note as the chat's activity list shows them (`ok · query · get_board: 12/14 nets routed`).
+  A note that repeats an earlier one (the same area, and titles sharing six in ten of their words that carry meaning:
+  `sameFeedback`) becomes one more report on it, counted, with the newest five reports kept. The agent is not shown
+  earlier notes: how often a thing is noted is the measure of how much it hurts.
+- **The datasheet importer** (`ingestTools`, [part ingest](part-ingest.md)) has the same tool beside `submit_part`,
+  worded for an import (page text that lost a table's columns, a section `index.txt` did not lead to, a refusal of
+  `submit_part` that the datasheet contradicts, a fact the draft has no field for), and its prompt says when to use it.
+  The server adds the kind of run to every note it forwards (`from`, its `McpMode`); for `ingest` the tab keeps the
+  note with "datasheet import" as who noted it and the import's own log in place of the tool calls (the part number
+  and pass first), adds a line to that log, and does not make it wait for the in-app agent. The second pass of an
+  import that finds what the first noted adds no second report.
+- **Where**: one JSON file per note in `~/.4k7/feedback` (the server's record store beside `library` and `artwork`),
+  for every project. Nothing is sent anywhere.
+- **The user's side**: Settings → Agent feedback lists the notes, newest first, each with its kind, area, count, the
+  detail, the calls before it and the earlier reports. *Open GitHub issue* opens GitHub's new-issue form for the 4k7
+  repository with the note as title and text (`feedbackIssueUrl`; cut to an address of 7,000 characters; the label
+  `agent-feedback` when the repository has it), where the user reads and submits it; the note is then marked.
+  *Copy* puts one note on the clipboard as Markdown, *Copy all* every note as one text, the ones noted most often
+  first (the notes file a developer hands to a coding agent). A toast says when a note was made; the call is in the
+  chat's activity list as `feedback · <kind>`.
+- **Eval**: a run of the eval (the loop's `runTask`, and the headless server) keeps the notes in the score's
+  `feedback`, so a batch of tasks also says what got in the agent's way.
+- Not yet: notes by the reviewers, and a note taking a picture along.

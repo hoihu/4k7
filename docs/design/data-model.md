@@ -138,6 +138,7 @@ so an app that knows only one board refuses it instead of putting every part on 
 formats are refused on load (`migrate` in `canonical.ts`).
 
 Not in the file: imported parts and artwork (one JSON file per record in `~/.4k7/library` and
-`~/.4k7/artwork`), datasheets (`~/.4k7/datasheets/<sha256>.pdf`), and the settings and API keys (this
+`~/.4k7/artwork`), datasheets (`~/.4k7/datasheets/<sha256>.pdf`), the agent's notes on 4k7 itself
+(`~/.4k7/feedback`, [ai-loop](ai-loop.md) §7), and the settings and API keys (this
 browser's IndexedDB, `apps/web/src/lib/persist.ts`). A design embeds the Part Cards it uses, so it
 opens without the library.

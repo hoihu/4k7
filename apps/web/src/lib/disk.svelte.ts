@@ -1,11 +1,14 @@
 /**
- * Projects, imported parts, artwork and datasheets are kept on this computer by the local server
+ * Projects, imported parts, artwork, datasheets and the agent's notes on 4k7 are kept on this computer by the local server
  * (tools/server/src/storage.ts), over HTTP with the access key. Nothing is saved without it.
  */
 import { SERVER_PORTS, type HouseFootprint, type PartQuery, type SupplierPart } from '@4k7/schema';
 import type { AssemblyQuote, QuoteOrder } from '@4k7/parts';
 
 export type DiskStatus = 'off' | 'connecting' | 'ok' | 'unreachable';
+
+/** The stores of one JSON record each that the server keeps (~/.4k7/<store>). */
+export type RecordStore = 'library' | 'artwork' | 'feedback';
 
 /** A project file in the projects folder; `id` is its name without .twd.json. */
 export interface ProjectEntry {
@@ -119,20 +122,20 @@ class Disk {
 
   /* --------------------------- libraries, datasheets ------------------------- */
 
-  async records<T>(store: 'library' | 'artwork'): Promise<T[]> {
+  async records<T>(store: RecordStore): Promise<T[]> {
     return ((await (await this.#req('GET', `records/${store}`))?.json()) as T[] | undefined) ?? [];
   }
 
-  async record<T>(store: 'library' | 'artwork', id: string): Promise<T | undefined> {
+  async record<T>(store: RecordStore, id: string): Promise<T | undefined> {
     return ((await (await this.#req('GET', `records/${store}/${encodeURIComponent(id)}`))?.json()) as T | undefined) ?? undefined;
   }
 
   /** `ifAbsent`: leave a record that is already there as it is. */
-  async putRecord(store: 'library' | 'artwork', id: string, value: unknown, ifAbsent = false): Promise<void> {
+  async putRecord(store: RecordStore, id: string, value: unknown, ifAbsent = false): Promise<void> {
     await this.#req('PUT', `records/${store}/${encodeURIComponent(id)}${ifAbsent ? '?ifAbsent=1' : ''}`, JSON.stringify(value), { 'content-type': 'application/json' });
   }
 
-  async deleteRecord(store: 'library' | 'artwork', id: string): Promise<void> {
+  async deleteRecord(store: RecordStore, id: string): Promise<void> {
     await this.#req('DELETE', `records/${store}/${encodeURIComponent(id)}`);
   }
 

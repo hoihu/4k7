@@ -156,7 +156,8 @@ left without an answer ends the run not ok, unless it carries a `default`: the r
 `expect.spec` is the brief's own spec items (`{ text, verify }`, as `specify` takes them), evaluated by the
 kernel's verifiers on the design the run left, whatever spec the agent wrote: each one not verified is in the
 score's `spec_failures` and `failures`. A design with a spec scores `spec_written` (`{ items, verified, assumed }`).
-See [spec](design/spec.md) §9. The **seeded faults** (`npm run eval:faults`) plant one fault each in a golden design and score whether a
+See [spec](design/spec.md) §9. What the agent noted about 4k7 itself during the run (`app_feedback`) is the score's
+`feedback` ([ai-loop](design/ai-loop.md) §7). The **seeded faults** (`npm run eval:faults`) plant one fault each in a golden design and score whether a
 check finds it: see [seeded faults](design/seeded-faults.md).
 
 The **golden tasks** (`led-current`, `second-led`, `power-input`, and the spec's `usbc-led`, `open-voltage`, `weaken-spec` in `eval/tasks/`) are for real agents; each also

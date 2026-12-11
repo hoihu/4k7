@@ -4,10 +4,11 @@
  * in-process Kernel through the same KernelPort the app's worker implements.
  * See docs/ARCHITECTURE.md §3.9.
  */
-import type { Design, Scorecard, SpecVerifier, TransactionResult } from '@4k7/schema';
+import { TOOL_NAMES, type AppFeedbackInput, type Design, type Scorecard, type SpecVerifier, type TransactionResult } from '@4k7/schema';
 import { Kernel } from '@4k7/kernel';
 import { Agent } from '../src/loop.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
+import { runFeedback, runKernelTool, unknownTool } from '../src/tools.ts';
 import type { Block, KernelPort, Provider } from '../src/types.ts';
 
 /** A scripted answer to ask_user: taken in order, or the first one whose `match` is in the question (case-insensitive). */
@@ -54,6 +55,8 @@ export interface Score {
   spec_failures?: string[];
   /** The items in the design's spec after the run, how many of them are verified and how many assumed (the agent's, unconfirmed). Only for a design with a spec. */
   spec_written?: { items: number; verified: number; assumed: number };
+  /** What the agent noted about 4k7 itself during the run (app_feedback; docs/design/ai-loop.md §7). Only when it noted something. */
+  feedback?: AppFeedbackInput[];
   /** The design's scorecard after the run (get_scorecard; docs/design/scorecard.md), for the model table. */
   card: Scorecard;
 }
@@ -111,6 +114,8 @@ export interface RunReport {
   turns: number;
   tokensIn: number;
   tokensOut: number;
+  /** The agent's notes on 4k7 itself (app_feedback). */
+  feedback?: AppFeedbackInput[];
 }
 
 /** Scores the design a run left behind. */
@@ -160,6 +165,7 @@ export function scoreRun(kernel: Kernel, task: EvalTask, run: RunReport): Score 
     failures,
     ...(specFailures ? { spec_failures: specFailures } : {}),
     ...(written ? { spec_written: { items: written.items.length, verified: written.counts.verified, assumed: written.counts.assumed } } : {}),
+    ...(run.feedback?.length ? { feedback: run.feedback } : {}),
     card,
   };
 }
@@ -168,8 +174,12 @@ export function scoreRun(kernel: Kernel, task: EvalTask, run: RunReport): Score 
 export async function runTask(design: Design | undefined, task: EvalTask, provider: Provider): Promise<Score> {
   const { kernel, port, counts } = countingKernel(design);
   const answer = answerer(task.answers);
-  const run: RunReport = { done: { reason: 'none' }, counts, turns: 0, tokensIn: 0, tokensOut: 0 };
-  const agent = new Agent({ provider, kernel: port, answer });
+  const feedback: AppFeedbackInput[] = [];
+  const run: RunReport = { done: { reason: 'none' }, counts, turns: 0, tokensIn: 0, tokensOut: 0, feedback };
+  // the kernel tools as the loop runs them by itself, and the agent's notes on 4k7 kept for the score
+  const exec = async (name: string, input: unknown) =>
+    name === TOOL_NAMES.feedback ? runFeedback(input, (n) => feedback.push(n)) : ((await runKernelTool(port, name, input)) ?? unknownTool(name));
+  const agent = new Agent({ provider, kernel: port, answer, exec });
   let text: string | null = task.prompt;
   let gates = 0;
   while (text !== null) {

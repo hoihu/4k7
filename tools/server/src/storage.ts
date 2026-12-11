@@ -4,6 +4,7 @@
  * - Projects: one `<name>.twd.json` per project in a folder the user can see (~/Documents/4k7 by
  *   default), written as the design changes. The file's name is the project's id.
  * - Imported parts and artwork: one JSON file per record in ~/.4k7/library and ~/.4k7/artwork.
+ * - The agent's notes on 4k7 itself (app_feedback; docs/design/ai-loop.md §7): one per record in ~/.4k7/feedback.
  * - Datasheets: ~/.4k7/datasheets/<sha256>.pdf with the file's original name (and link) next to it.
  * - Not files: the assembly houses' parts catalogues (/api/sourcing, see sourcing.ts).
  *
@@ -23,7 +24,7 @@ import { download as fetchPdf, isPdf, MAX_PDF_BYTES, pdfName } from './download.
 import { partQuery, quoteRequest, type Sourcing } from './sourcing.ts';
 
 export const PROJECT_EXT = '.twd.json';
-const RECORD_STORES = ['library', 'artwork'] as const;
+const RECORD_STORES = ['library', 'artwork', 'feedback'] as const;
 type RecordStore = (typeof RECORD_STORES)[number];
 /** A design with its history, or a datasheet PDF. */
 const MAX_BODY = 64 * 1024 * 1024;
@@ -75,7 +76,7 @@ export function projectFileName(name: string): string {
   return isDeviceName(clean) ? `${clean}-` : clean || 'untitled';
 }
 
-/** A file name for a library or artwork record; only its id is read from it, nothing needs to turn it back. */
+/** A file name for a record (a library part, an artwork, a note); only its id is read from it, nothing needs to turn it back. */
 function recordFileName(id: string): string {
   const name = encodeURIComponent(id);
   if (process.platform !== 'win32') return name;

@@ -11,12 +11,12 @@ import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type Design, type ToolContent, type ToolDefinition } from '@4k7/schema';
+import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type AppFeedbackInput, type Design, type ToolContent, type ToolDefinition } from '@4k7/schema';
 import { VERSION, mcpHttpHandler, secretsMatch } from '../../../tools/server/src/mcp.ts';
 import { LocalServer, type CallResult } from '../../../tools/server/src/server.ts';
 import { formatDesignContext } from '../src/prompt.ts';
 import { effectOf } from '../src/loop.ts';
-import { runKernelTool } from '../src/tools.ts';
+import { runFeedback, runKernelTool } from '../src/tools.ts';
 import { Gates } from '../src/gate.ts';
 import { answerer, countingKernel, scoreRun, type EvalTask, type RunReport, type Score } from './run.ts';
 
@@ -42,6 +42,7 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
   const port = { ...k.port, query: async (q: unknown) => k.kernel.query(q, { guides: GUIDES }) };
   const answer = answerer(task.answers);
   const unanswered: string[] = [];
+  const feedback: AppFeedbackInput[] = [];
   const gates = new Gates();
   const text = (t: string, isError = false): CallResult => ({ isError, content: [{ type: 'text', text: t }] });
 
@@ -90,6 +91,11 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
         unanswered.push(args.data.question);
         return text('The user is not available to answer. End your turn here.', true);
       }
+      case TOOL_NAMES.feedback: {
+        // the agent's notes on 4k7 itself go into the score
+        const r = await runFeedback(input, (n) => feedback.push(n));
+        return text(r.content, r.isError);
+      }
     }
     const out = await runKernelTool(port, tool, input);
     if (!out) return text(`${tool} is not available in the headless eval server (no app).`, true);
@@ -98,7 +104,7 @@ export function headlessCalls(design: Design | undefined, task: EvalTask) {
     return { isError: out.isError, content };
   }
 
-  return { call, kernel: k.kernel, counts: k.counts, unanswered };
+  return { call, kernel: k.kernel, counts: k.counts, unanswered, feedback };
 }
 
 /** Starts the headless server on a free loopback port for one task. */
@@ -114,7 +120,7 @@ export async function startHeadless(design: Design | undefined, task: EvalTask):
     unanswered: calls.unanswered,
     score: (run) => {
       const done = calls.unanswered.length ? { reason: 'question', message: `no answer for "${calls.unanswered[0]}"` } : run.done;
-      return scoreRun(calls.kernel, task, { ...run, done, counts: calls.counts });
+      return scoreRun(calls.kernel, task, { ...run, done, counts: calls.counts, feedback: calls.feedback });
     },
     stop: () => server.stop(),
   };

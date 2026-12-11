@@ -3,6 +3,7 @@ export * from './model.ts';
 export * from './ops.ts';
 export * from './results.ts';
 export * from './units.ts';
+export * from './feedback.ts';
 export * from './tools.ts';
 export * from './guide.ts';
 export * from './server.ts';

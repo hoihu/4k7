@@ -92,7 +92,7 @@ describe('app chat via Claude Code', () => {
     expect(reply).not.toContain('(full message)'); // streamed deltas win over the final message
     // it reached the tab through the token-protected HTTP MCP endpoint
     expect(calls).toEqual(['get_context']);
-    expect(reply).toContain('tools=get_context,design_query,design_edit,calc,import_part,sourcing,pending_import,artwork,read_datasheet,get_schematic_image,get_board_image,view_gerbers,render_enclosure,view_attachment,propose,reach_gate ');
+    expect(reply).toContain('tools=get_context,design_query,design_edit,calc,import_part,sourcing,pending_import,artwork,read_datasheet,get_schematic_image,get_board_image,view_gerbers,render_enclosure,view_attachment,propose,reach_gate,app_feedback ');
     const flags = JSON.parse(reply.slice(reply.indexOf('flags=') + 6));
     expect(flags).toMatchObject({ tools: '', strict: true, allowed: 'mcp__4k7', permission: 'dontAsk', model: 'sonnet', effort: null, prompt: 'build a buck' });
     expect(flags.appended).toMatch(/^You are answering messages typed into/);
@@ -200,7 +200,7 @@ describe('datasheet import via Claude Code', () => {
   // runner, inside the first import's 15 s. Loaded once here, the tests time the import itself.
   beforeAll(() => pdfPages(new Uint8Array(Buffer.from(tinyPdf('warm up'), 'base64'))), 60_000);
 
-  it('unpacks the PDF into a private folder and gives Claude only files + submit_part', async () => {
+  it('unpacks the PDF into a private folder and gives Claude only files, submit_part and app_feedback', async () => {
     const { run, calls, ingestDir } = await setup();
     const es = await run({ type: 'ingest', id: 'i1', mpn: 'STM32F777VIT6', pdf: { name: 'ds.pdf', base64: tinyPdf('Table 11. Pin definitions') }, model: 'sonnet' });
     expect(es.at(-1)).toMatchObject({ kind: 'done', ok: true });
@@ -210,7 +210,7 @@ describe('datasheet import via Claude Code', () => {
     expect(writing).toEqual(['Writing the part…', 'Writing the part: 20 pins…', 'Writing the part: 40 pins…']);
     expect(calls).toEqual(['submit_part']);
     const reply = text(es);
-    expect(reply).toContain('tools=submit_part ');
+    expect(reply).toContain('tools=submit_part,app_feedback ');
     const flags = JSON.parse(reply.slice(reply.indexOf('flags=') + 6));
     expect(flags).toMatchObject({ tools: 'Read,Grep,Glob', strict: true, allowed: 'mcp__4k7', permission: 'dontAsk', model: 'sonnet' });
     expect(flags.prompt).toBe('Create the part for STM32F777VIT6 (datasheet: ds.pdf).');

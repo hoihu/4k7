@@ -20,6 +20,8 @@ import {
   autoCommits,
   modePolicy,
   budgetLine,
+  Friction,
+  runFeedback,
   type AgentEvent,
   type KernelPort,
   type Provider,
@@ -27,7 +29,7 @@ import {
 } from '@4k7/agent';
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
-import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
+import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, TOOL_NAMES, FEEDBACK_FROM_IMPORT, sameFeedback, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
 import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
@@ -48,6 +50,7 @@ import { IngestState } from './ingest.svelte.ts';
 import { PartImports } from './importPart.ts';
 import { describeDatasheetPages, findDesignSections, getBuiltinPart } from '@4k7/parts';
 import { ArtworkLibrary } from './artwork.svelte.ts';
+import { FeedbackLog } from './feedback.svelte.ts';
 import { SourcingState } from './app-sourcing.svelte.ts';
 import { renderBoardPng, renderSchematicPng } from './snapshot.ts';
 import { currentLegend, currentOverlayOn } from './currentMap.ts';
@@ -293,6 +296,12 @@ class AppState {
   /** The import_part tool, queueing imports behind the one under way (extracted while it waits for review). */
   imports: PartImports<IngestState> = new PartImports(this.ingest, { spare: () => new IngestState(this.kernel, () => this.imports.settled()), flash: (m) => this.flash(m) });
   artwork = new ArtworkLibrary(this.kernel);
+  /** What the agent noted about 4k7 itself (the app_feedback tool; Settings → Agent feedback). */
+  feedback = new FeedbackLog();
+  /** The last tool calls, oldest first, which a note carries along ("ok · query · get_board: 12/14 nets routed"). */
+  private toolTrail: string[] = [];
+  /** Reminds a coding agent once, in a run with failed calls, to note what got in its way (the in-app agent's loop has its own). */
+  private friction = new Friction();
   /** Stock and cost checks at the chosen assembly house (Layout → Sourcing, the sourcing tool). */
   sourcing = new SourcingState(this.kernel, {
     k: () => this.k,
@@ -408,6 +417,7 @@ class AppState {
       }
       await this.ingest.init().catch((e: Error) => this.flash(`Could not load imported parts: ${e.message}`));
       await this.artwork.init().catch((e: Error) => this.flash(`Could not load the artwork library: ${e.message}`));
+      await this.feedback.init().catch(() => {}); // (an older server keeps no notes)
       const newer = this.ingest.newer + this.artwork.newer;
       if (newer) this.flash(`${newer} saved ${newer === 1 ? 'library item was' : 'library items were'} written by a newer version of the app and not loaded`);
       await this.ingest.adoptParts(JSON.parse(await this.kernel.exportDesign()) as Design).catch(() => {});
@@ -1114,6 +1124,42 @@ class AppState {
    * how a turn starts and ends (get_context, propose, wait_for_review, ask_user) is up to each.
    */
   async runTool(tool: string, input: unknown): Promise<ToolOutcome> {
+    if (tool === TOOL_NAMES.feedback) return this.feedbackTool(input);
+    const out = await this.runDesignTool(tool, input);
+    this.toolTrail = [...this.toolTrail, `${out.isError ? 'failed' : 'ok'} · ${out.label}${out.detail && out.detail !== 'ok' ? `: ${out.detail}` : ''}`.replace(/\s+/g, ' ').slice(0, 220)].slice(-8);
+    return out;
+  }
+
+  /**
+   * app_feedback: the agent's note on 4k7 itself, kept with who made it, the app's version and the tool
+   * calls before it. See docs/design/ai-loop.md §7.
+   */
+  private feedbackTool(input: unknown): Promise<ToolOutcome> {
+    // the datasheet importer's note (the server says so): what goes with it is the import's log, not the design tools' calls
+    const importing = (input as { from?: unknown } | null)?.from === FEEDBACK_FROM_IMPORT ? this.imports.extracting : null;
+    const noted = 'Noted about 4k7: ';
+    return runFeedback(input, async (note) => {
+      // the second pass of one import reads the same datasheet and finds the same thing: one report, not two
+      if (importing?.log.some((l) => l.startsWith(noted) && sameFeedback({ title: l.slice(noted.length), area: note.area }, note))) {
+        return this.feedback.items.find((n) => sameFeedback(n, note))?.count ?? 1;
+      }
+      const h = this.harness;
+      const agent = importing
+        ? 'datasheet import (Claude Code)'
+        : this.inAppBusy
+          ? `${this.settings.api} ${this.apiChoice.model}`.trim()
+          : this.agentRun
+            ? `${h.name} ${this.settings.harnessModels[h.id] ?? ''}`.trim()
+            : (server.agent ?? 'an external agent');
+      const calls = importing ? [`import of ${importing.request?.mpn ?? 'a part'}, pass ${importing.pass}`, ...importing.log.slice(-7)] : this.toolTrail;
+      const kept = this.feedback.add(note, { at: new Date().toISOString(), agent, version: __APP_VERSION__, calls });
+      importing?.log.push(`${noted}${note.title}`);
+      this.flash(`${importing ? 'The datasheet import' : 'The agent'} noted something about 4k7 (Settings → Agent feedback)`);
+      return (await kept).count;
+    });
+  }
+
+  private async runDesignTool(tool: string, input: unknown): Promise<ToolOutcome> {
     const fail = (label: string, detail: string): ToolOutcome => ({ content: detail, isError: true, label, detail });
     const first = (t: string) => t.split('\n')[0]!;
     switch (tool) {
@@ -1557,6 +1603,11 @@ class AppState {
   async handleServerCall(tool: string, input: unknown): Promise<{ isError: boolean; content: ToolContent[] }> {
     const text = (t: string, isError = false) => ({ isError, content: [{ type: 'text' as const, text: t }] });
     if (tool === 'submit_part') return this.imports.extracting.submit(input); // datasheet import, not a design change
+    // the importer's note on 4k7 itself: no design change either, so it neither waits for the in-app agent nor shows in the chat
+    if (tool === TOOL_NAMES.feedback && (input as { from?: unknown } | null)?.from === FEEDBACK_FROM_IMPORT) {
+      const out = await this.feedbackTool(input);
+      return text(out.content, out.isError);
+    }
     if (this.inAppBusy) return text('The in-app agent is working on this design right now. Try again when it has finished.', true);
 
     // the activity block is created lazily, so waiting for review does not open a new one
@@ -1566,6 +1617,7 @@ class AppState {
 
     switch (tool) {
       case 'get_context': {
+        this.friction.reset(); // a request starts with it
         const snap = await this.kernel.port.snapshot();
         const p = this.k?.proposal;
         const pending = p ? `\n<pending_changeset hunks="${p.hunks.length}">${p.hunks.map((h) => `${h.change} ${h.title}`).join('; ')}</pending_changeset>` : '';
@@ -1715,9 +1767,11 @@ class AppState {
     log(out.label, !out.isError, out.detail);
     if (tool === 'design_edit') await this.refresh();
     this.conversationChanged();
+    // (a reviewer's run has no app_feedback to be reminded of)
+    const hint = this.reviewing === null ? this.friction.hint(tool, out.isError) : '';
     return {
       isError: out.isError,
-      content: [...(out.images ?? []).map((i) => ({ type: 'image' as const, ...i })), ...(out.content ? [{ type: 'text' as const, text: out.content }] : [])],
+      content: [...(out.images ?? []).map((i) => ({ type: 'image' as const, ...i })), ...(out.content || hint ? [{ type: 'text' as const, text: `${out.content}${hint}` }] : [])],
     };
   }
 
@@ -2075,6 +2129,7 @@ class AppState {
     // a conversation belongs to one agent: switching starts a new one
     if (this.agentSession?.harness !== h.id) this.agentSession = null;
     this.agentRun = { id, item };
+    this.friction.reset();
     await new Promise<void>((resolve) => {
       const sent = server.sendChat(
         {

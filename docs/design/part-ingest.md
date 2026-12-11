@@ -18,7 +18,8 @@ the user's local Claude Code through the server, like the app chat.
    first bytes, whatever the content type; an HTML page instead is refused with its title and the
    first `.pdf` link on it, a failed one with the HTTP status and link (`download.ts`). Then it starts
    `claude -p` in that folder with `--tools Read,Grep,Glob`, `--permission-mode dontAsk` and an MCP
-   token whose server exposes a single tool, `submit_part`. Reads outside the folder are denied
+   token whose server exposes two tools: `submit_part`, and `app_feedback` for a note on what in the import
+   itself got in its way ([ai-loop](ai-loop.md) §7; it changes nothing in the part). Reads outside the folder are denied
    (verified), and there is no shell, no web access and no design tools. The folder is deleted
    when the job ends. A downloaded PDF is also sent to the tab (`datasheet` event).
 2. **Claude Code** decodes the ordering code (e.g. `STM32F777VIT6` → LQFP100), finds the pin table
