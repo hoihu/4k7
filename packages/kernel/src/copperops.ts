@@ -10,13 +10,14 @@
  * (RouteHelperResult), so the kernel stays responsive and the user can watch and stop it.
  */
 import type { ImportSources } from './importops.ts';
-import { DEFAULT_BOARD, padHasPin, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
-import { boardRouteInput, copperKey, placedOf, softened, storedPlacement } from './board.ts';
+import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
+import { boardRouteInput, copperKey, drawnCopper, placedOf, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, viaRingIssue } from './drc.ts';
-import { polyLength, r3 } from './geom.ts';
+import { currentRise, layerCopper } from './current.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, segRect, viaRingIssue } from './drc.ts';
+import { idOf, polyLength, r3, segDist, segmentsOf } from './geom.ts';
 import { padPointDist } from './keep.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
 import { route, type RouteProgress, type RouteResult } from './router.ts';
@@ -778,6 +779,12 @@ export interface HelperHooks {
   results?: Record<number, RouteHelperResult>;
   /** The working copy's revision the results were computed for (Kernel.draftSnapshot): refused as STALE if it changed since. */
   rev?: number;
+  /**
+   * Do not search here: a transaction that needs the helper and has no result for it is refused
+   * (HELPER_NEEDED, nothing applied), so the app can search in its worker and apply it with the
+   * results. For the transactions that do not say they route: a move whose broken copper is laid again.
+   */
+  defer?: boolean;
   onProgress?: (opIndex: number, p: RouteProgress) => void;
   onBest?: (opIndex: number, r: RouteHelperResult) => void;
   onDone?: (opIndex: number, r: RouteHelperResult) => void;
@@ -796,12 +803,114 @@ export interface OpContext {
 /** All route ops of one transaction together (ms), well inside the server's minute for a tool call. */
 export const HELPER_TX_MS = 40_000;
 
+/** The widest track the helper lays for a net's current, mm: beyond it the copper is a pour's or a plane's job. */
+const CURRENT_WIDTH_MAX = 3;
+/** A net of at most this many pads carries its whole current between them (a switch node, the way through an inductor or a fuse). */
+const CURRENT_WIDTH_PADS = 4;
+
+/**
+ * The width the helper lays a net with max_current at when nothing else sets one: what that
+ * current needs at the board's allowed heating, on the thinnest copper its tracks may run on (so
+ * the current check passes on every layer). Only a net of a few pads: a rail branches, what its
+ * branches carry is not known, and laid at full width to every pull-up it needs more vias, each a
+ * finding of its own (on the 56-part bench +3V3 at 0.8 mm: 24 more tracks, 4 more DRC.VIA_CURRENT).
+ * See docs/design/layout.md §9 and §14.
+ */
+function currentWidth(d: Design, netId: string, board: BoardView): number | undefined {
+  const amps = d.nets[netId]?.attrs.maxCurrent;
+  if (!amps) return undefined;
+  if (board.parts.reduce((n, p) => n + p.pads.filter((q) => q.netId === netId).length, 0) > CURRENT_WIDTH_PADS) return undefined;
+  const copper = layerCopper(board);
+  // (not a dedicated plane's layer: it takes no tracks)
+  const layers = board.layers.filter((l) => l === 'F.Cu' || l === 'B.Cu' || !board.planes.some((pl) => pl.layer === l));
+  const need = Math.max(...layers.map((l) => trackWidthFor(amps, currentRise(board.rules), copper[l])));
+  return Math.min(CURRENT_WIDTH_MAX, need);
+}
+
+const HANG_EPS = 0.005;
+
+/**
+ * The helper's copper left hanging, until nothing more is (on `nets`, or every net): a track with an
+ * end that meets no copper of its net (a pad or a pour on its layer, a via, another track on its
+ * layer), a via that joins fewer than two things (one where its net has a plane or pour to drop
+ * onto). Your own copper is never among them: it only counts as copper to land on. Taking a piece up
+ * can leave the next one hanging, so a broken connection goes back to its next pad or junction.
+ * `gone`: copper to count as taken up already. Returns the ids, `gone` included.
+ */
+function hangingHelper(board: BoardView, dc: DrawnCopper, nets: Set<string> | null, gone: Set<string> = new Set()): Set<string> {
+  const out = new Set(gone);
+  const { tracks, vias } = drawnCopper(dc, board.parts);
+  // (the stubs and vias of add_vias groups: copper to land on)
+  const given = { tracks: board.tracks.filter((t) => !idOf(t)), vias: board.vias.filter((v) => !idOf(v)) };
+  const pads = new Map<string, BoardPad[]>();
+  for (const p of board.parts) for (const q of p.pads) if (q.netId) pads.set(q.netId, [...(pads.get(q.netId) ?? []), q]);
+  const mine = (x: { netId: string; by?: 'helper' }) => x.by === 'helper' && (!nets || nets.has(x.netId));
+  const touched = [...new Set([...tracks.filter(mine), ...vias.filter(mine)].map((x) => x.netId))];
+  const onLayer = (q: BoardPad, layer: string) => !!q.drill || q.layers.includes(layer as CopperLayer);
+  const pour = (netId: string, layer: string | null, x: number, y: number) =>
+    board.planes.some((pl) => pl.netId === netId && (layer === null || pl.layer === layer) && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
+  for (const netId of touched) {
+    const ts = [...tracks.filter((t) => t.netId === netId), ...given.tracks.filter((t) => t.netId === netId)];
+    const vs = [...vias.filter((v) => v.netId === netId), ...given.vias.filter((v) => v.netId === netId)];
+    const ps = pads.get(netId) ?? [];
+    const segs = new Map(ts.map((t) => [t, segmentsOf(t.pts)]));
+    const there = (x: object) => !out.has(idOf(x) ?? '');
+    const lands = (t: Track, x: number, y: number) =>
+      ps.some((q) => onLayer(q, t.layer) && padPointDist(q, x, y) <= t.width / 2 + HANG_EPS) ||
+      vs.some((v) => there(v) && Math.hypot(v.x - x, v.y - y) <= (v.pad + t.width) / 2 + HANG_EPS) ||
+      ts.some((o) => o !== t && there(o) && o.layer === t.layer && segs.get(o)!.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + HANG_EPS)) ||
+      pour(netId, t.layer, x, y);
+    for (let more = true; more; ) {
+      more = false;
+      for (const t of ts) {
+        if (!mine(t as DrawnTrack) || !there(t)) continue;
+        if (lands(t, t.pts[0]!, t.pts[1]!) && lands(t, t.pts.at(-2)!, t.pts.at(-1)!)) continue;
+        out.add(idOf(t)!);
+        more = true;
+      }
+      for (const v of vs) {
+        if (!mine(v as DrawnVia) || !there(v)) continue;
+        const joined =
+          ts.filter((t) => there(t) && segs.get(t)!.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2 + HANG_EPS)).length +
+          ps.filter((q) => padPointDist(q, v.x, v.y) <= v.pad / 2 + HANG_EPS).length;
+        if (joined >= (pour(netId, null, v.x, v.y) ? 1 : 2)) continue;
+        out.add(idOf(v)!);
+        more = true;
+      }
+    }
+  }
+  return out;
+}
+
+/** Takes these tracks and vias out of the drawn copper; returns the nets they were on. */
+function takeUp(dc: DrawnCopper, ids: Set<string>): Set<string> {
+  const nets = new Set([...dc.tracks, ...dc.vias].filter((x) => ids.has(x.id)).map((x) => x.netId));
+  dc.tracks = dc.tracks.filter((t) => !ids.has(t.id));
+  dc.vias = dc.vias.filter((v) => !ids.has(v.id));
+  return nets;
+}
+
+/** Ids in the order they were given out, shortened for an effect. */
+function idList(ids: Iterable<string>, shown = 12): string {
+  const all = [...ids].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)) || a.localeCompare(b));
+  return all.length > shown ? `${all.slice(0, shown).join(', ')}, … (${all.length})` : all.join(', ');
+}
+
 /** The route helper on drawn copper: paths for the named open connections, added as drawn copper. */
 export function routeDrawn(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpContext = { index: 0 }): OpResult {
+  return routeHelper(d, op, ctx).result;
+}
+
+/** routeDrawn, with how many connections of its scope it left open. */
+function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpContext): { result: OpResult; open: number } {
+  const done = (result: OpResult, open = 0) => ({ result, open });
   const { b, dc } = drawnOf(d);
   let board = placedOf(d);
   if (!board.parts.length) reject({ code: 'BOARD_INVALID', message: 'Nothing to route: the board has no parts.' });
   if (!!op.from !== !!op.to) reject({ code: 'INVALID_OP', message: 'route from needs to, and to needs from.' });
+  const area = !!op.rect || !!op.parts?.length;
+  if (area && !op.fresh) reject({ code: 'INVALID_OP', message: 'rect and parts say which of the helper\'s copper is taken up and laid again: give fresh: true with them (without fresh the helper routes only what is open, and takes nothing up).' });
+  if (area && op.from) reject({ code: 'INVALID_OP', message: 'route from, to is one connection: leave rect and parts out (fresh then lays its whole net again), or give nets with them.' });
   const only: { nets?: string[]; pairs?: [BoardPad, BoardPad][] } = {};
   let what: string;
   if (op.from) {
@@ -818,17 +927,53 @@ export function routeDrawn(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx:
           return net!.id;
         })
       : [...new Set(board.parts.flatMap((p) => p.pads.flatMap((q) => (q.netId ? [q.netId] : []))))];
-    what = op.nets ? op.nets.join(', ') : 'every open connection';
+    what = op.nets ? only.nets.map((n) => netName(d, n)).join(', ') : 'every open connection';
   }
-  const scoped = only.nets ?? [only.pairs![0]![0].netId!];
+  let scoped = only.nets ?? [only.pairs![0]![0].netId!];
   const hooks = ctx.helper;
   let res = hooks?.results?.[ctx.index];
   // a fresh run the user stopped changes nothing (its best pass so far is no better than the copper it would take up)
-  if (op.fresh && res?.stopped) return { op: op.op, effect: `route helper (${what}, fresh): stopped by the user, nothing changed`, ids: [] };
+  if (op.fresh && res?.stopped) return done({ op: op.op, effect: `route helper (${what}, fresh): stopped by the user, nothing changed`, ids: [] });
   // fresh: the helper's own copper of these nets goes first (yours stays), so it is laid again round
-  // yours; for one connection (from, to) its whole net, which then is routed again
+  // yours; for one connection (from, to) its whole net, which then is routed again. With rect or
+  // parts only its copper there, and what that leaves hanging
   let takenUp = 0;
-  if (op.fresh) {
+  let where = '';
+  if (op.fresh && area) {
+    const parts = (op.parts ?? []).map((r) => {
+      const id = resolveComponent(d, r).id;
+      const part = board.parts.find((p) => p.componentId === id);
+      if (!part) reject({ code: 'BOARD_INVALID', message: `${r} is not on the board.` });
+      return part!;
+    });
+    const r = op.rect ? { x0: op.rect.x_mm, y0: op.rect.y_mm, x1: op.rect.x_mm + op.rect.width_mm, y1: op.rect.y_mm + op.rect.height_mm } : null;
+    const byPart = (x: number, y: number, reach: number) => parts.some((p) => x >= p.courtyard.x - reach && y >= p.courtyard.y - reach && x <= p.courtyard.x + p.courtyard.w + reach && y <= p.courtyard.y + p.courtyard.h + reach);
+    const onPadOf = (t: DrawnTrack, x: number, y: number) => parts.some((p) => p.pads.some((q) => q.netId === t.netId && (!!q.drill || q.layers.includes(t.layer)) && padPointDist(q, x, y) <= t.width / 2 + HANG_EPS));
+    const inNets = (x: { netId: string; by?: 'helper' }) => x.by === 'helper' && (!op.nets || scoped.includes(x.netId));
+    const drawn = drawnCopper(dc, board.parts);
+    const there = new Set<string>();
+    for (const t of drawn.tracks) {
+      if (!inNets(t)) continue;
+      const inRect = !!r && segmentsOf(t.pts).some(([ax, ay, bx, by]) => segRect(ax, ay, bx, by, r) <= t.width / 2);
+      if (inRect || onPadOf(t, t.pts[0]!, t.pts[1]!) || onPadOf(t, t.pts.at(-2)!, t.pts.at(-1)!)) there.add(t.id);
+    }
+    for (const v of drawn.vias) {
+      if (!inNets(v)) continue;
+      if ((r && v.x + v.pad / 2 >= r.x0 && v.x - v.pad / 2 <= r.x1 && v.y + v.pad / 2 >= r.y0 && v.y - v.pad / 2 <= r.y1) || byPart(v.x, v.y, FOLLOW_MM)) there.add(v.id);
+    }
+    const nets = new Set([...drawn.tracks, ...drawn.vias].filter((x) => there.has(x.id)).map((x) => x.netId));
+    const all = hangingHelper(board, dc, nets, there);
+    takenUp = all.size;
+    takeUp(dc, all);
+    where = [op.rect ? `in ${op.rect.x_mm}, ${op.rect.y_mm} + ${op.rect.width_mm} × ${op.rect.height_mm} mm` : '', op.parts?.length ? `at ${parts.map((p) => p.refdes).join(', ')}` : ''].filter(Boolean).join(' and ');
+    if (!op.nets) {
+      scoped = [...nets];
+      only.nets = scoped;
+      what = scoped.length ? scoped.map((n) => netName(d, n)).join(', ') : 'nothing';
+    }
+    if (!takenUp && !op.nets) return done({ op: op.op, effect: `route helper (fresh, ${where}): none of the helper's copper is there, nothing changed (yours stays as you drew it: edit_copper or erase_copper it)`, ids: [] });
+    board = placedOf(d);
+  } else if (op.fresh) {
     const mine = (x: { netId: string; by?: 'helper' }) => x.by === 'helper' && (!op.nets && !op.from ? true : scoped.includes(x.netId));
     takenUp = dc.tracks.filter(mine).length + dc.vias.filter(mine).length;
     dc.tracks = dc.tracks.filter((t) => !mine(t));
@@ -840,11 +985,36 @@ export function routeDrawn(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx:
       what = `${op.from} → ${op.to}: ${netName(d, scoped[0]!)}`;
     }
   }
+  // the helper's own loose pieces on the nets it routes go first (a stub an erase left): the
+  // connection they were part of is laid whole, and nothing is left hanging off the net
+  let loose: string[] = [];
+  if (only.nets) {
+    const all = hangingHelper(board, dc, new Set(scoped));
+    if (all.size) {
+      loose = [...all];
+      takeUp(dc, all);
+      board = placedOf(d);
+    }
+  }
+  // a net with a current and no width of its own (set_net track_mm, an impedance rule, width_mm here):
+  // as wide as that current needs, where that is more than its class's width (necked at small pads)
+  const forCurrent: Record<string, number> = op.width_mm
+    ? {}
+    : Object.fromEntries(
+        scoped.flatMap((n) => {
+          const net = d.nets[n];
+          if (!net || ownTrackWidth(d, net) || board.impedance?.some((v) => v.nets.includes(n))) return [];
+          const w = currentWidth(d, n, board);
+          return w && w > (isPowerNet(net) ? board.rules.powerTrack : board.rules.track) ? [[n, w]] : [];
+        }),
+      );
   if (!res) {
+    if (hooks?.defer) reject({ code: 'HELPER_NEEDED', message: 'This needs the route helper: search first, then apply the transaction with what it found.' });
     // (the route ops of one transaction share the time: an agent's call must come back)
     const budgetMs = Math.max(1000, Math.min(HELPER_BUDGET_MS, (ctx.deadline ?? Infinity) - Date.now()));
     const input = boardRouteInput(d, board, { budgetMs });
     input.drawn = { ...input.drawn!, only };
+    if (Object.keys(forCurrent).length) input.netWidths = { ...input.netWidths, ...forCurrent };
     if (op.width_mm) input.netWidths = { ...input.netWidths, ...Object.fromEntries(scoped.map((n) => [n, op.width_mm!])) };
     // what the router laid: not the drawn copper (it has ids), nor the stubs and vias of add_vias groups
     const given = new Set<object>([...(input.vias?.stubs ?? []), ...(input.vias?.fixed ?? [])]);
@@ -885,11 +1055,16 @@ export function routeDrawn(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx:
     return l.nets.length === 2 ? (l.coupled ? `${nets} routed as a coupled pair${l.why ? ` (${l.why})` : ''}` : `${nets} routed apart, open pair: ${l.why}`) : `${nets} ${l.coupled ? 'routed first' : `not routed first: ${l.why}`}`;
   });
   const how = res.stopped ? (res.passes ? `, stopped by the user after ${res.passes} pass${res.passes === 1 ? '' : 'es'}: the best found by then` : ', stopped by the user before its first pass ended') : res.timedOut ? ', stopped at its time budget' : '';
-  return {
+  // the widths the helper chose for a current (so a wide track is no surprise)
+  const wide = [...new Set(res.tracks.map((t) => t.netId))].flatMap((n) => (forCurrent[n] ? [`${netName(d, n)} ${forCurrent[n]} mm wide for its ${d.nets[n]!.attrs.maxCurrent} A`] : []));
+  return done({
     op: op.op,
-    effect: `route helper (${what}${op.fresh ? `, fresh: ${takenUp} of its own tracks and vias taken up first` : ''}): ${res.tracks.length} track(s) and ${res.vias.length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${how}${openText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
+    effect:
+      `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
+      (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
+      `${res.tracks.length} track(s) and ${res.vias.length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
     ids: ['board', ...ids],
-  };
+  }, open.length);
 }
 
 /* --------------------------- copper that follows -------------------------- */
@@ -1112,7 +1287,7 @@ function keepContacts(contacts: Contact[], touch: (t: DrawnTrack) => void, moved
  * tracks would be on the wrong layer): the note says so. Returns a note for the op's effect and the
  * ids moved (to check them), or null when no drawn copper had to follow.
  */
-export function followParts(d: Design, before: BoardView, after: BoardView = placedOf(d)): { note: string; ids: string[] } | null {
+export function followParts(d: Design, before: BoardView, after: BoardView = placedOf(d)): { note: string; ids: string[]; stretched: string[] } | null {
   // (ids: what followed, and the copper where a moved, turned or new part now stands: checked after the transaction)
   const dc = d.board?.drawn;
   if (!dc || (!dc.tracks.length && !dc.vias.length)) return null;
@@ -1225,9 +1400,12 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
   };
   let bent = 0;
   let stretched = 0;
+  // the tracks whose shape the move changed (not those that went along whole)
+  const reshaped = new Set<DrawnTrack>();
   for (const [t, s] of olds) {
     const group = Array.from({ length: t.pts.length / 2 }, (_, i) => groupOf(s.moved.get(i)));
     if (group.every((g) => g === group[0])) continue;
+    reshaped.add(t);
     const r = rebendSeams(t.pts, s.pts, group);
     t.pts = simplify(r.pts);
     bent += r.bent;
@@ -1235,6 +1413,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
   }
   const rejoined = keepContacts(contacts, (t) => {
     if (!olds.has(t)) olds.set(t, { pts: t.pts.slice(), moved: new Map() });
+    reshaped.add(t);
   }, movedVias);
   // (no track the move bent turns back on itself; one whose ends now meet, e.g. a via that landed
   // on the pad it was joined to, is gone)
@@ -1261,7 +1440,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
     }
     for (const v of dc.vias) if (v.x + v.pad / 2 >= x0 && v.x - v.pad / 2 <= x1 && v.y + v.pad / 2 >= y0 && v.y - v.pad / 2 <= y1) under.add(v.id);
   }
-  if (!olds.size && !movedVias.size && !flippedTracks.length) return under.size ? { note: '', ids: [...under] } : null;
+  if (!olds.size && !movedVias.size && !flippedTracks.length) return under.size ? { note: '', ids: [...under], stretched: [] } : null;
   const notes: string[] = [];
   if (olds.size || movedVias.size) {
     const refs = [...used].map((m) => m.part.refdes);
@@ -1274,7 +1453,77 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
     );
   }
   for (const { p, n } of flippedTracks) notes.push(`${p.refdes} turned over to the ${p.side} side: its ${n} track(s) did not go with it, only their ends on its pads follow the pads (mirrored now), so redraw them on its side`);
-  return { note: notes.join('; '), ids: [...new Set([...[...olds.keys()].map((t) => t.id), ...[...movedVias].map((v) => v.id), ...under])] };
+  return { note: notes.join('; '), ids: [...new Set([...[...olds.keys()].map((t) => t.id), ...[...movedVias].map((v) => v.id), ...under])], stretched: [...reshaped].filter((t) => olds.has(t)).map((t) => t.id) };
+}
+
+/* ------------------------ laid again after a move -------------------------- */
+
+/** Findings that make the helper's copper wrong wherever it lies: it is taken up and laid again. */
+const RELAY_HARD = new Set(['DRC.SHORT', 'DRC.CLEARANCE', 'DRC.EDGE_CLEARANCE', 'DRC.KEEPOUT']);
+/** Findings a move leaves on a track it stretched: the helper would not have laid it so. */
+const RELAY_SHAPE = new Set(['DRC.NECK', 'DRAW.ANGLE', 'DRAW.DANGLING', 'DRC.ACID_TRAP']);
+
+/**
+ * After the moves of a transaction (docs/design/layout.md §9, Parts and copper): what the route
+ * helper laid and the moves broke is taken up and laid again, round everything else. `touched`: the
+ * copper that followed the moved parts or lies where one now stands (`ids`), and the tracks whose
+ * shape changed (`stretched`), as followParts gives them. Broken is the helper's copper in a short,
+ * too close to other copper, the edge or in a keep-out: of two pieces the one the moves touched (a
+ * track that stayed and one that came to it: the one that came), both where both were touched;
+ * out of shape is a via of its that moved into a land pattern and a track the move stretched into a
+ * neck, off 45°, an acid trap or a loose end. With it goes what it leaves hanging, back to the next
+ * pad or junction, and the helper routes those nets' open connections. Where that leaves a connection
+ * open, the copper that was only out of shape goes back as it followed (it connects) and only the
+ * broken copper is laid again. Your own copper is never taken up: it stays as it followed, and the
+ * op's check names what is wrong with it. The helper is asked as route op `ctx.index`, and as
+ * `ctx.index + 1` for the second try. Returns the note for the effect, or null when nothing is laid again.
+ */
+export function relayBroken(d: Design, touched: { ids: Set<string>; stretched: Set<string> }, ctx: OpContext): { note: string } | null {
+  if (!d.board?.drawn || !touched.ids.size) return null;
+  const helper = new Set([...d.board.drawn.tracks, ...d.board.drawn.vias].filter((x) => x.by === 'helper').map((x) => x.id));
+  if (!helper.size) return null;
+  const hard = new Set<string>();
+  const soft = new Set<string>();
+  const saved = d.board;
+  // (the check names one finding per pair of nets at a spot, so two tracks stretched along the
+  // same way show as one: every piece too close to other copper is asked for besides)
+  for (const x of [...checkCopper(d, touched.ids), ...copperDrc(placedOf(d), touched.ids, true)]) {
+    const mine = x.entities.filter((e) => helper.has(e));
+    if (RELAY_HARD.has(x.code)) {
+      // the helper's copper the moves touched goes; what it now meets stays where it lay, unless
+      // what came to it is not the helper's to take up (your own copper, a part's pad)
+      const came = mine.filter((e) => touched.ids.has(e));
+      for (const e of came.length ? came : mine) hard.add(e);
+    } else {
+      for (const e of mine) if ((x.code === 'DRC.VIA_IN_PAD' && touched.ids.has(e)) || (RELAY_SHAPE.has(x.code) && touched.stretched.has(e))) soft.add(e);
+    }
+  }
+  for (const e of hard) soft.delete(e);
+  if (!hard.size && !soft.size) return null;
+  /** Takes these up with what they leave hanging and has the helper route their nets, as route op `index`. */
+  const lay = (broken: Set<string>, index: number) => {
+    // stopped by the user while it searched: nothing is taken up (what it found is no better than what lies there)
+    if (ctx.helper?.results?.[index]?.stopped) return null;
+    const { b, dc } = drawnOf(d);
+    const nets = new Set([...dc.tracks, ...dc.vias].filter((x) => broken.has(x.id)).map((x) => x.netId));
+    const all = hangingHelper(placedOf(d), dc, nets, broken);
+    takeUp(dc, all);
+    d.board = b;
+    return { all, ...routeHelper(d, { op: 'route', nets: [...nets] }, { ...ctx, index }) };
+  };
+  const stays = (ids: Set<string>) => ({ note: `laying the helper's copper again was stopped by the user: what the move broke (${idList(ids)}) stays as it lies` });
+  let out = lay(new Set([...hard, ...soft]), ctx.index);
+  if (!out) return stays(new Set([...hard, ...soft]));
+  let kept = '';
+  if (out.open && soft.size) {
+    // (the pieces only out of shape connect as they lie: not worth an open connection)
+    d.board = saved;
+    if (!hard.size) return null;
+    out = lay(hard, ctx.index + 1);
+    if (!out) return stays(hard);
+    kept = `; ${idList(soft)} only followed out of shape and stay${soft.size === 1 ? 's' : ''} (laid again with the rest, a connection stayed open)`;
+  }
+  return { note: `the helper's copper the move left ${hard.size ? `shorted or too close${soft.size && !kept ? ', or out of shape,' : ''}` : 'out of shape'} is laid again: ${out.all.size} of its tracks and vias taken up (${idList(out.all)}), then ${out.result.effect}${kept}` };
 }
 
 /* ----------------------------- checked at once ----------------------------- */

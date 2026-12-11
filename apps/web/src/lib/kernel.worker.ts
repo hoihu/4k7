@@ -15,10 +15,12 @@ const methods = {
    * `by`: the user for the app's own edits (drags, buttons); the agent's tool calls leave it out.
    * `routed`: what the route helper found for the transaction's route ops on drawn copper, in the
    * helper worker (by op index): laid as found, without routing here. `sources`: the stored projects
-   * the app read for the transaction's import_block and import_board ops.
+   * the app read for the transaction's import_block and import_board ops. `defer`: do not search
+   * for the route helper here: a transaction that needs it (a move whose broken copper is laid
+   * again) is refused with HELPER_NEEDED, and the app searches in the helper worker first.
    */
-  transact: (tx: unknown, by?: 'user' | 'agent', routed?: Record<number, RouteHelperResult>, rev?: number, sources?: ImportSources) =>
-    kernel.transact(tx, by, routed ? { results: routed, ...(rev !== undefined ? { rev } : {}) } : undefined, sources),
+  transact: (tx: unknown, by?: 'user' | 'agent', routed?: Record<number, RouteHelperResult>, rev?: number, sources?: ImportSources, defer?: boolean) =>
+    kernel.transact(tx, by, routed ? { results: routed, ...(rev !== undefined ? { rev } : {}) } : defer ? { defer: true } : undefined, sources),
   /** The working copy with its revision (the route helper's worker routes it; transact refuses its results if it changed). */
   draftSnapshot: () => kernel.draftSnapshot(),
   /** `ctx`: what the app read for the query: the guides for get_guide, the stored projects for list_blocks. */

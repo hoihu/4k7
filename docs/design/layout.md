@@ -57,7 +57,16 @@ driving the app from a terminal gets the live view from `get_context`.
 
 `get_board_image` renders the 2D board as the user sees it (copper of every layer, pads, silkscreen,
 the ratsnest of what is still open): the whole board, the user's area (`area: true`) or a region in
-mm, e.g. round an open connection. It waits for routing.
+mm, e.g. round an open connection. It waits for routing, and for a frame only briefly (`nextFrame`
+in app.svelte.ts): a hidden tab gets no frames, and a picture asked for then stood until the
+agent's call timed out.
+
+`get_board brief: true` (2026-12-11) answers with the DRC findings, the routing and the placement
+measures only, for the check after an edit: on spiral2 (127 parts) the full answer is 31 000
+characters, most of it the parts. A part's `belongs_to` lists the placer's guess only where it has
+an effect, on a part placed automatically (it goes with that part when it moves); a part that was
+placed or locked stays where it was put, and listing a guess for it misled (48 placed LEDs "belonging"
+to the transistor on their rail). What `attach` declared is listed as before.
 
 ## 4. Arranging
 
@@ -538,11 +547,39 @@ none of them (nor the anchors and the helper mark) when the board goes back to t
   connection, its whole net) and lays it again round the agent's own: for when the helper's copper
   is in the way, or should adapt to a path the agent redrew. A fresh run the user stops changes
   nothing (its best pass so far is no better than what it would take up).
+  With `rect` or `parts` (2026-12-11), `fresh` takes up only the helper's copper there: the tracks
+  that run through the rectangle, or end on those parts' pads, and the vias in it or by them, of
+  the nets given or of any net, with what that leaves hanging (below), so each connection goes back
+  to its next pad or junction and the rest of the net stays as it lies. Before, laying two ground
+  tracks again by a regulator meant `fresh` on GND: the whole board's ground taken up.
   Nets with an impedance rule are routed first, as one unit: a pair with a gap as a coupled pair
   (one search for its centre line, the two tracks drawn either side at the rule's gap, its via
   transitions together), a single line before the rest, so the plane under it stays whole; the
   effect names a pair it had to route apart, and why (`RouteResult.lines`, `pairroute.ts`).
 - `design_query get_copper { nets?, rect? }` lists the drawn copper by id (and `by`).
+
+**What the helper cleans up and sizes** (2026-12-11, `routeDrawn` in copperops.ts). Before it
+searches for nets (not for one connection), the helper takes up its own copper left hanging on
+them (`hangingHelper`): a track with an end that meets no copper of its net (a pad or a pour on its
+layer, a via, another track on its layer), a via that joins fewer than two things (one where its
+net has a plane or pour to drop onto), and so on until nothing more hangs. Only copper marked
+`by: 'helper'`; the agent's own counts as copper to land on and never goes. The effect names what
+went. Found on spiral2: three VBUS tracks erased by id left a fourth as a stub, which the next
+`route nets` routed past. A net of at most four pads with `max_current` and no width of its own
+(`set_net track_mm`, an impedance rule, `width_mm` on the op) is laid at the width that current
+needs (`currentWidth`: `trackWidthFor` at the board's allowed heating, on the thinnest copper of
+the layers that take tracks, 3 mm at most), where that is more than its class's width; the search
+necks it at a pad too small (§5.7) and falls back as for any set width. The effect names the width.
+Four pads, because such a net carries its whole current between them (a switch node, the way
+through an inductor or a fuse), while a rail branches and what a branch carries is not known:
+tried on every net with a current, +3V3 (2 A, pull-ups all over the 56-part bench) came out at
+0.8 mm to each of them with 24 more tracks and 4 more single vias, each a `DRC.VIA_CURRENT` error
+(10 errors against the router's 6). A rail gets its width from the agent (`set_net track_mm`) or a
+plane, as before. Only the helper does this: the router's copper is unchanged (a net's width is in
+its copper's key, so sizing there would route every kept board again). A pad whose copper already lies on its pour's layer (a drop drawn
+before, a pad on that layer) waits for the pour like a pad with a reserved drop site, however close
+the two pads are (`onPour` in router.ts): asked for GND again on a finished 2-layer board, the
+helper laid a track beside every drop (7 on the buck) and now lays none.
 
 **Checked at once.** What `draw_track`, `draw_pair`, `draw_via`, `edit_copper` and `tune_length` laid, and what a move dragged
 along, is checked when the transaction is applied (`annotateChecks`: the copper DRC, edge, fab
@@ -577,6 +614,45 @@ the nearest free spot (`legalize`), the others staying. A part turned over to th
 nothing along (its tracks would be on the wrong layer; their ends on its pads follow the pads).
 The move's effect says what followed, and the copper where a moved, turned or new part now stands
 is checked with it (a part put onto a track: the op says so).
+
+**Laid again after a move** (2026-12-11, `relayBroken`, called by `Kernel.transact` once all ops of a
+transaction are applied). Following keeps the copper attached, not legal: on spiral2 three moves
+left VBUS across a resistor's pads and two ground tracks, and the agent erased 19 tracks and vias
+by id before routing them again. Now the helper's copper the moves broke is taken up and laid
+again by itself. Broken is copper marked `by: 'helper'` named in a `DRC.SHORT`, `DRC.CLEARANCE`,
+`DRC.EDGE_CLEARANCE` or `DRC.KEEPOUT` finding of the check on what the moves touched: of two
+pieces the one the moves touched (the track that came, not the one it now crosses; both where both
+were touched), and a stationary piece only where what came to it is not the helper's to take up
+(the agent's own copper, a pad of a moved part). Out of shape
+is a helper via that moved into a land pattern (`DRC.VIA_IN_PAD`) and a helper track the move
+stretched (not one that went along whole) into `DRC.NECK`, `DRAW.ANGLE`, `DRAW.DANGLING` or
+`DRC.ACID_TRAP`. With them goes what they leave hanging, and the helper routes those nets' open
+connections round everything else (every open connection of those nets, so one open before is
+closed too). Where that leaves a connection open, the copper that was only out of shape goes back
+as it followed (it connects, with a warning) and only the broken copper is laid again. The agent's
+own copper is never taken up: it follows, and the op's check names what is wrong with it. The
+effect of the last op that moved parts on the board says what went and what was laid; `place
+reroute: false` leaves all copper as the move left it. Any op that moves parts does it (a part
+added onto a track, a footprint that grows), and so does the user's drag. The check names one
+finding per pair of nets at a spot, so two tracks stretched along the same way show as one: for
+this every piece too close to other copper is asked for (`copperDrc` with `every`). On spiral2
+(two of the session's moves back and a third, on the board as it was saved) the transaction takes
+1.2 s instead of 0.3 s and no connection is left open: 15 of the helper's pieces are laid again,
+8 that followed the parts and 7 that a track the agent had drawn itself came to lie across; the
+one short that stays is that track on a pad of the moved transistor, the agent's to redraw. On the buck, each part moved 3 mm
+along an axis or 5 mm diagonally: of the 42 moves that left a short, 25 come out with no short and
+no open connection, and the other 17 put a part onto another part or against the board's edge,
+which no copper mends.
+
+The search runs as a route step after the transaction's ops (`tx.ops.length + 2 × board`, and one
+more for the second try), so the app's helper worker carries it like any `route` op: a
+transaction without a `route` op is first applied with `HelperHooks.defer`, the kernel refuses it
+with `HELPER_NEEDED` where it would have to search, and the app then searches in the worker and
+applies it with the results (`transactEdit`). A stop leaves the broken copper as it lies.
+
+A move's effect also names the parts it put on top of each other, off the board or too near the
+edge (`placement: error DRC.COURTYARD_OVERLAP: …`): the placement is frozen, so nothing gives way,
+and before this the overlap showed only in `get_board` (C6 carried into L1 with U1).
 
 **The helper off the kernel.** A transaction with a `route` op on drawn copper is run first in a
 worker of its own (`helper.worker.ts`, a copy of the working design): the kernel stays responsive
@@ -621,6 +697,12 @@ and cross checks and the production files' read-back, not the board DRC: on a dr
 edit (`set_footprint`) that moved an unconnected pad under a GND track, and two parts' pads touching,
 showed only as `FAB.SHORT`. Each message names both copper items (`U1.3 (not connected)`, `track t1
 (GND)`) and what to do: move or erase the drawn copper by id, else move the part or route again.
+A transaction counts them too (2026-12-11, `Kernel.counted`): its `counts`, `introduced` and
+`resolved` are worked out from the design's findings plus these and the assembly's checks, the list
+`get_diagnostics` pages. Before, a move that shorted VBUS to ground answered "errors: 0" with the
+shorts only in the effect's text. For the transaction they come from the placement (pads, drawn
+tracks and vias, `quickShorts`), not from the filled board: pours fill round the copper and never
+clash, and filling them would double the time of an edit (0.2 to 0.6 s on spiral2).
 
 **A footprint that changes under the copper.** A value can change a part's package (`set_param`
 voltage 50V on a generic 0603 capacitor sizes it up to 0805, `packageChoice`). The placement key
@@ -648,9 +730,9 @@ What to find out with it: how many tool calls and tokens a board takes when the 
 critical paths and leaves the rest to the helper; whether its boards are better where the user
 cares (switching loops, drops, returns); and so whether the router's machinery (§5.1–§5.5,
 incremental routing, the copper cache, progress and stop) can go. Not done yet: the user cannot
-draw or drag copper in the view (only the agent draws; the user moves parts), a track's middle is
-not pushed aside by a part moved onto it (it is only reported), and turned-over parts leave their
-copper behind.
+draw or drag copper in the view (only the agent draws; the user moves parts), a track of the
+agent's own is not pushed aside by a part moved onto it (it is only reported; the helper's is laid
+again), and turned-over parts leave their copper behind.
 
     node --experimental-transform-types packages/kernel/bench/drawn.ts 2 3
 
@@ -1000,7 +1082,9 @@ via* unless `add_vias drop` asks for more: the user did not want those flagged).
 The router sizes nothing for a current: it runs supplies at their width and drops a pad
 with one via. So a routed board with a 2 A rail usually shows these findings, and they are the
 agent's to work through: widen (`set_net track_mm`, `edit_copper`), add a tie or drops where the
-current crosses layers, or raise the allowed heating where the board can take it.
+current crosses layers, or raise the allowed heating where the board can take it. The route helper
+on drawn copper does size the tracks of a net of a few pads (2026-12-11, §9): with `max_current`
+and no width of its own it is laid at the width that current needs, necked only at a small pad.
 
 **What the agent reads.** `design_query get_current_map` (`nets`, `rect`, `worst` default 20,
 `include_ok`): the basis (rise, curve, each layer's copper, via plating), every net with a current

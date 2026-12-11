@@ -790,8 +790,12 @@ function routeOnce(
    * (two drops would crowd each other), and so are connections that failed in the pass before.
    */
   const poured = new Set(pours.map((pl) => pl.netId));
-  const reachesPour = (idx: number) => reserved.has(idx) || !!pads[idx]!.drill;
-  const later = (c: Conn) => poured.has(c.netId) && c.len >= 2 * VIA_SPACING && !early.has(c) && reachesPour(c.a) && reachesPour(c.b);
+  // drawn copper: a pad whose copper lies on its pour's layer already (a drop drawn or laid before,
+  // a pad on that layer) reaches the pour as it is. Two such pads wait for the pour however close
+  // they are: joined first, a helper asked for the net again would lay a track beside every drop
+  const onPour = (idx: number) => !!input.drawn && pours.some((pl) => pl.netId === pads[idx]!.netId && (pads[idx]!.layers.includes(pl.layer) || groupCells.get(find(idx))!.some((st) => Math.floor(st / N) === layerIdx.get(pl.layer))));
+  const reachesPour = (idx: number) => reserved.has(idx) || !!pads[idx]!.drill || onPour(idx);
+  const later = (c: Conn) => poured.has(c.netId) && !early.has(c) && reachesPour(c.a) && reachesPour(c.b) && (c.len >= 2 * VIA_SPACING || (onPour(c.a) && onPour(c.b)));
   // connections left to the pour: open unless the final areas join them
   const leftToPour: Conn[] = [];
   const routeConn = (c: Conn) => {

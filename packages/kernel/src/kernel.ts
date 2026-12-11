@@ -70,6 +70,7 @@ import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
 import { reviewDiagnostics, reviewScopesAnswer } from './review.ts';
 import { copperKey, layoutBoard, placedOf, planePlan } from './board.ts';
+import { copperDrc } from './drc.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
@@ -78,7 +79,7 @@ import { scorecard } from './scorecard.ts';
 import { bringUpPlan } from './bringup.ts';
 import type { RouteProgress } from './router.ts';
 import type { ImportSources } from './importops.ts';
-import { HELPER_TX_MS, annotateChecks, drawsCopper, followParts, movesParts, type HelperHooks } from './copperops.ts';
+import { HELPER_TX_MS, annotateChecks, drawsCopper, followParts, movesParts, relayBroken, type HelperHooks } from './copperops.ts';
 import { canonicalJson, migrate } from './canonical.ts';
 import { MIN_FREE, circuitSignature, guardOp, measure, positions, resolveScope, ripple, widenScope, type ResolvedScope } from './scope.ts';
 import { schematicChecks } from './schcheck.ts';
@@ -372,6 +373,18 @@ export class Kernel {
   }
 
   /**
+   * What a transaction counts and compares before and after: the design's findings and, as
+   * get_diagnostics lists them, the board's copper shorts and the assembly's checks. A short the
+   * transaction made is in its `introduced` and its error count. The copper findings are the
+   * placement's (pads, drawn tracks and vias, stubs; `quickShorts`): the pours are filled round the
+   * copper later and never clash, and filling them here would take as long as the edit.
+   */
+  private counted(d: Design): Diagnostic[] {
+    const more = [...boardList(d).flatMap(({ id }) => quickShorts(this.focus(d, id))), ...this.assemblyChecks(d)];
+    return more.length ? sortDiagnostics([...this.findings(d), ...more.map((x) => ({ ...x, entities: [...x.entities] }))]) : this.findings(d);
+  }
+
+  /**
    * The copper findings at the parts whose footprint an edit changed (a value that sizes a part up
    * picks a bigger package), on a board whose copper is current: the land against the tracks and
    * vias already there. The transaction's own checks are the schematic's; without this an edit that
@@ -448,12 +461,15 @@ export class Kernel {
     if (helper?.rev !== undefined && helper.rev !== this.rev) {
       return this.rejected({ opIndex: 0, code: 'STALE', message: 'The design changed while the route helper searched; search again on it as it is now.' }, !!tx.dry_run);
     }
-    const before = this.findings(this.draft);
+    const before = this.counted(this.draft);
     const work = workCopy(this.draft);
     const results = [];
     // drawn copper, per board: what each op drew, edited or moved, checked once the transaction is applied
     const drawn = new Map<string, Map<number, string[]>>();
     const drawnOn = (b: string) => drawn.get(b) ?? drawn.set(b, new Map()).get(b)!;
+    // per board, the drawn copper the moves touched (and the tracks they stretched): what of it the
+    // helper laid and the moves broke is laid again once all ops are applied; `at`: the last such op
+    const movedOn = new Map<string, { ids: Set<string>; stretched: Set<string>; at: number }>();
     const deadline = Date.now() + HELPER_TX_MS;
     // per board, the placement after the last op that may move parts (copper ops in between do not move any)
     const placedNow = new Map<string, BoardView>();
@@ -474,9 +490,18 @@ export class Kernel {
           placedNow.set(b, now);
           const fo = followParts(f, before, now);
           commitFocus(work, b, f);
+          // parts the op left on top of each other or off the board (drawn copper: the placement is frozen, nothing gives way)
+          const clash = newPlacementErrors(before, now);
+          if (fo?.note) r.effect += `; ${fo.note}`;
+          if (clash.length) r.effect += `; placement: ${clash.slice(0, 3).map((x) => `error ${x.code}: ${x.message}`).join(' ')}${clash.length > 3 ? ` (+${clash.length - 3} more: get_board)` : ''} (nothing gives way while the copper is drawn: place one of them clear)`;
           if (fo) {
-            if (fo.note) r.effect += `; ${fo.note}`;
             drawnOn(b).set(i, fo.ids);
+            if ((op as { reroute?: boolean }).reroute !== false) {
+              const m = movedOn.get(b) ?? movedOn.set(b, { ids: new Set(), stretched: new Set(), at: i }).get(b)!;
+              for (const id of fo.ids) m.ids.add(id);
+              for (const id of fo.stretched) m.stretched.add(id);
+              m.at = i;
+            }
           }
         }
         if (!placed.size && drawsCopper(op)) for (const b of on) if (settingsOf(work, b)?.drawn) drawnOn(b).set(i, (r.ids ?? []).filter((id) => /^[tv]\d+$/.test(id)));
@@ -490,6 +515,21 @@ export class Kernel {
     gcParts(work);
     syncDrawing(work);
     keepForcedNets(work);
+    // what the helper laid and the moves broke: taken up and laid again (as two route ops after the last op, per board: relayBroken)
+    let k = 0;
+    for (const [b, m] of movedOn) {
+      const index = tx.ops.length + 2 * k++;
+      if (!settingsOf(work, b)?.drawn) continue;
+      try {
+        const f = focusBoard(work, b);
+        const re = relayBroken(f, m, { index, deadline, ...(helper ? { helper } : {}) });
+        commitFocus(work, b, f);
+        if (re) results[m.at]!.effect += `; ${re.note}`;
+      } catch (e) {
+        if (e instanceof RejectError) return this.rejected({ opIndex: m.at, ...e.rejection }, !!tx.dry_run);
+        throw e;
+      }
+    }
     for (const [b, m] of drawn) {
       const f = focusBoard(work, b);
       annotateChecks(f, results, m);
@@ -499,7 +539,7 @@ export class Kernel {
       return this.rejected({ opIndex: tx.ops.length - 1, code: 'OUT_OF_SCOPE', message: 'This would change the circuit (parts, values or connections). Optimize only changes how an area is drawn.' }, !!tx.dry_run);
     }
     const analysed = this.analyse(work);
-    const after = this.findings(work);
+    const after = this.counted(work);
     // a spec item's status as it stands after the transaction (docs/design/spec.md §4)
     const spec = this.specOf(work);
     if (spec) for (const r of results) if (r.op === 'specify' && r.ids?.[0]) r.effect += `; now ${statusLine(spec, r.ids[0]) ?? 'gone'}`;
@@ -574,7 +614,7 @@ export class Kernel {
       results: [],
       rejection: r,
       diff: this.diffSummary(this.draft),
-      counts: countDiagnostics(this.findings(this.draft)),
+      counts: countDiagnostics(this.counted(this.draft)),
       introduced: [],
       resolved: [],
     };
@@ -739,7 +779,7 @@ export class Kernel {
       return {
         boards: boardList(all).map((b) => {
           const { board: _b, name: _n, ...place } = at.get(b.id)!;
-          return { board: b.name, id: b.id, assembly: place, ...this.boardAnswer(all, b.id, q.drc) };
+          return { board: b.name, id: b.id, assembly: place, ...this.boardAnswer(all, b.id, q.drc, q.brief) };
         }),
         assembly_frame: 'the first board\'s: x right, y down from its top-left corner, z up from its top surface (mm); a board\'s point (u, v) is at rot·(flipped ? −u : u, v) + (x, y)',
       };
@@ -993,7 +1033,7 @@ export class Kernel {
         };
       }
       case 'get_board':
-        return this.boardAnswer(all, bid, q.drc);
+        return this.boardAnswer(all, bid, q.drc, q.brief);
       case 'try_placements':
         return tryPlacements(d, this.analyse(all).view, q.candidates, !!q.route, this.viewOfBoard(all, bid), q.explore !== false);
       case 'suggest_moves':
@@ -1026,11 +1066,11 @@ export class Kernel {
   }
 
   /** get_board for one board: routing is expensive, so the routed board where it has been computed, otherwise placement only (drawn copper routes nothing: always computed). */
-  private boardAnswer(all: Design, id: string, drc?: DrcFilter) {
+  private boardAnswer(all: Design, id: string, drc?: DrcFilter, brief = false) {
     const d = this.focus(all, id);
     const routed = d.board?.drawn ? this.board({}, id) : this.viewOfBoard(all, id);
     const b = routed ?? this.boardPlacement(id);
-    return { ...boardSummary(b, !!routed, drc), plane_plan: planePlan(d, b) };
+    return brief ? boardSummary(b, !!routed, drc, true) : { ...boardSummary(b, !!routed, drc), plane_plan: planePlan(d, b) };
   }
 
   /**
@@ -1227,6 +1267,36 @@ export class Kernel {
 }
 
 /* --------------------------------- helpers -------------------------------- */
+
+const isShort = (x: Diagnostic) => x.code === 'DRC.SHORT' || x.code === 'DRC.CLEARANCE';
+const shortsOf = new WeakMap<BoardView, Diagnostic[]>();
+
+/**
+ * A board's copper shorts as its placement has them, without filling the pours: pads that touch
+ * and, with drawn copper, its tracks and vias against the pads and each other (Kernel.counted).
+ */
+function quickShorts(f: Design): Diagnostic[] {
+  const b = placedOf(f);
+  let out = shortsOf.get(b);
+  if (!out) {
+    out = b.diagnostics.filter(isShort);
+    if (b.drawn) {
+      const more = copperDrc(b).filter(isShort);
+      applyWaivers(f, more);
+      out = [...out, ...more];
+    }
+    shortsOf.set(b, out);
+  }
+  return out;
+}
+
+const PLACEMENT_ERRORS = new Set(['DRC.COURTYARD_OVERLAP', 'DRC.OFF_BOARD', 'DRC.EDGE_CLEARANCE', 'DRC.CUTOUT_OVERLAP']);
+
+/** The placement errors (parts overlapping, off the board, too near the edge or a cutout) `now` has and `before` had not. */
+function newPlacementErrors(before: BoardView, now: BoardView): Diagnostic[] {
+  const had = new Set(before.diagnostics.filter((x) => PLACEMENT_ERRORS.has(x.code)).map(diagKey));
+  return now.diagnostics.filter((x) => PLACEMENT_ERRORS.has(x.code) && x.severity === 'error' && !x.waivedBy && !had.has(diagKey(x)));
+}
 
 type Issue = { path: PropertyKey[]; message: string };
 

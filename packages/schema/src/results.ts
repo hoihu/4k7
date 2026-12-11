@@ -104,6 +104,8 @@ export type RejectionCode =
   | 'IMPEDANCE_IMPOSSIBLE'
   /** The route helper's results were computed for an earlier working copy (it changed meanwhile). */
   | 'STALE'
+  /** The transaction needs the route helper and was asked not to search here (HelperHooks.defer): search, then apply it with the results. */
+  | 'HELPER_NEEDED'
   /** import_block, import_board: a project the projects folder does not list, or one that cannot be read. */
   | 'PROJECT_UNKNOWN'
   | 'BLOCK_UNKNOWN'
