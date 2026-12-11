@@ -82,7 +82,7 @@ export class ClaudeHarness implements Harness {
     };
   }
 
-  /** Datasheet import: Read/Grep/Glob in the job folder (the working directory) and submit_part. */
+  /** Datasheet import: Read/Grep/Glob in the job folder (the working directory), submit_part and app_feedback. */
   ingest(job: IngestJob, sink: RunSink): Invocation {
     return {
       args: [
@@ -164,7 +164,7 @@ function streamReader(sink: RunSink, mode: 'chat' | 'ingest'): Pick<Invocation, 
         case 'assistant':
           for (const b of m.message?.content ?? []) {
             if (b.type === 'text' && b.text && !streamedText) sink.emit({ kind: 'text', text: b.text });
-            if (b.type === 'tool_use' && mode === 'ingest' && !b.name?.endsWith('submit_part')) sink.emit({ kind: 'status', text: describeTool(b.name, b.input) });
+            if (b.type === 'tool_use' && mode === 'ingest' && !b.name?.endsWith('submit_part') && !b.name?.endsWith('app_feedback')) sink.emit({ kind: 'status', text: describeTool(b.name, b.input) });
           }
           break;
         case 'result':

@@ -80,6 +80,7 @@ const put = (store: string, key: string, value: unknown) => tx(store, 'readwrite
  */
 export const LIBRARY_FORMAT_VERSION = 1;
 export const ARTWORK_FORMAT_VERSION = 1;
+export const FEEDBACK_FORMAT_VERSION = 1;
 
 /** What a store held: the records this version can read, and how many a newer version wrote. */
 export interface Stored<T> {

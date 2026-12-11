@@ -111,6 +111,10 @@ describe('storage on this computer', () => {
     expect((await api('records/library/user%2Fne555', { method: 'DELETE' })).status).toBe(204);
     expect(await (await api('records/library')).json()).toEqual([]);
     expect((await api('records/other')).status).toBe(404);
+    // the agent's notes on 4k7 (app_feedback) are records of their own
+    expect((await api('records/feedback/route-no-path-m1', { method: 'PUT', body: '{"id":"route-no-path-m1","count":1,"format":1}' })).status).toBe(204);
+    expect(await (await api('records/feedback')).json()).toEqual([{ id: 'route-no-path-m1', count: 1, format: 1 }]);
+    expect(await (await api('records/library')).json()).toEqual([]);
   });
 
   it('keeps datasheets by hash with their names', async () => {

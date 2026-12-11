@@ -8,6 +8,7 @@ import { QueryOp, Transaction } from './ops.ts';
 import type { SpecAnswer } from './results.ts';
 import { ASSEMBLY_HOUSES, feeFreeTiers } from './sourcing.ts';
 import { ReachGateInput } from './gate.ts';
+import { AppFeedbackInput } from './feedback.ts';
 
 export const CalcCall = z.object({
   fn: z
@@ -418,6 +419,7 @@ export const TOOL_NAMES = {
   updatePlan: 'update_plan',
   reachGate: 'reach_gate',
   reportFinding: 'report_finding',
+  feedback: 'app_feedback',
 } as const;
 
 /** The sourcing tool, shared by the in-app agent and the MCP server. */
@@ -434,6 +436,19 @@ export const SOURCING_TOOL: ToolDefinition = {
     ASSEMBLY_HOUSES.filter((h) => h.param).map((h) => `${h.name}: ${h.param} "${h.example}"`).join(', ') +
     '); a generic resistor/capacitor stays generic.',
   input_schema: schemaOf(SourcingInput),
+};
+
+/** app_feedback: the agent's notes on 4k7 itself, the same for every engine (docs/design/ai-loop.md §7). */
+export const FEEDBACK_TOOL: ToolDefinition = {
+  name: TOOL_NAMES.feedback,
+  description:
+    "A note to the people who build 4k7, about 4k7 itself and not about the user's design: where the tool got in your way just now. " +
+    'A refusal that does not say what to change, a result you could not act on, an op or lookup that is missing, a check that is wrong, ' +
+    'a router or placer result you had to work around, something that took many calls and should take one. Call it when it happens, one ' +
+    'call per thing, then go on with the task: it changes nothing in the design, does not end your turn and asks the user nothing. ' +
+    "The notes are kept on the user's computer; the user reads them later (Settings → Agent feedback) and decides what to pass on. " +
+    'Noting again what was noted before counts it once more. Not for your own slips, and not for what the user should decide about their design.',
+  input_schema: schemaOf(AppFeedbackInput),
 };
 
 /**
@@ -601,6 +616,7 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
         'assumptions, the open questions, the open findings)' + (engine === 'app' ? ' and ends your turn: the user reviews the card and says how to go on (unless the answer tells you to go on: the user\'s autonomy is Auto).' : '; show it to the user and stop until they say how to go on.'),
       input_schema: schemaOf(ReachGateInput),
     },
+    FEEDBACK_TOOL,
     ...(engine === 'cli'
       ? [{
           name: TOOL_NAMES.proposePlan,

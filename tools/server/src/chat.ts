@@ -4,7 +4,7 @@
  * the tab. Uses the user's own login and plan for that agent (harness/*.ts: how each is run).
  * - chat: a message typed into the app's chat; design tools, no files or shell.
  * - ingest: import a part from a datasheet (Claude Code); read-only access to one prepared
- *   datasheet folder and a single tool, submit_part, whose answers the tab checks.
+ *   datasheet folder and two tools: submit_part, whose answers the tab checks, and app_feedback for notes on the import itself.
  * - review: review one scope of the schematic in a fresh run of the chat's agent; the reviewer's tools only
  *   (docs/design/reviewers.md §5).
  * Every run gets its own bearer token, and the token decides which tools it sees.

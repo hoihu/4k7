@@ -2,7 +2,7 @@
  * Running the agent tools. Every engine (the in-app loop, Claude Code through the server) calls
  * the same executor; it answers with a ToolOutcome that each engine passes on in its own format.
  */
-import { CalcCall, TOOL_NAMES } from '@4k7/schema';
+import { AppFeedbackInput, CalcCall, TOOL_NAMES } from '@4k7/schema';
 import { CalcError, calcBoard, runCalc } from './calc.ts';
 import { compactTx, describeTx } from './format.ts';
 import type { KernelPort } from './types.ts';
@@ -57,6 +57,31 @@ export async function runKernelTool(kernel: KernelPort, name: string, input: unk
   } catch (e) {
     const msg = e instanceof CalcError || e instanceof Error ? e.message : String(e);
     return { content: `Tool failed: ${msg}`, isError: true, label: name, detail: msg };
+  }
+}
+
+/**
+ * app_feedback: the agent's note on 4k7 itself, checked and handed to `keep` (the app's store, the eval's
+ * report), which answers how often it has been noted now. See docs/design/ai-loop.md §7.
+ */
+export async function runFeedback(input: unknown, keep: (note: AppFeedbackInput) => number | Promise<number>): Promise<ToolOutcome> {
+  const parsed = AppFeedbackInput.safeParse(input);
+  if (!parsed.success) {
+    const why = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    return { content: `Invalid note: ${why}`, isError: true, label: 'feedback', detail: why };
+  }
+  const note = parsed.data;
+  try {
+    const count = await keep(note);
+    return {
+      content: `Noted${count > 1 ? ` (it has come up ${count} times now)` : ''}. Go on with the task; the user reads the notes later, so leave this one out of your reply.`,
+      isError: false,
+      label: `feedback · ${note.kind}`,
+      detail: note.title,
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { content: `The note could not be kept (${msg}). Go on with the task.`, isError: true, label: `feedback · ${note.kind}`, detail: msg };
   }
 }
 

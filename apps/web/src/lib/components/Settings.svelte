@@ -9,6 +9,8 @@
   import RulesSection from './settings/RulesSection.svelte';
   import LayoutSection from './settings/LayoutSection.svelte';
   import EnclosureSection from './settings/EnclosureSection.svelte';
+  import FeedbackSection from './settings/FeedbackSection.svelte';
+  import { app } from '../app.svelte.ts';
 
   const nav = [
     { id: 'project', label: 'General', section: ProjectSection },
@@ -20,6 +22,7 @@
     { id: 'rules', label: 'Schematic drawing', section: RulesSection },
     { id: 'layout', label: 'Board layout', section: LayoutSection },
     { id: 'enclosure', label: 'Enclosure', section: EnclosureSection },
+    { id: 'feedback', label: 'Agent feedback', section: FeedbackSection },
     { id: 'about', label: 'About', section: AboutSection },
   ];
 
@@ -29,7 +32,7 @@
 
 <div class="set">
   <nav class="nav" aria-label="Settings sections">
-    {#each nav as n (n.id)}<button class="ib" aria-current={current === n.id} onclick={() => (current = n.id)}>{n.label}</button>{/each}
+    {#each nav as n (n.id)}<button class="ib" aria-current={current === n.id} onclick={() => (current = n.id)}>{n.label}{#if n.id === 'feedback' && app.feedback.items.length}<span class="muted count">{app.feedback.items.length}</span>{/if}</button>{/each}
   </nav>
   <div class="col">
     <Current />
@@ -41,6 +44,7 @@
   .nav { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding-top: 2px; }
   .nav button { text-align: left; font-size: 12.5px; padding: 4px 8px; }
   .nav button[aria-current="true"] { background: var(--panel-2); color: var(--txt); font-weight: 600; }
+  .nav .count { margin-left: 6px; font-weight: 400; }
   .col { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-right: 2px; }
   @media (max-width: 720px) {
     .set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
