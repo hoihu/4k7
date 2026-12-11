@@ -28,13 +28,15 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
     );
   };
   /**
-   * A drop's width: the net's own where all the pads it starts from can take it; else, on a power
-   * net, the power width where they can take that; else the signal width.
+   * A drop's width, one all along (a drop is short: no neck into the pad and a wide stub onto the
+   * via): the net's own where all the pads it starts from can take it, else the widest narrower
+   * one they take (as routeConn's narrow width); without one of its own, on a power net, the power
+   * width where they can take that; else the signal width.
    */
   const dropClass = (netId: string, from: number[]) => {
     const takes = (w: number) => from.every((idx) => Math.min(pads[idx]!.w, pads[idx]!.h) >= w * 0.9);
     const own = input.netWidths?.[netId];
-    if (own) return own <= rules.track || takes(own) ? trackClass(own) : 0;
+    if (own) return own <= rules.track || takes(own) ? trackClass(own) : widths.reduce((best, x, i) => (i !== 2 && x <= own && takes(x) && x > widths[best]! ? i : best), 0);
     return input.powerNets.has(netId) && takes(rules.powerTrack) ? 1 : 0;
   };
   const groupPads = (root: number) => pads.flatMap((_, idx) => (find(idx) === root ? [idx] : []));
@@ -127,7 +129,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       if (site >= 0) {
         const { path, k: ks } = reserved.get(site)!;
         const joins = dropCopper.get(path.at(-1)!);
-        const copper = commit(pl.netId, rg.pnet, ks, path, site, -1, !joins);
+        const copper = commit(pl.netId, rg.pnet, ks, path, site, -1, !joins, undefined, widths[ks]);
         groupCells.get(r)!.push(...copper);
         const end = path.at(-1)! % N;
         const via = joins ?? { x: (end % W) * G, y: Math.floor(end / W) * G };
@@ -161,7 +163,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       };
       if (!joins && path.some((_, q) => crowded(q) && q < path.length - 1)) continue;
       const from = padAt(r, path[0]!);
-      const copper = commit(pl.netId, rg.pnet, k, path, from, -1, !joins);
+      const copper = commit(pl.netId, rg.pnet, k, path, from, -1, !joins, undefined, widths[k]);
       groupCells.get(r)!.push(...copper);
       const via = joins ?? { x: (end % W) * G, y: Math.floor(end / W) * G };
       for (const st of copper) dropCopper.set(st, via);

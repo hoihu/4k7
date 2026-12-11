@@ -1034,12 +1034,18 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     hooks?.onDone?.(ctx.index, res);
   }
   const ids: string[] = [];
+  // a piece that lies there already exactly so (the rest of a drop an erase left, laid again with
+  // it) is kept as it is, not stacked a second time
+  const same = (t: { netId: string; layer: string; width: number; pts: number[] }) => (u: { netId: string; layer: string; width: number; pts: number[] }) => u.netId === t.netId && u.layer === t.layer && u.width === t.width && u.pts.length === t.pts.length && u.pts.every((v, i) => v === t.pts[i]);
+  const there = { tracks: [...dc.tracks], vias: [...dc.vias] };
   for (const t of res.tracks) {
+    if (there.tracks.some(same(t))) continue;
     const track = anchored(board, { ...t, id: nextId(dc, 't'), by: 'helper' });
     dc.tracks.push(track);
     ids.push(track.id);
   }
   for (const v of res.vias) {
+    if (there.vias.some((u) => u.netId === v.netId && u.x === v.x && u.y === v.y)) continue;
     const via: DrawnVia = { ...v, id: nextId(dc, 'v'), by: 'helper' };
     dc.vias.push(via);
     ids.push(via.id);
@@ -1062,7 +1068,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     effect:
       `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
       (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
-      `${res.tracks.length} track(s) and ${res.vias.length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
+      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
     ids: ['board', ...ids],
   }, open.length);
 }
