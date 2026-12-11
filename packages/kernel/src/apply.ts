@@ -234,7 +234,7 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
     case 'refine_placement':
       return refineStep(d, op);
     case 'route':
-      return d.board?.drawn ? routeDrawn(d, op, ctx) : routeStep(d);
+      return d.board?.drawn ? routeDrawn(d, op, ctx) : routeStep(d, op);
     case 'set_copper_mode':
       return setCopperMode(d, op);
     case 'set_stackup':

@@ -264,6 +264,10 @@ routing after each move, incrementally and from scratch for comparison):
 No DRC errors; one move leaves a connection open either way (the placement's, not the kept
 copper's). Routing a board for the first time was unchanged (the benches' route hashes the same
 before and after). `get_board` says how much was kept (`routing.incremental`).
+`route { fresh: true }` (2026-12-11, issue #366) drops the router's copper kept from before
+(`board.copper`) and routes the whole board from scratch, or with `nets` only those nets (the rest
+kept); laid connections (§5.8) and locked copper (§5.9) stay. `rect`, `parts` and `from`/`to` with
+`fresh` are refused here: they are for drawn copper.
 Found on the way: `DRC.VIA_IN_PAD` measured a round pad as its square, so a via the router put
 legally beside a header pin was an error.
 

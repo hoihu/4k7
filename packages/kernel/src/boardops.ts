@@ -1002,13 +1002,36 @@ export function refineStep(d: Design, op: Extract<EditOp, { op: 'refine_placemen
   };
 }
 
-/** The route step: route the board as placed now (the board view routes while this placement stays). */
-export function routeStep(d: Design): OpResult {
+/**
+ * The route step: route the board as placed now (the board view routes while this placement stays).
+ * fresh: the router's copper kept from before (board.copper) is dropped, of the whole board or of
+ * the nets given, so it is routed again; laid connections and locked copper stay (layout.md §5.8–§5.10).
+ */
+export function routeStep(d: Design, op?: Extract<EditOp, { op: 'route' }>): OpResult {
+  if (op?.fresh && (op.rect || op.parts?.length || op.from || op.to)) reject({ code: 'INVALID_OP', message: 'With the router\'s copper, route fresh: true lays the whole board again (nothing else given) or the nets given (nets); rect, parts and from/to are for drawn copper.' });
   if (!d.board?.placement) keepPlacement(d);
   const now = placedOf(d);
   if (!now.parts.length) reject({ code: 'BOARD_INVALID', message: 'Nothing to route: the board has no parts.' });
   d.board!.routed = now.placementKey;
   // a routing the user stopped is routed again from the start
   if (d.board!.copper?.stopped) delete d.board!.copper;
-  return { op: 'route', effect: 'board routed as placed', ids: ['board'] };
+  if (!op?.fresh) return { op: 'route', effect: 'board routed as placed', ids: ['board'] };
+  const was = d.board!.copper;
+  const stays = ' (locked copper and the connections you laid stay as they are)';
+  if (!op.nets) {
+    delete d.board!.copper;
+    return { op: 'route', effect: `board routed again from scratch: ${was ? `the router's ${was.tracks.length} tracks and ${was.vias.length} vias from before dropped` : 'no copper kept from before'}${stays}`, ids: ['board'] };
+  }
+  const nets = new Set(
+    op.nets.map((n) => {
+      const net = findNet(d, n);
+      if (!net) reject({ code: 'NET_UNKNOWN', message: `No net "${n}".`, candidates: Object.values(d.nets).map((x) => x.name) });
+      return net!.id;
+    }),
+  );
+  // the rest is kept as the routing before (incremental routing, board.ts): a key no placement has
+  // (the stored copper is shared with other copies of the design: replaced, not changed)
+  if (was) d.board!.copper = { ...was, key: 'fresh', tracks: was.tracks.filter((t) => !nets.has(t.netId)), vias: was.vias.filter((v) => !nets.has(v.netId)) };
+  const dropped = was ? was.tracks.length - d.board!.copper!.tracks.length + was.vias.length - d.board!.copper!.vias.length : 0;
+  return { op: 'route', effect: `${op.nets.join(', ')} routed again from scratch: the router's ${dropped} tracks and vias of them dropped, the rest kept${stays}`, ids: ['board'] };
 }
