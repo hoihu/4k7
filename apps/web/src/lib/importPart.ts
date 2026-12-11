@@ -183,7 +183,7 @@ export class PartImports<S extends IngestSlot = IngestSlot> {
     const mine = () => ing.request?.mpn.toLowerCase() === key;
     const inLibrary = () => ing.library.find((p) => p.mpn?.toLowerCase() === key);
     const known = inLibrary();
-    if (known && !(mine() && ing.phase !== 'idle')) return text(`${mpn} is already in the library as ${known.id}; add it with add_part. To change it, use design_edit on a component using it (set_pin_descriptions, set_footprint, set_symbol, set_mating, set_polarity, rename_part), not a new import.`);
+    if (known && !(mine() && ing.phase !== 'idle')) return text(`${mpn} is already in the library as ${known.id}; add it with add_part. To change it, use design_edit on a component using it (set_pin_descriptions, set_footprint, edit_pads, set_symbol, set_mating, set_polarity, rename_part), not a new import.`);
     const req: IngestRequest = { mpn, url: args.datasheet_url, ...(args.notes ? { notes: args.notes } : {}), model: 'sonnet', verify: true };
     this.#failed.delete(key);
     if (this.#free() && !this.#queue.length && !this.#running && !this.#waiting.length) await this.#begin(ing, req);

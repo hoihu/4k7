@@ -51,6 +51,7 @@ transaction; query ops in the QueryOp union, read-only). The field-level docs li
 - `get_part`: one part card.
 - `set_symbol`: how a part's symbol is drawn (one symbol or units, and which pin goes where).
 - `set_footprint`: a part's footprint from its datasheet (pads, body, height); applies to every component of that part.
+- `edit_pads`: change some pads of a part's explicit footprint (by number, every pad with it, or by index), only the fields given (x, y, w, h, shape, drill or slot as the pad has it); every other pad, the body, height and mating stay, and the result is checked as `set_footprint` checks it. Applies to every component of that part, on every board.
 - `set_pin_descriptions`: what a part's pins do, from the datasheet's pin table; goes back to the library part.
 - `set_polarity`: which way round a part goes, marked on the silkscreen.
 - `set_mating`: the face a connector, card slot or switch is used from and the plug's size.

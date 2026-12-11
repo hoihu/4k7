@@ -136,6 +136,63 @@ export function setFootprint(d: Design, op: Extract<EditOp, { op: 'set_footprint
 }
 
 /**
+ * Change some pads of a part's explicit land pattern (by number, every pad with it, or by index),
+ * only the fields given; the rest of the footprint stays. Like set_footprint it changes the design's
+ * copy of the part card, so every component of that part follows. See docs/design/ops-api.md.
+ */
+export function editPads(d: Design, op: Extract<EditOp, { op: 'edit_pads' }>): OpResult {
+  const comp = resolveComponent(d, op.ref);
+  const card = cardOf(d, comp.part)!;
+  const users = Object.values(d.components).filter((c) => c.part === card.id).map((c) => c.refdes).sort(natCmp);
+  const info = card.packageInfo;
+  if (!info?.pads?.length) {
+    reject({ code: 'FOOTPRINT_INVALID', message: `${comp.refdes} (${card.id}) has no explicit pads${card.package ? ` (its ${card.package} footprint is generated from the package)` : ''}: give it a land pattern with set_footprint.` });
+  }
+  if (card.id.startsWith('generic:') && users.length > 1) {
+    reject({ code: 'FOOTPRINT_INVALID', message: `${card.id} is a generic part used by ${users.join(', ')}; its footprint follows each component's package parameter (set_param package).` });
+  }
+  const pads = structuredClone(info.pads);
+  const numbers = [...new Set(pads.map((p) => p.number))];
+  const problems: string[] = [];
+  const changed = new Set<number>();
+  for (const patch of op.pads) {
+    const { number, index, ...fields } = patch;
+    const which = number !== undefined ? `pad ${number}` : `pad index ${index}`;
+    if ((number === undefined) === (index === undefined)) {
+      problems.push(`give each entry number or index (one of them)${number !== undefined ? ` (${which})` : ''}`);
+      continue;
+    }
+    if (!Object.keys(fields).length) {
+      problems.push(`${which}: no field to change (x, y, w, h, shape, drill, slot)`);
+      continue;
+    }
+    const at = number !== undefined ? pads.flatMap((p, i) => (p.number === number ? [i] : [])) : index! < pads.length ? [index!] : [];
+    if (!at.length) {
+      problems.push(number !== undefined ? `no pad numbered "${number}"` : `no pad at index ${index} (${pads.length} pads, 0–${pads.length - 1})`);
+      continue;
+    }
+    for (const i of at) {
+      const p = pads[i]!;
+      if (fields.drill !== undefined && p.drill === undefined) problems.push(`${which} (index ${i}) has no round drill${p.slot ? ' (a slot: give slot)' : ' (an SMD pad)'}`);
+      if (fields.slot !== undefined && p.slot === undefined) problems.push(`${which} (index ${i}) has no slot${p.drill !== undefined ? ' (a round drill: give drill)' : ' (an SMD pad)'}`);
+      Object.assign(p, fields);
+      changed.add(i);
+    }
+  }
+  if (problems.length) {
+    reject({ code: 'FOOTPRINT_INVALID', message: `edit_pads on ${comp.refdes} (${card.id}): ${[...new Set(problems)].join('; ')}. To add or remove pads or change a pad's kind, use set_footprint.`, candidates: numbers });
+  }
+  const pkg: PackageInfo = { ...structuredClone(info), pads };
+  const fp = footprintFor(pkg, card.pins.map((p) => p.number));
+  if (!fp.ok) reject({ code: 'FOOTPRINT_INVALID', message: `${info.name} for ${comp.refdes}: ${fp.reason}.`, candidates: numbers });
+  const copy: PartCard = structuredClone(card);
+  copy.packageInfo = pkg;
+  d.parts[card.id] = copy;
+  const list = [...changed].sort((a, b) => a - b).map((i) => pads[i]!.number);
+  return { op: 'edit_pads', effect: `${users.join(', ')}: ${changed.size} pad${changed.size === 1 ? '' : 's'} of ${info.name} changed (${[...new Set(list)].join(', ')}); the other ${pads.length - changed.size} as before`, ids: [card.id] };
+}
+
+/**
  * Where a part is plugged from (its package's mating face), kept with the part card like its
  * footprint. A generic card shared by several components follows each one's package, so it cannot
  * take one.

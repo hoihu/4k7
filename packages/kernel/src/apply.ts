@@ -12,7 +12,7 @@ import { importBlock, importBoard } from './importops.ts';
 import { addKeepout, editKeepout, removeKeepout } from './keepout.ts';
 import { removeImpedance, setImpedance, setStackup } from './lineops.ts';
 import { addPart, addSheet, clearSheet, connect, constrain, disconnect, moveToSheet, noConnect, remove, removeSheet, rename, setDnp, setNet, setParam, swapPins } from './netops.ts';
-import { renamePart, setFootprint, setMating, setPackageDefaults, setPinDescriptions, setPolarity, setSymbol, setValueSeries } from './partops.ts';
+import { editPads, renamePart, setFootprint, setMating, setPackageDefaults, setPinDescriptions, setPolarity, setSymbol, setValueSeries } from './partops.ts';
 import { autoDraw, describe, placeBlock, placeSymbol, setPaper } from './sheetops.ts';
 import { addTestPoints } from './testpoints.ts';
 import { tuneLength } from './tune.ts';
@@ -177,6 +177,8 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return setFootprint(d, op);
     case 'set_mating':
       return setMating(d, op);
+    case 'edit_pads':
+      return editPads(d, op);
     case 'set_polarity':
       return setPolarity(d, op);
     case 'set_pin_descriptions':
