@@ -12,7 +12,7 @@
  * grid passes follow (horizontal on F.Cu, vertical on B.Cu, vias cheap; see Style): a board
  * routed to the last connection matters more than tidy tracks or few vias. The best pass wins.
  */
-import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type Via, type Zone } from '@4k7/schema';
+import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type TrackCap, type Via, type Zone } from '@4k7/schema';
 import type { Trunk } from './current.ts';
 import { offPads } from './drc.ts';
 import { neckReach, polyLength, r3, reversePts, segDist, segmentsOf, segSegDist, trimOverlaps } from './geom.ts';
@@ -916,9 +916,14 @@ function routeOnce(
       }
       const [t0, v0] = [tracks.length, vias.length];
       const copper: number[] = [];
-      for (const pc of pieces) {
+      for (const [i, pc] of pieces.entries()) {
         const pts = pc.pts.map(r3);
-        tracks.push({ netId: t.netId, layer: layers[pc.l]!, width: pc.width, pts });
+        // where it narrows into a neck, the wide piece's end is cut square (no round bubble round the neck)
+        const caps = (['round', 'round'] as const).map((c, end) => {
+          const next = pieces[i + (end ? 1 : -1)];
+          return next && next.l === pc.l && next.width < pc.width - 1e-9 ? 'square' : c;
+        }) as [TrackCap, TrackCap];
+        tracks.push({ netId: t.netId, layer: layers[pc.l]!, width: pc.width, pts, ...(caps.includes('square') ? { caps } : {}) });
         for (const [ax, ay, bx, by] of segmentsOf(pts)) stampSeg(pc.l, net, ax, ay, bx, by, pc.width);
         copper.push(...copperCells(pc.l, pts, pc.width));
       }

@@ -1,5 +1,5 @@
 /** Plain geometry the kernel's modules share: boxes, polylines as flat x, y lists, distances to segments. */
-import { r3, type Rect, type Track } from '@4k7/schema';
+import { r3, type Rect, type Track, type TrackCap } from '@4k7/schema';
 
 export { r3 } from '@4k7/schema';
 
@@ -152,4 +152,36 @@ export function trimOverlaps<T extends Track>(tracks: T[], from: number): T[] {
     for (const pts of pieces) out.push({ ...b, pts });
   }
   return out;
+}
+
+/**
+ * A width change at a track's end: where `t` meets the end of a thinner track of its net on its
+ * layer (and of no track as wide), its end is cut square, so no round bubble sticks out round the
+ * thinner one; where a wider one ends at one of its ends, that one's end is (unless something as wide
+ * as it ends there too). Sets `t.caps`, and those of `others` it changes (it is not among them):
+ * their ids. See docs/design/layout.md.
+ */
+export function squareSteps(others: (Track & { id?: string })[], t: Track): string[] {
+  const near = (x: number, y: number, u: Track, i: number) => Math.hypot(u.pts[i]! - x, u.pts[i + 1]! - y) < 1e-6;
+  const endsAt = (x: number, y: number) => others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.pts.length < 4 ? [] : [0, u.pts.length - 2].filter((i) => near(x, y, u, i)).map((i) => ({ u, end: i === 0 ? 0 : 1 }))));
+  const square = (u: Track, end: number) => {
+    const caps: [TrackCap, TrackCap] = [...(u.caps ?? ['round', 'round'])];
+    caps[end] = 'square';
+    u.caps = caps;
+  };
+  const changed: string[] = [];
+  [0, t.pts.length - 2].forEach((i, end) => {
+    const [x, y] = [t.pts[i]!, t.pts[i + 1]!];
+    const at = endsAt(x, y);
+    if (!at.length) return;
+    if (at.every(({ u }) => u.width < t.width - 1e-9)) square(t, end);
+    const widest = at.reduce((m, { u }) => Math.max(m, u.width), t.width);
+    const wide = at.filter(({ u }) => u.width >= widest - 1e-9);
+    // the one widest there, wider than this one
+    if (wide.length === 1 && widest > t.width + 1e-9 && wide[0]!.u.caps?.[wide[0]!.end] !== 'square') {
+      square(wide[0]!.u, wide[0]!.end);
+      changed.push(wide[0]!.u.id ?? 'a track');
+    }
+  });
+  return changed;
 }

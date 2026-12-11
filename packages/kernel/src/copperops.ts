@@ -17,7 +17,7 @@ import { rotate } from './placer.ts';
 import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, segRect, viaRingIssue } from './drc.ts';
-import { idOf, polyLength, r3, segDist, segmentsOf } from './geom.ts';
+import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
 import { padPointDist } from './keep.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
 import { route, type RouteProgress, type RouteResult } from './router.ts';
@@ -348,10 +348,13 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
   const width = op.width_mm ?? defaultWidth(d, netId!, board, layer);
   rejectTrackInKeepout(board, layer as CopperLayer, pts, width);
   const [f, t] = ends.map((e) => e.anchor);
-  const track: DrawnTrack = { id: nextId(dc, 't'), netId: netId!, layer, width, pts, ...(f ? { from: f } : {}), ...(t ? { to: t } : {}) };
+  const track: DrawnTrack = { id: nextId(dc, 't'), netId: netId!, layer, width, pts, ...(f ? { from: f } : {}), ...(t ? { to: t } : {}), ...(op.cap === 'square' ? { caps: ['square', 'square'] as DrawnTrack['caps'] } : {}) };
+  const squared = op.cap ? [] : squareSteps(dc.tracks, track);
   dc.tracks.push(track);
   d.board = b;
-  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm`, ids: ['board', track.id] };
+  const capped = track.caps ? ` (${track.caps[0] === track.caps[1] ? `${track.caps[0]} ends` : `${track.caps[0]} start, ${track.caps[1]} end`})` : '';
+  const others = squared.length ? `; the end of ${squared.join(', ')} at it cut square` : '';
+  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm${capped}, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm${others}`, ids: ['board', track.id] };
 }
 
 /**
@@ -363,6 +366,7 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
 function layTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>): OpResult {
   const board = placedOf(d);
   if (op.bend) reject({ code: 'INVALID_OP', message: 'Router copper: the router finds the way between your points (bend is for drawn copper); give only the points where the way matters.' });
+  if (op.cap) reject({ code: 'INVALID_OP', message: 'Router copper: cap is for drawn copper; the router itself cuts a wide track square where it necks into a pad.' });
   const end = (e: string | [number, number], which: string) => {
     if (typeof e !== 'string' || /^v\d+$/i.test(e)) reject({ code: 'INVALID_OP', message: `Router copper: a track you lay joins two pads ("U1.3"); its ${which} is not a pad. To draw copper anywhere, set_copper_mode mode "drawn" first.` });
     const { pad, anchor } = padOf(d, board, e as string);
