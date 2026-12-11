@@ -564,6 +564,61 @@ function routeOnce(
   const laidOn = new Map<number, { pad: number; w: number }>();
   /** The tracks before this pass's own (kept, drawn, drop stubs): the final pass trims only what comes after. */
   const ownFrom = tracks.length;
+  /*
+   * The pin rows: per pad, the long side of the box round the run of its part's pads of its net
+   * next to it (each at most its short side from the next; 0 for a pad on its own). A track that
+   * lands on such a row is as wide as the row takes, not only the pad (docs/design/layout.md §5.7).
+   */
+  let rows: Float64Array | null = null;
+  const rowOf = (idx: number) => {
+    if (!rows) {
+      rows = new Float64Array(pads.length);
+      const gap = (p: (typeof pads)[number], q: (typeof pads)[number]) => Math.hypot(Math.max(Math.abs(p.x - q.x) - (p.w + q.w) / 2, 0), Math.max(Math.abs(p.y - q.y) - (p.h + q.h) / 2, 0));
+      const seen = new Uint8Array(pads.length);
+      const ofPart = new Map<unknown, number[]>();
+      owner.forEach((o, i) => ofPart.set(o, [...(ofPart.get(o) ?? []), i]));
+      pads.forEach((p, i) => {
+        if (seen[i] || !p.netId || p.drill) return;
+        const run = [i];
+        seen[i] = 1;
+        for (let n = 0; n < run.length; n++) {
+          const a = pads[run[n]!]!;
+          for (const j of ofPart.get(owner[i])!) {
+            const q = pads[j]!;
+            if (seen[j] || q.netId !== p.netId || q.drill || q.layers.join() !== p.layers.join()) continue;
+            if (gap(a, q) <= Math.min(a.w, a.h, q.w, q.h) + 1e-6) (seen[j] = 1), run.push(j);
+          }
+        }
+        if (run.length < 2) return;
+        const xs = run.flatMap((j) => [pads[j]!.x - pads[j]!.w / 2, pads[j]!.x + pads[j]!.w / 2]);
+        const ys = run.flatMap((j) => [pads[j]!.y - pads[j]!.h / 2, pads[j]!.y + pads[j]!.h / 2]);
+        const long = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+        for (const j of run) rows![j] = long;
+      });
+    }
+    return rows[idx]!;
+  };
+  /** A track of class k fits at pad p's centre on each of its layers (the grid points round it too). */
+  const wideAt = (k: number, p: (typeof pads)[number]) => {
+    const net = p.netId ? netNum.get(p.netId) : undefined;
+    const ci = Math.round(p.x / G);
+    const cj = Math.round(p.y / G);
+    return (
+      net !== undefined &&
+      !!maps[k]!.length &&
+      p.layers.every((lay) => {
+        const l = layerIdx.get(lay);
+        if (l === undefined) return true;
+        for (let j = cj - 1; j <= cj + 1; j++) {
+          for (let i = ci - 1; i <= ci + 1; i++) {
+            const v = i >= 0 && i < W && j >= 0 && j < H ? maps[k]![l]![j * W + i]! : -1;
+            if (v !== 0 && v !== net) return false;
+          }
+        }
+        return true;
+      })
+    );
+  };
   if (laidAsked.length && fixedMap.length) for (const t of laidAsked) laidStatus.push(layLaid(t));
   /**
    * The neck zone for width class k: round the pads of both ends' copper (of pads ea and eb) that
@@ -587,12 +642,17 @@ function routeOnce(
       const takes = (x: number) => (laid ? size >= x - 1e-6 : size >= x * 0.9);
       const nk = widths.reduce((best, x, i) => (i !== 2 && x < w && x > widths[best]! && takes(x) ? i : best), 0);
       const d = padDist(p);
+      // a pad in a row of its net that takes the width: the track lands on the row at its width
+      // (over the other pads of the row too), narrow only where that does not fit; and on the pad
+      // itself where the wide track ending on its centre would not keep clear of other nets
+      const row = rowOf(idx) >= (laid ? w - 1e-6 : w * 0.9);
+      const onPad = row && !wideAt(k, p);
       for (let j = Math.max(0, Math.floor((p.y - p.h / 2 - reach) / G)); j <= Math.min(H - 1, Math.ceil((p.y + p.h / 2 + reach) / G)); j++) {
         for (let i = Math.max(0, Math.floor((p.x - p.w / 2 - reach) / G)); i <= Math.min(W - 1, Math.ceil((p.x + p.w / 2 + reach) / G)); i++) {
           const dist = d(i * G, j * G);
           if (dist > reach) continue;
           const at = j * W + i;
-          const on = dist < w / 2 ? 1 : 0;
+          const on = (row ? onPad && dist <= 0 : dist < w / 2) ? 1 : 0;
           if (neck.at[at] !== r) {
             neck.at[at] = r;
             neck.k[at] = nk;
