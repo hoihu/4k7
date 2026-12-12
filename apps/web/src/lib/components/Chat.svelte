@@ -23,11 +23,10 @@
 
   function submit(e?: Event) {
     e?.preventDefault();
-    if (!app.input.trim() && !app.attachments.length) return;
-    // while the agent works a message is a note to it (attachments wait for the next turn)
-    if (app.running && !app.input.trim()) return;
-    // a schematic dropped in on its own: rebuild it
-    void app.send(app.input.trim() || 'Recreate this schematic.');
+    // a message needs text: attachments go with it, the app does not invent one for them
+    // (while the agent works a message is a note to it; attachments wait for the next turn)
+    if (!app.input.trim()) return;
+    void app.send(app.input.trim());
     app.input = '';
   }
 
@@ -157,7 +156,7 @@
           {/each}
         </div>
       {/if}
-      <textarea rows="1" bind:value={app.input} {onkeydown} placeholder={app.running ? 'Say something while it works: it reads it at its next step…' : app.attachments.length ? 'Recreate this schematic, or say what to do with it…' : 'Ask, or give a hint…'} aria-label="Message"></textarea>
+      <textarea rows="1" bind:value={app.input} {onkeydown} placeholder={app.running ? 'Say something while it works: it reads it at its next step…' : app.attachments.length ? 'Say what to do with it…' : 'Ask, or give a hint…'} aria-label="Message"></textarea>
       <div class="bar">
         <button type="button" class="web" title="Attach a picture or PDF (a schematic to rebuild). You can also drop one here or paste a screenshot (⌘V)" aria-label="Attach a file" onclick={() => picker?.click()}>+</button>
         <input bind:this={picker} type="file" accept={CHAT_FILE_TYPES.join(',')} multiple hidden onchange={(e) => { const el = e.currentTarget as HTMLInputElement; void app.attach([...(el.files ?? [])]); el.value = ''; }} />
@@ -177,7 +176,7 @@
         {#if app.running}
           <button type="button" class="btn" onclick={() => app.stop()}>Stop</button>
         {:else}
-          <button type="submit" class="btn pri" disabled={!app.input.trim() && !app.attachments.length}>↵</button>
+          <button type="submit" class="btn pri" disabled={!app.input.trim()}>↵</button>
         {/if}
       </div>
     </div>
