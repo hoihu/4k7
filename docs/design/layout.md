@@ -1517,6 +1517,12 @@ hand", "the way a person would").
   courtyard edge the pad is nearest), `gap_mm` between their copper (default: the courtyards touching,
   at least 0.2 mm), shifted `along_mm` off the line; turned so the pad named is the part's nearest
   (or as `rot` says). Placed by `place` itself, so the ledger, the side and the checks are the same.
+- **`place` says when a two-pin part faces the wrong way** (issue #404): where the part's pad on a signal
+  net (not a supply or ground net) has the nearest pin of that net on another part within 15 mm, and that
+  pad is more than 0.5 mm further from the pin than the other pad, the effect adds "pad 1 (PD_VSET) faces
+  away from U6.8, 2.1 mm; rot 0 turns it toward the pin" (`padFacing`, `boardops.ts`; the turn of 0/90/
+  180/270 that brings the pad nearest, named only if it differs). Both pads on such nets, or neither:
+  nothing. The part stays where it was put; only `place` says it, in both copper modes, on any board.
 - **`park`** (drawn copper, added after the trial below on the user's word: a new layout starts with
   the parts off the board, where they are in nobody's way): every part that is not locked, or the parts
   named (`refs`), goes into rows below the outline, a block's parts together. Their placement choices

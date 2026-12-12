@@ -3,12 +3,12 @@
  * where parts stand.
  */
 import { footprintFor, packageOf } from '@4k7/parts';
-import { autoTabs, type BoardPad, type BoardSettings, type BoardView, type Component, type Constraint, type CopperLayer, type Cutout, DEFAULT_PANEL, type Design, type EditOp, type FabLimits, fabPresets, type FabProfile, findFabPreset, type HoleCorner, type MountingHole, type OpResult, padHasPin, PANEL_SIDES, type PanelSettings, type PanelSide, type PlaneArea, type PlaneStyle, pointBounds, raiseRules, roundPadDist, type RuleKey, ruleLimit, type SilkGraphic, textFigures, unknownGlyphs, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
+import { autoTabs, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Component, type Constraint, type CopperLayer, type Cutout, DEFAULT_PANEL, type Design, type EditOp, type FabLimits, fabPresets, type FabProfile, findFabPreset, type HoleCorner, type MountingHole, type OpResult, padHasPin, PANEL_SIDES, type PanelSettings, type PanelSide, type PlaneArea, type PlaneStyle, pointBounds, raiseRules, roundPadDist, type RuleKey, ruleLimit, type SilkGraphic, textFigures, unknownGlyphs, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
 import { findArtwork, listArtwork } from './artwork.ts';
-import { dropOffset, keepPlacement, placedOf, storedPlacement } from './board.ts';
+import { dropOffset, dropSpot, keepPlacement, placedOf, storedPlacement } from './board.ts';
 import { autoPlanes, padNet } from './placer.ts';
 import { routability } from './congestion.ts';
-import { boardCopy, cardOf, findNet, madeBy, nextId, pinLabel, reject, resolveComponent, resolvePins } from './doc.ts';
+import { boardCopy, cardOf, findNet, isPowerNet, madeBy, nextId, pinLabel, reject, resolveComponent, resolvePins } from './doc.ts';
 import { fabViaRingIssue, underBody, viaRingIssue } from './drc.ts';
 import { r3 } from './geom.ts';
 import { constrain } from './netops.ts';
@@ -758,6 +758,50 @@ export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user
   const at = `(${r(op.x_mm)}, ${r(op.y_mm)}) mm${rot !== undefined ? `, ${rot}°` : ''}`;
   const overrode = wasUsers && source.type === 'agent' ? ` (it was the user's placement; now yours)` : '';
   return { op: 'place', effect: `${op.lock ? `${comp.refdes} locked at ${at}` : `${comp.refdes} placed at ${at}${anchor ? ` (kept relative to ${anchor.refdes})` : ''}`}${flipped ? `, on the ${op.side} side` : ''}${overrode}`, ids: [id] };
+}
+
+/** How near a pin of the net must be for padFacing to look at it, and how much further the pad may be than the other (mm). */
+const FACING = { near: 15, slack: 0.5 };
+
+/**
+ * After place: a two-pin part whose pad on a signal net faces away from the nearest pin of that net
+ * on another part (the other pad nearer to it), as one sentence naming the turn that faces it;
+ * empty when it faces, when no such pin is near, or when both pads or neither are on such a net.
+ * Says only: the part stays where it was put. See docs/design/layout.md §12.
+ */
+export function padFacing(d: Design, ref: string): string {
+  const comp = resolveComponent(d, ref);
+  const now = placedOf(d);
+  const me = now.parts.find((p) => p.componentId === comp.id);
+  if (!me || me.parked || me.pads.length !== 2) return '';
+  const looks = me.pads.flatMap((pad, i) => {
+    const net = pad.netId ? d.nets[pad.netId] : undefined;
+    const other = me.pads[1 - i]!;
+    if (!net || isPowerNet(net) || other.netId === pad.netId) return [];
+    let best: { part: BoardPart; pin: BoardPad; dist: number } | undefined;
+    for (const p of now.parts) {
+      if (p === me || p.parked) continue;
+      for (const q of p.pads) {
+        if (q.netId !== pad.netId) continue;
+        const dist = Math.hypot(q.x - pad.x, q.y - pad.y);
+        if (dist <= FACING.near && (!best || dist < best.dist)) best = { part: p, pin: q, dist };
+      }
+    }
+    return best ? [{ pad, other, net: net.name, ...best }] : [];
+  });
+  if (looks.length !== 1) return ''; // none, or a part between two signals (which way is right is not for one pin to say)
+  const { pad, other, net, part, pin } = looks[0]!;
+  const far = (a: Pick<BoardPad, 'x' | 'y'>) => Math.hypot(pin.x - a.x, pin.y - a.y);
+  if (far(pad) - far(other) <= FACING.slack) return '';
+  // the turn that brings the pad nearest the pin, about the part's own origin
+  const off = dropOffset(me, me, pad.x, pad.y);
+  let rot = me.rot;
+  let near = far(pad);
+  for (const r of [0, 90, 180, 270]) {
+    const [x, y] = dropSpot({ rot: r, side: me.side }, me, off);
+    if (far({ x, y }) < near - 1e-6) [rot, near] = [r, far({ x, y })];
+  }
+  return `pad ${pad.number} (${net}) faces away from ${part.refdes}.${pin.number}, ${r3(far(pad)).toFixed(1)} mm${rot !== me.rot ? `; rot ${rot} turns it toward the pin` : ''}`;
 }
 
 type ArrangePattern = Extract<EditOp, { op: 'arrange' }>['pattern'];
