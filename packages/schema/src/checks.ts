@@ -25,6 +25,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRAW.REDUNDANT_VIA': {},
   // DRC
   'DRC.ACID_TRAP': {},
+  'DRC.BULK_CAP_VIAS': { unknownWhen: ['DRC.CURRENT_UNKNOWN'] },
   'DRC.CLEARANCE': {},
   'DRC.COURTYARD_OVERLAP': {},
   'DRC.CURRENT_UNKNOWN': {},

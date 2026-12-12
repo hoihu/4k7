@@ -69,8 +69,8 @@ import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
 import { reviewDiagnostics, reviewScopesAnswer } from './review.ts';
-import { copperKey, layoutBoard, placedOf, planePlan, routerCopperIds } from './board.ts';
-import { copperDrc } from './drc.ts';
+import { bulkCaps, copperKey, layoutBoard, placedOf, planePlan, routerCopperIds } from './board.ts';
+import { bulkCapPads, copperDrc } from './drc.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
@@ -928,10 +928,17 @@ export class Kernel {
           const amps = g.amps ?? n.attrs.maxCurrent;
           return { pad: `${c?.refdes ?? '?'}.${g.pad!.number}`, vias: g.offsets?.length ?? 0, ...(amps ? { for_a: amps, wants: viasForCurrent(amps, g.drill ?? rules.viaDrill) } : {}), group: g.id };
         });
+        // the bulk caps' pads on it that drop onto its plane, as DRC.BULK_CAP_VIAS counts them
+        const bulk = routedNow
+          ? bulkCapPads(routedNow, bulkCaps(nd, routedNow))
+              .filter((x) => x.pad.netId === n.id)
+              .map((x) => ({ pad: `${x.part.refdes}.${x.pad.number}`, cap: x.cap.value, vias: x.vias, ...(x.vias ? { stub_mm: Math.round(x.stub * 10) / 10 } : {}), for_a: x.cap.amps, wants: x.cap.want, ...(x.short ? { short: true } : {}) }))
+          : [];
         const vias = {
           plane_vias: {
             each_pad: 1,
             ...(asked.length ? { asked_for: asked } : {}),
+            ...(bulk.length ? { bulk_caps: bulk } : {}),
             per_via_a: Math.round(perVia * 10) / 10,
             ...(n.attrs.maxCurrent ? { for_max_current: viasForCurrent(n.attrs.maxCurrent, rules.viaDrill) } : {}),
             note: 'Each pad drops onto its plane with one via of the router\'s. On the pads the current flows through (trace the path: where it comes in, the regulator or switch, the inductor, the bulk and output caps, where it goes out, and the ground return of each), place as many as that current needs yourself: add_vias kind drop (ref, pad, at: each via\'s centre, in a row right beside the pad on the side facing away from the part, half a via plus the clearance off its edge; each gets its own short stub to the pad), then look at them (get_board_image region round the pad). Not on pads no current to speak of flows through (a switch, an LED, a pull-up, an IC\'s logic pins).',
