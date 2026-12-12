@@ -582,18 +582,102 @@ export function edgeCrossings(pts: number[], x0: number, y0: number, x1: number,
   return out;
 }
 
+/** How far a track's copper may stick out over the sides of a pad it ends on (mm) before DRC.PAD_OVERHANG names it. */
+export const PAD_OVERHANG = 0.1;
+
+/** How deep a point lies inside a pad's copper (negative outside). */
+function padDepth(p: BoardPad, x: number, y: number): number {
+  if (p.shape === 'round') return -roundPadDist(p, x, y);
+  return Math.min(p.w / 2 - Math.abs(x - p.x), p.h / 2 - Math.abs(y - p.y));
+}
+
+/**
+ * Whether another pad of the pad's net lies within `reach` of it (a row of same-net pins, a
+ * MOSFET's source pins): a wide track there is meant to join them, its copper over the pad's sides
+ * is not overhang.
+ */
+export function padInRow(pads: BoardPad[], p: BoardPad, reach: number): boolean {
+  return pads.some((q) => q !== p && !q.npth && q.netId === p.netId && Math.hypot(Math.max(Math.abs(q.x - p.x) - (q.w + p.w) / 2, 0), Math.max(Math.abs(q.y - p.y) - (q.h + p.h) / 2, 0)) <= reach + EPS);
+}
+
+/**
+ * How far a track's copper sticks out beyond a pad its end (`end`: 0 its start, 1 its end) lies on:
+ * the farthest any of it reaches outside the pad, past the edge its centre line comes in through
+ * (by more than PAD_OVERHANG: the copper at that edge is the joint) — over the pad's sides or
+ * beyond its far end. The copper is the cross-section at each point of the centre line inside the
+ * pad and the discs at its corners and round end there. A wide track to a narrow pad's centre, or
+ * a 45° piece last into it, sticks out toward the next pin.
+ */
+export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, p: BoardPad, end: 0 | 1): number {
+  const n = t.pts.length / 2;
+  const at = (i: number): [number, number] => (end ? [t.pts[2 * i]!, t.pts[2 * i + 1]!] : [t.pts[2 * (n - 1 - i)]!, t.pts[2 * (n - 1 - i) + 1]!]);
+  // where the centre line comes into the pad, walking back from the end
+  let k = n - 2;
+  while (k >= 0 && padDepth(p, ...at(k)) > 0) k--;
+  if (k < 0) return 0;
+  const [[ax, ay], [bx, by]] = [at(k), at(k + 1)];
+  let [lo, hi] = [0, 1];
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    if (padDepth(p, ax + (bx - ax) * m, ay + (by - ay) * m) > 0) hi = m;
+    else lo = m;
+  }
+  const r = t.width / 2;
+  // the edges it comes in through: the one crossed there, and one whose line it crosses within half
+  // its width of that (by a corner: the copper wraps round it); past them, into the pad
+  const [cx, cy] = [ax + (bx - ax) * hi, ay + (by - ay) * hi];
+  const edges: { x: boolean; s: number }[] = [];
+  for (const x of [true, false]) {
+    const [dv, half, c, o] = x ? [bx - ax, p.w / 2, p.x, p.y] : [by - ay, p.h / 2, p.y, p.x];
+    if (Math.abs(dv) < 1e-9) continue;
+    const s = dv > 0 ? -1 : 1;
+    // where the segment's line crosses that edge's line
+    const m = (c + s * half - (x ? ax : ay)) / dv;
+    const [qx, qy] = [ax + (bx - ax) * m, ay + (by - ay) * m];
+    if (Math.hypot(qx - cx, qy - cy) <= r + 1e-6 || Math.abs((x ? qy : qx) - o) <= (x ? p.h : p.w) / 2 + 1e-6) edges.push({ x, s });
+  }
+  if (!edges.length) return 0;
+  const past = (x: number, y: number) => Math.min(...edges.map((e) => (e.x ? p.w : p.h) / 2 - e.s * (e.x ? x - p.x : y - p.y)));
+  let worst = 0;
+  const reach = (x: number, y: number) => {
+    if (past(x, y) > PAD_OVERHANG) worst = Math.max(worst, padPointDist(p, x, y));
+  };
+  for (const [ax, ay, bx, by] of segmentsOf(t.pts)) {
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 1e-9) continue;
+    const [nx, ny] = [-(by - ay) / len, (bx - ax) / len];
+    const steps = Math.ceil(len / 0.02);
+    for (let i = 0; i <= steps; i++) {
+      const [x, y] = [ax + ((bx - ax) * i) / steps, ay + ((by - ay) * i) / steps];
+      if (padDepth(p, x, y) <= 1e-6) continue;
+      reach(x + nx * r, y + ny * r);
+      reach(x - nx * r, y - ny * r);
+    }
+  }
+  // the discs at the corners and the round ends
+  for (let i = 0; i < n; i++) {
+    if ((i === 0 && t.caps?.[0] === 'square') || (i === n - 1 && t.caps?.[1] === 'square')) continue;
+    const [x, y] = [t.pts[2 * i]!, t.pts[2 * i + 1]!];
+    if (padDepth(p, x, y) <= 1e-6) continue;
+    for (let a = 0; a < 16; a++) reach(x + r * Math.cos((a * Math.PI) / 8), y + r * Math.sin((a * Math.PI) / 8));
+  }
+  return worst;
+}
+
 /**
  * Soft checks of drawn copper (warnings: the agent may mean it, and may waive one by its id). A
  * track end that lands on no copper of its net (a pad on its layer, a via, another of its tracks on
  * its layer) is dangling; an end in its net's pour counts as landed only where the other end lands
  * (a track touching nothing but the pour is a leftover); a piece that is not a multiple of 45° is
- * off the usual directions.
+ * off the usual directions; a track whose copper sticks out beyond a pad it ends on by more than
+ * PAD_OVERHANG overhangs it (padOverhang).
  * `focus`: only these tracks (by id).
  */
 export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
   const out: Diagnostic[] = [];
   const name = (id: string) => b.netNames[id] ?? id;
   const pads = b.parts.flatMap((p) => p.pads.map((pad) => ({ p, pad })));
+  const allPads = pads.map((x) => x.pad);
   for (const t of b.drawn?.tracks ?? []) {
     const id = t.id;
     if (focus && !focus.has(id)) continue;
@@ -617,6 +701,15 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       const r = Math.abs(a / 45 - Math.round(a / 45)) * 45;
       return Math.hypot(bx - ax, by - ay) > 0.25 && r > 0.5; // (not the short jog onto a pad)
     });
+    // copper sticking out beyond a pad it ends on (a row of same-net pads aside)
+    for (const [i, [x, y]] of ends.entries()) {
+      const on = pads.find(({ pad }) => pad.netId === t.netId && !pad.npth && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= EPS);
+      if (!on || padInRow(allPads, on.pad, t.width / 2)) continue;
+      const o = padOverhang(t, on.pad, i ? 1 : 0);
+      if (o <= PAD_OVERHANG + EPS) continue;
+      const ref = `${on.p.refdes}.${on.pad.number}`;
+      out.push({ code: 'DRC.PAD_OVERHANG', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) ends on ${ref} (${Math.min(on.pad.w, on.pad.h)} mm across) and its copper sticks out ${o.toFixed(2)} mm beyond the pad, toward the next pin or the part's body. Draw it again to the pad (draw_track brings a track wider than the pad in straight, square at the pad's end, and necks in at the pad's width), or narrow it (edit_copper width).`, at: { x: on.pad.x, y: on.pad.y }, entities: [id] });
+    }
     if (odd) out.push({ code: 'DRAW.ANGLE', severity: 'warning', message: `Track ${id} (${name(t.netId)}) has a piece off the 45° directions (${odd.map((v) => v.toFixed(2)).join(', ')}); edit_copper with bend (no via) bends just that piece to 45°, keeping the other corners, where it is clear of other copper.`, at: { x: (odd[0] + odd[2]) / 2, y: (odd[1] + odd[3]) / 2 }, entities: [id] });
     const jog = jogOf(t.pts, t.width);
     if (jog) out.push({ code: 'DRAW.JOG', severity: 'warning', message: `Track ${id} (${name(t.netId)}) ${jog.what} at ${jog.x.toFixed(2)}, ${jog.y.toFixed(2)}; edit_copper with its corners in via, without the jog's, takes it out (where the end is a via off the pad's line, move the via onto it first).`, at: { x: jog.x, y: jog.y }, entities: [id] });

@@ -16,7 +16,7 @@ import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, segRect, viaRingIssue } from './drc.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
 import { firstClash, nearBox, type Existing } from './copperclear.ts';
@@ -366,6 +366,31 @@ function anchored(board: BoardView, t: DrawnTrack): DrawnTrack {
 }
 
 
+/**
+ * How a track wider than the pad it ends on (by more than PAD_OVERHANG a side) comes in, from
+ * `toward` (the next point of the track): straight, along the pad's axis that way (`lead`: half the
+ * width out from the pad, so the corner before it stays off the pad). Where the pad is as wide as
+ * the track across that way, to its centre, cut square there (no round end beyond its far side);
+ * else only to the pad's end (`edge`), cut square, and on from there as a neck at the pad's narrow
+ * width (`neck`) to its centre. So no copper sticks out beyond the pad toward the next pin
+ * (DRC.PAD_OVERHANG, issue #408). Null where the pad takes the width, `toward` lies in the pad
+ * (the way into it is given), or a pad of its net lies beside it (a row of pins the wide track is
+ * meant to join). See docs/design/layout.md (drawn copper).
+ */
+function padEntry(board: BoardView, pad: BoardPad, width: number, toward: { x: number; y: number }): { lead: { x: number; y: number }; edge?: { x: number; y: number }; neck?: number } | null {
+  const narrow = Math.min(pad.w, pad.h);
+  if (pad.npth || (width - narrow) / 2 <= PAD_OVERHANG + 1e-6 || padPointDist(pad, toward.x, toward.y) <= 1e-3) return null;
+  if (padInRow(board.parts.flatMap((p) => p.pads), pad, width / 2)) return null;
+  const [dx, dy] = [toward.x - pad.x, toward.y - pad.y];
+  // (at 45°: along the pad's long side)
+  const alongX = Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6 ? pad.w >= pad.h : Math.abs(dx) > Math.abs(dy);
+  const s = (alongX ? dx : dy) < 0 ? -1 : 1;
+  const [half, across] = alongX ? [pad.w / 2, pad.h] : [pad.h / 2, pad.w];
+  const at = (k: number) => (alongX ? { x: r3(pad.x + s * k), y: pad.y } : { x: pad.x, y: r3(pad.y + s * k) });
+  if ((width - across) / 2 <= PAD_OVERHANG + 1e-6) return { lead: at(half + width / 2) };
+  return { lead: at(half + width / 2), edge: at(half), neck: narrow };
+}
+
 export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>): OpResult {
   if (!d.board?.drawn) return layTrack(d, op);
   if (op.via?.some((p) => p.length > 2)) reject({ code: 'INVALID_OP', message: 'Drawn copper: a track stays on one layer; a layer change is a draw_via where two tracks meet (a point with a layer is for router copper).' });
@@ -383,18 +408,29 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
   const smd = ends.flatMap((e) => (e.pad && !e.pad.drill ? e.pad.layers : []));
   const layer = op.layer ?? smd[0] ?? 'F.Cu';
   trackLayer(board, layer);
-  const pts = polyline([ends[0]!, ...(op.via ?? []).map(([x, y]) => ({ x, y })), ends[1]!], op.bend);
-  if (pts.length < 4) reject({ code: 'INVALID_OP', message: 'The track starts and ends at the same point.' });
   const width = op.width_mm ?? defaultWidth(d, netId!, board, layer);
+  const mid = (op.via ?? []).map(([x, y]) => ({ x, y }));
+  // a pad narrower than the track: in straight, square at its centre or at its end and necked in (cap round: as asked)
+  const entry = ends.map((e, i) => (e.pad && op.cap !== 'round' ? padEntry(board, e.pad, width, (i ? mid.at(-1) : mid[0]) ?? ends[1 - i]!) : null));
+  const [e0, e1] = entry;
+  const through = [...(e0 ? [e0.edge ?? ends[0]!, e0.lead] : [ends[0]!]), ...mid, ...(e1 ? [e1.lead, e1.edge ?? ends[1]!] : [ends[1]!])];
+  const pts = e0 || e1 ? simplify(polyline(through, op.bend)) : polyline(through, op.bend);
+  if (pts.length < 4) reject({ code: 'INVALID_OP', message: 'The track starts and ends at the same point.' });
   rejectTrackInKeepout(board, layer as CopperLayer, pts, width);
-  const [f, t] = ends.map((e) => e.anchor);
-  const track: DrawnTrack = { id: nextId(dc, 't'), netId: netId!, layer, width, pts, ...(f ? { from: f } : {}), ...(t ? { to: t } : {}), ...(op.cap === 'square' ? { caps: ['square', 'square'] as DrawnTrack['caps'] } : {}) };
+  const [f, t] = ends.map((e, i) => (entry[i]?.edge ? undefined : e.anchor));
+  const caps: DrawnTrack['caps'] = op.cap === 'square' ? ['square', 'square'] : entry.some((x) => x && !x.edge) ? [e0 && !e0.edge ? 'square' : 'round', e1 && !e1.edge ? 'square' : 'round'] : undefined;
+  const track: DrawnTrack = { id: nextId(dc, 't'), netId: netId!, layer, width, pts, ...(f ? { from: f } : {}), ...(t ? { to: t } : {}), ...(caps ? { caps } : {}) };
+  // the necks, from the pad's end to its centre (anchored there: they follow the pad)
+  const necks = entry.flatMap((x, i) => (x?.edge && x.neck ? [{ track: { id: nextId(dc, 't'), netId: netId!, layer, width: x.neck, pts: [x.edge.x, x.edge.y, ends[i]!.x, ends[i]!.y], to: ends[i]!.anchor! } as DrawnTrack, ref: ends[i]!.ref! }] : []));
+  dc.tracks.push(...necks.map((n) => n.track));
   const squared = op.cap ? [] : squareSteps(dc.tracks, track);
   dc.tracks.push(track);
   d.board = b;
   const capped = track.caps ? ` (${track.caps[0] === track.caps[1] ? `${track.caps[0]} ends` : `${track.caps[0]} start, ${track.caps[1]} end`})` : '';
   const others = squared.length ? `; the end of ${squared.join(', ')} at it cut square` : '';
-  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm${capped}, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm${others}`, ids: ['board', track.id] };
+  const necked = necks.map((n) => `; into ${n.ref} (${n.track.width} mm across, narrower than the track) it comes in straight, stops square at its end and goes on as ${n.track.id}, ${n.track.width} mm, to the pad's centre`).join('');
+  const straight = ends.flatMap((e, i) => (entry[i] && !entry[i].edge ? [`; into ${e.ref} it comes in straight and ends square at the centre (the pad is narrower than the track the other way)`] : [])).join('');
+  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm${capped}, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm${others}${necked}${straight}`, ids: ['board', track.id, ...necks.map((n) => n.track.id)] };
 }
 
 /**
