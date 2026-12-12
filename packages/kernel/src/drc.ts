@@ -515,6 +515,50 @@ export function underBody(part: Pick<BoardPart, 'pads'>, x: number, y: number, r
   return x > Math.min(...xs) - r && x < Math.max(...xs) + r && y > Math.min(...ys) - r && y < Math.max(...ys) + r;
 }
 
+type Pad = BoardView['parts'][number]['pads'][number];
+
+/** How far (x, y) lies outside a pad's box (0 on or in it). */
+const offPad = (x: number, y: number, pad: Pad) => Math.hypot(Math.max(Math.abs(x - pad.x) - pad.w / 2, 0), Math.max(Math.abs(y - pad.y) - pad.h / 2, 0));
+
+/** The plane of the net a pad drops onto: on a layer the pad is not on, its area (if any) over the pad. */
+function padPlane(b: BoardView, pad: Pad, netId: string) {
+  return b.planes.find((pl) => pl.netId === netId && !pad.layers.includes(pl.layer) && (!pl.area || (pad.x >= pl.area[0] && pad.x <= pl.area[2] && pad.y >= pl.area[1] && pad.y <= pl.area[3])));
+}
+
+/** Whether the pad lies in its own net's pour on its own layer (the pour spreads the current). */
+function padPoured(b: BoardView, pad: Pad, netId: string): boolean {
+  return b.zones.some((z) => {
+    if (z.netId !== netId || !pad.layers.includes(z.layer)) return false;
+    for (let i = 0; i + 3 < z.rects.length; i += 4) {
+      const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
+      if (x < pad.x + pad.w / 2 + 0.5 && x + w > pad.x - pad.w / 2 - 0.5 && y < pad.y + pad.h / 2 + 0.5 && y + h > pad.y - pad.h / 2 - 0.5) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * A pad's own vias: in it, or at the end of a track of the net that starts in it (`reach` mm long
+ * at most), each with how far its centre lies off the pad's edge (the stub).
+ */
+function padOwnVias(b: BoardView, pad: Pad, netId: string, reach = 3): Map<BoardView['vias'][number], number> {
+  const near = (x: number, y: number, grow: number) => Math.max(Math.abs(x - pad.x) - pad.w / 2, Math.abs(y - pad.y) - pad.h / 2) <= grow;
+  const own = b.vias.filter((v) => v.netId === netId);
+  const reached = new Map(own.filter((v) => near(v.x, v.y, v.pad / 2)).map((v) => [v, offPad(v.x, v.y, pad)] as const));
+  for (const t of b.tracks) {
+    if (t.netId !== netId || !pad.layers.includes(t.layer) || t.pts.length < 4) continue;
+    let len = 0;
+    for (let i = 0; i + 3 < t.pts.length; i += 2) len += Math.hypot(t.pts[i + 2]! - t.pts[i]!, t.pts[i + 3]! - t.pts[i + 1]!);
+    if (len > reach) continue;
+    const ends = [[t.pts[0]!, t.pts[1]!], [t.pts.at(-2)!, t.pts.at(-1)!]] as const;
+    for (const [[ax, ay], [bx, by]] of [[ends[0], ends[1]], [ends[1], ends[0]]] as const) {
+      if (!near(ax, ay, 0.01)) continue;
+      for (const v of own) if (Math.hypot(v.x - bx, v.y - by) <= v.pad / 2 && !reached.has(v)) reached.set(v, offPad(v.x, v.y, pad));
+    }
+  }
+  return reached;
+}
+
 /**
  * Pads that asked for several vias down to their plane (add_vias drop) and reach it through
  * fewer: the pad's own vias (in it, or at the end of a track of the net that starts in it, 3 mm
@@ -523,53 +567,99 @@ export function underBody(part: Pick<BoardPart, 'pads'>, x: number, y: number, r
  */
 export function planeViaDrc(b: BoardView): Diagnostic[] {
   const out: Diagnostic[] = [];
-  const near = (x: number, y: number, pad: BoardView['parts'][number]['pads'][number], grow: number) => Math.max(Math.abs(x - pad.x) - pad.w / 2, Math.abs(y - pad.y) - pad.h / 2) <= grow;
   for (const g of b.viaGroups) {
     if (g.kind !== 'drop' || !g.pad || g.wanted < 2) continue;
     const [ref, num] = [g.pad.slice(0, g.pad.lastIndexOf('.')), g.pad.slice(g.pad.lastIndexOf('.') + 1)];
     const part = b.parts.find((p) => p.refdes === ref);
     const pad = part?.pads.find((p) => p.number === num);
     if (!part || !pad) continue;
-    {
-      const id = g.netId;
-      const plane = b.planes.find((pl) => pl.netId === id && !pad.layers.includes(pl.layer) && (!pl.area || (pad.x >= pl.area[0] && pad.x <= pl.area[2] && pad.y >= pl.area[1] && pad.y <= pl.area[3])));
-      if (!plane) continue;
-      const want = g.wanted;
-      // in its own net's pour on its layer
-      const poured = b.zones.some((z) => {
-        if (z.netId !== id || !pad.layers.includes(z.layer)) return false;
-        for (let i = 0; i + 3 < z.rects.length; i += 4) {
-          const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
-          if (x < pad.x + pad.w / 2 + 0.5 && x + w > pad.x - pad.w / 2 - 0.5 && y < pad.y + pad.h / 2 + 0.5 && y + h > pad.y - pad.h / 2 - 0.5) return true;
-        }
-        return false;
-      });
-      if (poured) continue;
-      const own = b.vias.filter((v) => v.netId === id);
-      const reached = new Set(own.filter((v) => near(v.x, v.y, pad, v.pad / 2)));
-      for (const t of b.tracks) {
-        if (t.netId !== id || !pad.layers.includes(t.layer) || t.pts.length < 4) continue;
-        let len = 0;
-        for (let i = 0; i + 3 < t.pts.length; i += 2) len += Math.hypot(t.pts[i + 2]! - t.pts[i]!, t.pts[i + 3]! - t.pts[i + 1]!);
-        if (len > 3) continue;
-        const ends = [[t.pts[0]!, t.pts[1]!], [t.pts.at(-2)!, t.pts.at(-1)!]] as const;
-        for (const [[ax, ay], [bx, by]] of [[ends[0], ends[1]], [ends[1], ends[0]]] as const) {
-          if (!near(ax, ay, pad, 0.01)) continue;
-          for (const v of own) if (Math.hypot(v.x - bx, v.y - by) <= v.pad / 2) reached.add(v);
-        }
-      }
-      if (reached.size >= want) continue;
-      const name = b.netNames[id] ?? id;
-      out.push({
-        code: 'DRC.PLANE_VIAS',
-        severity: 'warning',
-        message: `${part.refdes}.${pad.number} (${name}) reaches the ${plane.layer} plane through ${reached.size || 'no'} via${reached.size === 1 ? '' : 's'} of its own; ${g.id} asks for ${want}${g.note ? ` (${g.note})` : ''}. Place them where they fit with add_vias drop at (right beside the pad, clear of other nets), or move what crowds the pad.`,
-        at: { x: Math.round(pad.x * 100) / 100, y: Math.round(pad.y * 100) / 100 },
-        entities: [part.refdes],
-      });
+    const id = g.netId;
+    const plane = padPlane(b, pad, id);
+    if (!plane || padPoured(b, pad, id)) continue;
+    const want = g.wanted;
+    const reached = padOwnVias(b, pad, id);
+    if (reached.size >= want) continue;
+    const name = b.netNames[id] ?? id;
+    out.push({
+      code: 'DRC.PLANE_VIAS',
+      severity: 'warning',
+      message: `${part.refdes}.${pad.number} (${name}) reaches the ${plane.layer} plane through ${reached.size || 'no'} via${reached.size === 1 ? '' : 's'} of its own; ${g.id} asks for ${want}${g.note ? ` (${g.note})` : ''}. Place them where they fit with add_vias drop at (right beside the pad, clear of other nets), or move what crowds the pad.`,
+      at: { x: Math.round(pad.x * 100) / 100, y: Math.round(pad.y * 100) / 100 },
+      entities: [part.refdes],
+    });
+  }
+  return out;
+}
+
+/** A bulk cap (≥ 10 µF, or electrolytic) on a rail with a current, as DRC.BULK_CAP_VIAS reads it. */
+export interface BulkCap {
+  /** Its capacitance as written (e.g. "220uF"). */
+  value: string;
+  /** The rail it sits on (its supply net's name) and that net's max_current (A). */
+  rail: string;
+  amps: number;
+  /** The vias that current wants (viasForCurrent at the board's via drill). */
+  want: number;
+}
+
+/** A drop via further than this off the pad's edge (mm) is on a stub DRC.BULK_CAP_VIAS names. */
+export const BULK_CAP_STUB = 1;
+
+/** A bulk cap's pad that drops onto a plane: its own vias and the nearest one's stub (mm off the pad's edge). */
+export interface BulkCapPad {
+  part: BoardView['parts'][number];
+  pad: Pad;
+  cap: BulkCap;
+  plane: CopperLayer;
+  vias: number;
+  stub: number;
+  /** Fewer vias than the current wants, or only on a stub longer than BULK_CAP_STUB. */
+  short: boolean;
+}
+
+/**
+ * Every pad of the bulk caps (`caps` by refdes) that drops onto its net's plane (not in its own
+ * pour), with the vias it reaches it through. A pad with an add_vias drop group asking for enough
+ * counts as given them (DRC.PLANE_VIAS checks those).
+ */
+export function bulkCapPads(b: BoardView, caps: ReadonlyMap<string, BulkCap>): BulkCapPad[] {
+  const out: BulkCapPad[] = [];
+  for (const part of b.parts) {
+    const cap = caps.get(part.refdes);
+    if (!cap) continue;
+    for (const pad of part.pads) {
+      const id = pad.netId;
+      const plane = id ? padPlane(b, pad, id) : undefined;
+      if (!id || !plane || padPoured(b, pad, id)) continue;
+      // (a big electrolytic's pad: its stubs start at its centre)
+      const stubs = [...padOwnVias(b, pad, id, 3 + Math.max(pad.w, pad.h) / 2).values()];
+      const stub = stubs.length ? Math.min(...stubs) : Infinity;
+      const asked = b.viaGroups.some((g) => g.kind === 'drop' && g.pad === `${part.refdes}.${pad.number}` && g.wanted >= cap.want);
+      out.push({ part, pad, cap, plane: plane.layer, vias: stubs.length, stub, short: !asked && (stubs.length < cap.want || stub > BULK_CAP_STUB) });
     }
   }
   return out;
+}
+
+/**
+ * Bulk caps on a rail with a current whose pads reach their plane through fewer vias than that
+ * current wants, or only at the end of a stub longer than BULK_CAP_STUB: the cap's ripple and the
+ * loads' surges flow through those vias. Issue #409.
+ */
+export function bulkCapViaDrc(b: BoardView, caps: ReadonlyMap<string, BulkCap>): Diagnostic[] {
+  return bulkCapPads(b, caps)
+    .filter((x) => x.short)
+    .map(({ part, pad, cap, plane, vias, stub }) => {
+      const name = b.netNames[pad.netId!] ?? pad.netId!;
+      const how = !vias ? 'no via of its own' : `${vias} via${vias === 1 ? '' : 's'}${stub > BULK_CAP_STUB ? ` on a ${stub.toFixed(1)} mm stub${vias === 1 ? '' : ' at the nearest'}` : ''}`;
+      return {
+        code: 'DRC.BULK_CAP_VIAS',
+        severity: 'warning' as const,
+        message: `${part.refdes}.${pad.number} (${name}, ${cap.value} bulk cap on ${cap.rail}) reaches the ${plane} plane through ${how}; ${cap.rail}'s ${cap.amps} A wants ${cap.want} vias right beside the pad. Place them with add_vias kind drop (ref ${part.refdes}, pad ${pad.number}, amps ${cap.amps}), or waive it where little current flows through the cap.`,
+        at: { x: Math.round(pad.x * 100) / 100, y: Math.round(pad.y * 100) / 100 },
+        entities: [part.refdes],
+      };
+    });
 }
 
 /**

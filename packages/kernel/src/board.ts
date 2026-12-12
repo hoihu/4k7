@@ -3,7 +3,7 @@
  * placement checks. Routing (router.ts) runs on the result, and layoutBoard adds its copper and the
  * copper checks.
  */
-import { type BoardCutout, type BoardPad, type BoardPart, type BoardRules, boardStackup, type BoardView, type CopperLayer, cutoutDistance, cutoutPolygon, type Design, type Diagnostic, type DrawnCopper, type DrawnTrack, type DrawnVia, figureDepths, insideBoard, type LaidTrack, type PadAnchor, padCapsule, padPins, placeCutout, placeGraphic, placeKeepout, PLANE_AREA_MARGIN, type PlaneArea, type RatsLine, type SchematicView, type StoredCopper, type StoredPlacement, type Track, type UnroutedConnection, type Via, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
+import { type BoardCutout, type BoardPad, type BoardPart, type BoardRules, boardStackup, type BoardView, type CopperLayer, cutoutDistance, cutoutPolygon, type Design, type Diagnostic, type DrawnCopper, type DrawnTrack, type DrawnVia, figureDepths, insideBoard, type LaidTrack, type PadAnchor, padCapsule, padPins, placeCutout, placeGraphic, placeKeepout, PLANE_AREA_MARGIN, parseAs, type PlaneArea, type RatsLine, type SchematicView, type StoredCopper, type StoredPlacement, type Track, type UnroutedConnection, type Via, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
 import { boardName, ownTrackWidth } from './boards.ts';
 import { stableJson } from './canonical.ts';
 import { type Board as CongestionBoard, congestion } from './congestion.ts';
@@ -11,7 +11,7 @@ import { boardInputs, Memo } from './derive.ts';
 import { currentCheck, currentDrc, routeTrunks } from './current.ts';
 import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
 import { viewOf } from './drawing.ts';
-import { acidDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeGapDrc, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
+import { acidDrc, type BulkCap, bulkCapViaDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeGapDrc, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
 import { fabCopperDrc, fabPlacementDrc, holeCopperDrc } from './fabdrc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { keepoutDrc } from './keepout.ts';
@@ -326,6 +326,28 @@ const COPPER_FORMAT = 2;
  * board is routed (to completion if it can be: that may take a while) and the result comes back
  * as `newCopper` for the app to keep.
  */
+/**
+ * The board's bulk caps (≥ 10 µF, or polarised: electrolytic, tantalum, polymer) on a supply with a
+ * max_current of 1 A or more, by refdes, for DRC.BULK_CAP_VIAS. The current is that of the cap's
+ * supply net (the one that is not ground). See docs/design/layout.md.
+ */
+export function bulkCaps(d: Design, b: Pick<BoardView, 'parts' | 'rules'>): Map<string, BulkCap> {
+  const out = new Map<string, BulkCap>();
+  for (const p of b.parts) {
+    const c = d.components[p.componentId];
+    const card = c && !c.dnp ? cardOf(d, c.part) : undefined;
+    if (!c || card?.category !== 'capacitor') continue;
+    const farads = parseAs(c.params.capacitance, 'F') ?? 0;
+    if (farads < 10e-6 - 1e-12 && !/\b(electrolytic|tantalum|polymer)\b|(?<!non[- ]?)\bpolari[sz]ed/i.test(`${card.title} ${card.description ?? ''}`)) continue;
+    const nets = [...new Set(p.pads.map((q) => q.netId).filter((x): x is string => !!x))].map((id) => d.nets[id]).filter((n) => !!n);
+    const rail = nets.filter((n) => !isGroundNet(n)).sort((x, y) => (y.attrs.maxCurrent ?? 0) - (x.attrs.maxCurrent ?? 0))[0];
+    const amps = rail?.attrs.maxCurrent ?? 0;
+    if (!rail || amps < 1) continue;
+    out.set(p.refdes, { value: c.params.capacitance ?? '?', rail: rail.name, amps, want: viasForCurrent(amps, b.rules.viaDrill) });
+  }
+  return out;
+}
+
 export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; route?: boolean; onProgress?: (p: RouteProgress) => void; onBest?: (c: StoredCopper) => void } = {}): BoardView {
   if (!b.parts.length || (b.routing !== 'done' && !opts.route)) return b;
   const { powerNets, planes, netWidths, trunks, key, basis, holeCopper } = routeSetup(d, b);
@@ -441,7 +463,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
   // (worked out from the nets' max_current and current_rise_c afresh on kept copper: no re-route)
   routed.current = currentCheck(d, routed);
   const viaIds = b.drawn ? undefined : new Map(routerCopperIds(d, b, routed).vias);
-  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
+  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...bulkCapViaDrc(routed, bulkCaps(d, b)), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
   // a connection the agent laid that found no way: the router routed it its own way, and says why
   for (const t of routed.laid ?? []) {
     if (t.laid !== false) continue;

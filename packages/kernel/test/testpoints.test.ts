@@ -70,7 +70,7 @@ describe('add_test_points', () => {
     expect(b.routing).toBe('done');
     // The router sizes nothing for a net's current, so the buck's rails get the current check's
     // findings with or without test points; left out as in board.test.ts (current.test.ts tests them).
-    const CURRENT = ['DRC.CURRENT_UNVERIFIED', 'DRC.VIA_CURRENT', 'DRC.CURRENT_UNKNOWN'];
+    const CURRENT = ['DRC.CURRENT_UNVERIFIED', 'DRC.VIA_CURRENT', 'DRC.CURRENT_UNKNOWN', 'DRC.BULK_CAP_VIAS'];
     expect(b.diagnostics.filter((x) => !CURRENT.includes(x.code))).toEqual([]);
   });
 

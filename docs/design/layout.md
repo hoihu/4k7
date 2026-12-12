@@ -851,7 +851,7 @@ joined only where the track's other end meets a pad, via or track of the net), `
 short jog onto a pad aside), `DRAW.JOG` (a piece shorter than the track's width, at most 0.25 mm, that is
 not the whole track, as where an off-grid pad centre meets the grid; or a piece that turns back by more
 than 90° on the one before, an out-and-back zigzag), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
-net's pad is a short anyway), `DRC.PLANE_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
+net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:
 pads, tracks, vias and pours of two nets, a pad on no net counting as a net of its own) are also in
@@ -1249,6 +1249,7 @@ via* unless `add_vias drop` asks for more: the user did not want those flagged).
 | `DRC.CURRENT_UNVERIFIED` | Track pieces of a net narrower than its `max_current` needs on their layer: one finding per net, listing how many, how long, the narrowest, the width needed per layer and the worst rise. Not counted: a piece inside its own pour on its layer, a piece up to 1 mm long off its net's pads (a neck into a pad, held by its ends) | error when the worst piece is over twice its capacity, else warning | drawn: `edit_copper` with the width needed (one per width); router copper: `set_net track_mm` (and "make room and route again; do not lower the net's width", as `DRC.NECK`) |
 | `DRC.VIA_CURRENT` | A via group that is a cut (above) and carries less than `max_current` | error over twice, else warning | `add_vias kind: "tie"` at the group's centre with the net's amps |
 | `DRC.CURRENT_UNKNOWN` | A power net with copper and no `max_current`, once per net | info | none: the kernel cannot guess the number; the agent sets it |
+| `DRC.BULK_CAP_VIAS` | A bulk cap (≥ 10 µF, or electrolytic / tantalum / polymer) on a supply with `max_current` ≥ 1 A, one finding per pad that drops onto its net's plane through fewer vias than that current wants (`viasForCurrent`), or whose nearest via sits more than 1 mm off the pad's edge (a stub). Not: a pad in its own pour on its layer, a pad whose `add_vias drop` asks for enough (`DRC.PLANE_VIAS` checks those). Per board; `get_net plane_vias.bulk_caps` lists every such pad with its vias, stub and the count wanted (issue #409) | warning (soft, waivable) | `add_vias kind: "drop"` with the rail's amps right beside the pad |
 
 The router sizes nothing for a current: it runs supplies at their width and drops a pad
 with one via. So a routed board with a 2 A rail usually shows these findings, and they are the
