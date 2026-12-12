@@ -147,6 +147,19 @@ pours last). What changed:
   (`routetracks.ts`), the route helper, `edit_copper`, tapers, per-net copper shapes; the other
   checks (edge, hole, pours' cut round it) still take a square end as the round one (more copper, so
   never a gap missed).
+- **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
+  0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
+  over the pad toward the next pin and the body. Now `draw_track` (`padEntry`, copperops.ts), where
+  the track is wider than the pad's narrow side by more than 0.1 mm a side, brings it in straight
+  along the pad's axis the way it comes from (the corner before it half the width off the pad).
+  Where the pad is as wide as the track across that way, the track ends square at the centre; else
+  it ends square at the pad's end, unanchored (`followParts` takes an end on a pad along), and a
+  neck at the pad's narrow width, anchored, goes on to the centre. Left as given: `cap: "round"`, a
+  given point inside the pad, a pad with a pad of its net beside it (a row of pins the track is
+  meant to join). `DRC.PAD_OVERHANG` (`padOverhang`, drc.ts; a soft warning on drawn copper) names
+  a drawn track whose copper sticks out more than 0.1 mm beyond a pad it ends on, past the edge it
+  comes in through (and past both edges where it comes in by a corner): track, pad and overhang.
+  Not yet: the route helper's tracks (it necks as the router does), `edit_copper`.
 - **Antipads from the drill** (2026-11-30). A plane or pour is cut round another net's via or plated
   pad by its pad plus the clearance, and at least as far as the fab's distance from the hole's wall
   (`holeToCopperInner` of a via, `pthToCopperInner` of a component hole on inner layers;
@@ -821,7 +834,7 @@ the agent may), the fab's limits, parts off the board or overlapping, `DRC.UNROU
 yet", unless `propose open_connections` says why). Warnings are soft, the agent's judgement:
 `DRAW.DANGLING` (a track end meeting no copper of its net; an end in the net's pour counts as
 joined only where the track's other end meets a pad, via or track of the net), `DRAW.ANGLE` (a piece off 45°, the
-short jog onto a pad aside), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
+short jog onto a pad aside), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `PLANE.SPLIT_CROSSING`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:
