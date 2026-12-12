@@ -21,6 +21,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   // DRAW
   'DRAW.ANGLE': {},
   'DRAW.DANGLING': {},
+  'DRAW.JOG': {},
   // DRC
   'DRC.ACID_TRAP': {},
   'DRC.CLEARANCE': {},
