@@ -182,10 +182,11 @@ const PARK = { part: 0.6, block: 3, row: 1, board: 5, minWidth: 40, via: 0.5 };
 /**
  * park: parts off the board, in rows below the outline (a block's parts together, the largest
  * first), where they are in nobody's way until they are placed. Only on drawn copper: there the
- * placement is frozen, so a part stays where it is stored, beside the board too. Their placement
- * choices go (a choice of another part kept relative to one of them becomes a spot on the board),
- * and so do the drawn tracks that end on their pads and the vias of their nets right at them. See
- * docs/design/layout.md §18.
+ * placement is frozen, so a part stays where it is stored, beside the board too. Without `refs` a
+ * new layout: every part that is not locked, and all drawn copper. With `refs` those parts: their
+ * placement choices go (a choice of another part kept relative to one of them becomes a spot on the
+ * board), and so do the drawn tracks that end on their pads and the vias of their nets right at
+ * them. See docs/design/layout.md §18.
  */
 export function park(d: Design, op: Extract<EditOp, { op: 'park' }>): OpResult {
   if (!d.board?.drawn) reject({ code: 'BOARD_INVALID', message: 'park needs drawn copper: parts beside the board stay there only while nothing but you moves a part. Switch first: set_copper_mode mode "drawn" (keep: false for a new layout).' });
@@ -203,9 +204,9 @@ export function park(d: Design, op: Extract<EditOp, { op: 'park' }>): OpResult {
       if (part!.locked) locked.push(part!.refdes);
       else if (!take.includes(part!)) take.push(part!);
     }
-  } else take = real.filter((p) => !p.locked && p.by !== 'user' && !p.parked);
+  } else take = real.filter((p) => !p.locked && !p.parked); // a new layout: only what is locked stays
   const ids = new Set(take.map((p) => p.componentId));
-  if (!ids.size) return { op: 'park', effect: `nothing to take off the board${locked.length ? `: ${locked.join(', ')} ${locked.length === 1 ? 'is' : 'are'} locked` : ''}`, ids: [] };
+  if (!ids.size && (op.refs || !(d.board!.drawn!.tracks.length + d.board!.drawn!.vias.length))) return { op: 'park', effect: `nothing to take off the board${locked.length ? `: ${locked.join(', ')} ${locked.length === 1 ? 'is' : 'are'} locked` : ''}`, ids: [] };
 
   // the rows: every parked part, those parked before too, so the rows stay closed up
   const blocks = d.description?.blocks ?? [];
@@ -256,14 +257,18 @@ export function park(d: Design, op: Extract<EditOp, { op: 'park' }>): OpResult {
   // … and the vias of their nets right at them (a pad's way down to its plane) would be left over
   const at = (p: BoardPart, x: number, y: number) => x >= p.courtyard.x - PARK.via && y >= p.courtyard.y - PARK.via && x <= p.courtyard.x + p.courtyard.w + PARK.via && y <= p.courtyard.y + p.courtyard.h + PARK.via;
   const vias = b.drawn!.vias.filter((v) => take.some((p) => at(p, v.x, v.y) && p.pads.some((pad) => pad.netId === v.netId)));
-  if (tracks.length || vias.length) b.drawn = { ...b.drawn!, tracks: b.drawn!.tracks.filter((t) => !tracks.includes(t)), vias: b.drawn!.vias.filter((v) => !vias.includes(v)) };
+  // a new layout (no parts named) starts without copper: what is left between parts that moved away means nothing
+  const copper = op.refs ? 0 : b.drawn!.tracks.length + b.drawn!.vias.length;
+  if (!op.refs) b.drawn = { ...b.drawn!, tracks: [], vias: [] };
+  else if (tracks.length || vias.length) b.drawn = { ...b.drawn!, tracks: b.drawn!.tracks.filter((t) => !tracks.includes(t)), vias: b.drawn!.vias.filter((v) => !vias.includes(v)) };
   const refs = take.map((p) => p.refdes).sort(natCmp);
+  const stay = op.refs ? [] : real.filter((p) => p.locked).map((p) => p.refdes).sort(natCmp);
   return {
     op: 'park',
     effect:
       `${refs.length} part${refs.length === 1 ? '' : 's'} off the board, in rows below it (from y ${r2(now.outline.h + PARK.board)} mm): ${refs.slice(0, 12).join(', ')}${refs.length > 12 ? ` and ${refs.length - 12} more` : ''}` +
-      `${choices ? `; ${choices} placement choice${choices === 1 ? '' : 's'} dropped` : ''}${tracks.length || vias.length ? `; ${tracks.length} drawn track${tracks.length === 1 ? '' : 's'} on their pads and ${vias.length} via${vias.length === 1 ? '' : 's'} at them erased (other copper stays: get_copper)` : ''}` +
-      `${locked.length ? `; ${locked.join(', ')} ${locked.length === 1 ? 'is' : 'are'} locked and stay${locked.length === 1 ? 's' : ''}` : ''}` +
+      `${choices ? `; ${choices} placement choice${choices === 1 ? '' : 's'} dropped` : ''}${!op.refs ? (copper ? `; all drawn copper erased (${copper} tracks and vias)` : '') : tracks.length || vias.length ? `; ${tracks.length} drawn track${tracks.length === 1 ? '' : 's'} on their pads and ${vias.length} via${vias.length === 1 ? '' : 's'} at them erased (other copper stays: get_copper)` : ''}` +
+      `${locked.length ? `; ${locked.join(', ')} ${locked.length === 1 ? 'is' : 'are'} locked and stay${locked.length === 1 ? 's' : ''}` : ''}${stay.length ? `; locked, so still on the board: ${stay.slice(0, 20).join(', ')}${stay.length > 20 ? ` and ${stay.length - 20} more` : ''}` : ''}` +
       '. Each comes onto the board when you place it (place, place_at); DRC.NOT_PLACED lists what is still off it',
     ids: take.map((p) => p.componentId),
   };

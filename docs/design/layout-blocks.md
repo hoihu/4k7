@@ -35,26 +35,36 @@ words, with the block named by its title, e.g. "Floor plan", "Planes", "USB hub:
 shows it and frames that block. When the user stops you and says something, it is about what they
 see: do that first, then go on where you were.
 
-## 2. Before any part moves
+## 2. First an empty board, then the circuit
 
-1. **Know the circuit.** `get_description` for the blocks and how they work together. For every
+1. **Empty the board, before you look at it.** Your first edit, before `get_board` or a picture:
+   `set_copper_mode` mode `drawn`, `keep: false` (the copper is yours: from here on a part stays
+   exactly where it is until you move it, and no copper appears unless you draw it or ask for
+   it), then `park` with no `refs`. Every part that is not locked now stands in rows beside the
+   board, a block's parts together, in nobody's way, and the drawn copper is gone. Only locked
+   parts stay. Do this also when the board is placed already and its placement looks reasonable:
+   the user asked for a new layout. Where the parts stood is no input to it: a part left
+   standing, or put back where it stood, is the old layout again. Do not choose parts to keep
+   yourself (`refs` is for taking one block off again later, §5). What the user wants kept they
+   lock, or say; lock it first (`place` with `lock: true`) when they name it. A part comes onto
+   the board when you place it; `DRC.NOT_PLACED` lists what is still off it.
+2. **Know the circuit.** `get_description` for the blocks and how they work together. For every
    block with an IC whose datasheet has layout advice (switching regulators above all, crystals,
    USB, RF, anything with an exposed pad): read those pages and their picture (`read_datasheet`).
    What sits closest to which pin, which loop is small, where the ground returns: this decides the
    block's placement, so know it before you place.
-2. **The blocks must exist.** `get_block` without a block lists them. If the design has none,
+3. **The blocks must exist.** `get_block` without a block lists them. If the design has none,
    group its parts with `describe` first.
 
 ## 3. The floor plan
 
-Rough, and quick to change. It answers one question: where does each block sit?
+Rough, and quick to change. It answers one question: where does each block sit? Work it out from
+the circuit and what is locked: which block feeds which, how many nets two blocks share, where
+the connectors are, which pins of two main parts must face each other. If you have seen where the
+parts stood before, that is not a reason for any spot. Write the plan down before you place: the
+`summary` of the transaction that places the main parts says, per block, where it stands and
+why (what it is next to, which side faces what).
 
-- **Start with an empty board.** In one transaction: `set_copper_mode` mode `drawn`, `keep: false`
-  (the copper is yours: from here on a part stays exactly where it is until you move it, and no
-  copper appears unless you draw it or ask for it), then `park`. Every part that is not locked and
-  that the user did not place now stands in rows beside the board, a block's parts together, in
-  nobody's way. A part comes onto the board when you place it; `DRC.NOT_PLACED` lists what is
-  still off it. Parts the user placed or locked stay where they are.
 - The board's size and outline, and what mechanics fix: connectors at their edge, buttons, LEDs,
   mounting holes (`place` with `lock: true`).
 - Then the main part of each block (its IC, connector or largest part), with `place` and its turn,

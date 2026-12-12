@@ -1503,10 +1503,18 @@ hand", "the way a person would").
   at least 0.2 mm), shifted `along_mm` off the line; turned so the pad named is the part's nearest
   (or as `rot` says). Placed by `place` itself, so the ledger, the side and the checks are the same.
 - **`park`** (drawn copper, added after the trial below on the user's word: a new layout starts with
-  the parts off the board, where they are in nobody's way): every part that is not locked and that the
-  user did not place, or the parts named (`refs`), goes into rows below the outline, a block's parts
-  together. Their placement choices are dropped, and the drawn tracks on their pads and the vias of
-  their nets right at them erased. Nothing is stored for it: a part whose courtyard lies wholly beside
+  the parts off the board, where they are in nobody's way): every part that is not locked, or the parts
+  named (`refs`), goes into rows below the outline, a block's parts together. Their placement choices
+  are dropped; without `refs` all drawn copper is erased (a new layout), with `refs` the drawn tracks
+  on their pads and the vias of their nets right at them. (First it left the parts the user had placed
+  on the board too, and the guide did not forbid `refs` at the start: in the user's first run the agent
+  parked 59 small parts by name and kept the main parts "where they already sit", against what the
+  user expected. Now only a lock keeps a part, and the guide says so.)
+  The run after that parked everything, and nine seconds later placed all eight main parts back at the
+  coordinates it had read with `get_board` before, to the micron: the floor plan was copied, not
+  worked out. The guide now empties the board before the agent looks at it, says that where a part
+  stood is no reason for a spot, and asks for the floor plan in words (per block where and why) in
+  the summary of the transaction that places the main parts. Nothing is stored for it: a part whose courtyard lies wholly beside
   the outline's box is `parked` in the board view (`board.ts`), and it stays there because drawn copper
   freezes the placement, which is why `park` needs drawn copper (the router's placer would pull the
   parts back). The placer lets no part follow its parent onto or off the board (`placer.ts`, so an IC

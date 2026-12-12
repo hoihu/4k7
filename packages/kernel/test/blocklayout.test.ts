@@ -199,6 +199,20 @@ describe('layout by blocks (docs/design/layout-blocks.md)', () => {
       expect(part(k.board(), 'C3')).toMatchObject({ x: 20, y: 6 });
     });
 
+    it('a new layout keeps only what is locked: parts the user placed go too, and the drawn copper', () => {
+      const k = blocks();
+      lock(k);
+      const u = part(k.board(), 'U1');
+      ok(k, [{ op: 'place', ref: 'U1', x_mm: u.x, y_mm: u.y, quote: 'put the regulator here' }, { op: 'route', block: 'Buck' }]);
+      expect(part(k.board(), 'U1').by).toBe('user');
+      expect(k.board().drawn!.tracks.length).toBeGreaterThan(0);
+      const r = ok(k, [{ op: 'park' }]);
+      expect(r.results[0]!.effect).toMatch(/all drawn copper erased \(\d+ tracks and vias\).*locked, so still on the board: J1/);
+      const b = k.board();
+      expect(b.parts.filter((p) => !p.parked).map((p) => p.refdes)).toEqual(['J1']);
+      expect([b.drawn!.tracks.length, b.drawn!.vias.length]).toEqual([0, 0]);
+    });
+
     it('needs drawn copper', () => {
       const k = buck();
       expect(k.transact({ summary: 'x', ops: [{ op: 'park' }] }).rejection).toMatchObject({ code: 'BOARD_INVALID', message: expect.stringMatching(/needs drawn copper/) });
