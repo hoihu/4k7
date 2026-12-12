@@ -8,9 +8,10 @@ import { buck } from './fixtures.ts';
 
 /**
  * The current check's findings: the router joins a pad to its plane with one via and runs supplies
- * at the power width, sizing nothing for a net's current (that is the agent's: current.test.ts).
+ * at the power width, sizing nothing for a net's current (that is the agent's: current.test.ts), so the
+ * buck's 47 µF output cap on its 2 A rail drops with one via (DRC.BULK_CAP_VIAS).
  */
-const CURRENT = ['DRC.CURRENT_UNVERIFIED', 'DRC.VIA_CURRENT', 'DRC.CURRENT_UNKNOWN'];
+const CURRENT = ['DRC.CURRENT_UNVERIFIED', 'DRC.VIA_CURRENT', 'DRC.CURRENT_UNKNOWN', 'DRC.BULK_CAP_VIAS'];
 
 /** The route step (the last one), then the board. */
 function routed(k: Kernel) {

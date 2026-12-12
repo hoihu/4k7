@@ -265,7 +265,8 @@ describe('get_board for a check', () => {
     expect(Object.keys(brief).sort()).toEqual(['brief', 'drc', 'layers', 'outline_mm', 'placement_measures', 'routing']);
     expect(brief.drc).toEqual(full.drc);
     expect(brief.routing).toEqual(full.routing);
-    expect(JSON.stringify(brief).length).toBeLessThan(JSON.stringify(full).length / 3);
+    // (the findings are in both: compared without them)
+    expect(JSON.stringify({ ...brief, drc: [] }).length).toBeLessThan(JSON.stringify({ ...full, drc: [] }).length / 3);
     // the drc filter still applies
     expect((k.query({ op: 'get_board', brief: true, drc: { code: 'DRC.NOPE' } }) as { drc: string[] }).drc).toEqual([]);
   });
