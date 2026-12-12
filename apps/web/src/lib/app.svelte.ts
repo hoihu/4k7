@@ -38,6 +38,7 @@ import highSpeedGuide from '../../../../docs/design/high-speed.md?raw';
 import boardsGuide from '../../../../docs/design/boards.md?raw';
 import firmwareGuide from '../../../../docs/design/firmware.md?raw';
 import schematicGuide from '../../../../docs/design/schematic.md?raw';
+import layoutBlocksGuide from '../../../../docs/design/layout-blocks.md?raw';
 import reviewSchematicGuide from '../../../../docs/design/review-schematic.md?raw';
 import reviewDatasheetGuide from '../../../../docs/design/review-datasheet.md?raw';
 import { server } from './server.svelte.ts';
@@ -79,7 +80,7 @@ import { chooseFocusView } from './focus.ts';
 import { sheetOfNet } from './boardNet.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
-const GUIDES: QueryContext['guides'] = { mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide, review_datasheet: reviewDatasheetGuide };
+const GUIDES: QueryContext['guides'] = { layout_blocks: layoutBlocksGuide, mechanics: mechanicsGuide, cost: costGuide, high_speed: highSpeedGuide, schematic: schematicGuide, boards: boardsGuide, firmware: firmwareGuide, review_schematic: reviewSchematicGuide, review_datasheet: reviewDatasheetGuide };
 const REVIEW_TASKS = { schematic: reviewSchematicGuide, datasheet: reviewDatasheetGuide };
 
 /** A tool's answer before the chat's label is put on it. */
@@ -209,6 +210,16 @@ class AppState {
   /** Earlier conversations the project file keeps (before the chat was cleared or the project reopened); the agent does not see them. */
   chatArchive = $state.raw<ConversationSession[]>([]);
   running = $state(false);
+  /**
+   * What the agent says it is working on (a design_edit's `stage`), shown over the Layout view while
+   * it works; gone when its turn ends or it proposes. See docs/design/layout-blocks.md.
+   */
+  agentStage = $state<string | null>(null);
+  /**
+   * What the user wrote while the agent was working, not yet handed to it: each goes out with the
+   * agent's next tool result (runTool), so they steer it without stopping it.
+   */
+  private midRunNotes: string[] = [];
   selection = $state<string[]>([]);
   /** Files waiting in the composer, sent with the next message. */
   attachments = $state<Omit<ChatFile, 'n'>[]>([]);
@@ -366,6 +377,7 @@ class AppState {
       () => {
         // the external agent went away: close its open activity block
         for (const c of this.chat) if (c.source && c.status === 'streaming') c.status = 'done';
+        this.agentStage = null;
       },
       () => this.diagnostics(),
     );
@@ -1107,6 +1119,14 @@ class AppState {
     };
   }
 
+  /** The functional block the agent's stage names (its title in the text, the longest that fits), or null. */
+  get stageBlock(): { title: string; refs: string[] } | null {
+    const stage = this.agentStage?.toLowerCase();
+    if (!stage) return null;
+    const hit = (this.k?.description?.blocks ?? []).filter((b) => stage.includes(b.title.toLowerCase())).sort((a, z) => z.title.length - a.title.length)[0];
+    return hit ? { title: hit.title, refs: hit.refs } : null;
+  }
+
   /* ---------------------------- external agents ---------------------------- */
 
   /** The chat item that collects an external agent's activity; one per burst of work. */
@@ -1126,6 +1146,13 @@ class AppState {
   async runTool(tool: string, input: unknown): Promise<ToolOutcome> {
     if (tool === TOOL_NAMES.feedback) return this.feedbackTool(input);
     const out = await this.runDesignTool(tool, input);
+    const stage = tool === 'design_edit' && !out.isError ? (input as { stage?: unknown } | null)?.stage : undefined;
+    if (typeof stage === 'string' && stage.trim()) this.agentStage = stage.trim();
+    // what the user wrote meanwhile goes with this result (not to a reviewer's run)
+    if (this.midRunNotes.length && this.reviewing === null && typeof out.content === 'string') {
+      const notes = this.midRunNotes.splice(0);
+      out.content += `\n\n<user_message>\n${notes.join('\n\n')}\n</user_message>\nThe user wrote this while watching you work: it is about what they see now (the design as you have left it). Do what it asks before you go on, and say in a sentence what you changed.`;
+    }
     this.toolTrail = [...this.toolTrail, `${out.isError ? 'failed' : 'ok'} · ${out.label}${out.detail && out.detail !== 'ok' ? `: ${out.detail}` : ''}`.replace(/\s+/g, ' ').slice(0, 220)].slice(-8);
     return out;
   }
@@ -1710,6 +1737,7 @@ class AppState {
         const it = item();
         it.segments.push({ type: 'text', text: args.data.summary + (args.data.message ? `\n${args.data.message}` : '') + (args.data.open_connections ? `\nOpen connections: ${args.data.open_connections}` : '') + (args.data.enclosure_findings ? `\nEnclosure: ${args.data.enclosure_findings}` : '') + (args.data.spec_open ? `\nSpec open: ${args.data.spec_open}` : '') });
         if (this.agentRun?.item !== it) it.status = 'done';
+        this.agentStage = null;
         it.changeset = { state: 'pending' };
         if (args.data.spec_open?.trim()) this.specOpen[it.id] = args.data.spec_open;
         else delete this.specOpen[it.id];
@@ -2049,7 +2077,14 @@ class AppState {
 
   async send(text: string, opts: { shown?: string; scope?: ScopeInfo } = {}) {
     let trimmed = text.trim();
-    if (!trimmed || this.running) return;
+    if (!trimmed) return;
+    if (this.running) {
+      // while the agent works: a note it gets with its next tool result, shown in its turn
+      this.midRunNotes.push(trimmed);
+      this.chat[this.chat.length - 1]?.segments.push({ type: 'note', text: `You, while it works: ${trimmed}` });
+      this.conversationChanged();
+      return;
+    }
     const files = opts.scope ? [] : this.attachments.map((f, i) => ({ ...f, n: this.chatFiles().length + i + 1 }));
     if (files.length) {
       this.attachments = [];
@@ -2089,7 +2124,13 @@ class AppState {
       this.budgetLine = '';
       this.turnView = null;
       this.agentRun = null;
+      this.agentStage = null;
       this.abort = null;
+      // a note the agent never got (it finished first): back in the input, to send as a message
+      if (this.midRunNotes.length) {
+        this.input = [...this.midRunNotes.splice(0), this.input].filter(Boolean).join('\n');
+        this.flash('The agent finished before it read your note: it is back in the input.');
+      }
       await this.refresh();
       if (this.k?.proposal) {
         const step = viaAgent ? undefined : this.agent.proposalStep;

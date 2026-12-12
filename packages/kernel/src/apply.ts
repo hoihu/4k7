@@ -3,6 +3,7 @@
  * RejectError with an actionable reason. Transactions are handled by the Kernel.
  */
 import { type Design, type EditOp, type OpResult } from '@4k7/schema';
+import { park, placeAt } from './blocklayout.ts';
 import { addCutout, addGraphic, addHole, addVias, arrange, attach, editGraphic, place, proposePlacement, refineStep, routeStep, setBoard, setFabProfile, setOutline, setPanel, setPlane, setPlaneStyle } from './boardops.ts';
 import { drawPair, drawTrack, drawVia, editCopper, eraseCopper, lockCopper, unlockCopper, type OpContext, routeDrawn, setCopperMode } from './copperops.ts';
 import { boardCopy, nextId, reject } from './doc.ts';
@@ -27,7 +28,7 @@ import { addBoard, assignBoard, boardFor, boardList, boardsNow, commitFocus, foc
  * the parts they name), through its focus (boards.ts).
  */
 export const BOARD_OPS: ReadonlySet<EditOp['op']> = new Set([
-  'set_board', 'set_stackup', 'set_impedance', 'remove_impedance', 'place', 'arrange', 'attach', 'add_test_points', 'propose_placement', 'refine_placement',
+  'set_board', 'set_stackup', 'set_impedance', 'remove_impedance', 'place', 'place_at', 'park', 'arrange', 'attach', 'add_test_points', 'propose_placement', 'refine_placement',
   'route', 'set_copper_mode', 'draw_track', 'draw_pair', 'draw_via', 'edit_copper', 'tune_length', 'erase_copper', 'lock_copper', 'unlock_copper',
   'set_plane', 'set_plane_style', 'add_hole', 'remove_hole', 'add_vias', 'remove_vias', 'add_cutout', 'remove_cutout', 'add_keepout', 'edit_keepout',
   'remove_keepout', 'add_graphic', 'edit_graphic', 'remove_graphic', 'set_outline', 'set_panel',
@@ -209,6 +210,10 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return setFabProfile(d, op);
     case 'place':
       return place(d, op, by);
+    case 'place_at':
+      return placeAt(d, op, by);
+    case 'park':
+      return park(d, op);
     case 'arrange':
       return arrange(d, op, by);
     case 'attach':

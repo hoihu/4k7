@@ -711,7 +711,8 @@ export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user
   // kept relative only to a parent declared with attach, not to the placer's guess: a placed part
   // stays where it was put when another part moves (docs/design/layout.md §12)
   const declared = Object.values(d.ledger).find((k) => k.kind === 'belongs' && k.a === comp.id)?.b;
-  const anchor = !op.lock && declared ? now.parts.find((p) => p.componentId === declared) : undefined;
+  // (nor to a parent not placed yet: it stands beside the board, park, and the part would go with it from there)
+  const anchor = !op.lock && declared ? now.parts.find((p) => p.componentId === declared && !p.parked) : undefined;
   // and the parts placed relative to this one without such a declaration (designs saved
   // earlier kept every placed part relative to its guessed parent) stay where they stand
   for (const k of Object.values(d.ledger)) {

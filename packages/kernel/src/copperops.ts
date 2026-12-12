@@ -14,7 +14,7 @@ import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLa
 import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedOf, routerCopperIds, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
-import { boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
+import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
@@ -962,11 +962,57 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   const area = !!op.rect || !!op.parts?.length;
   if (area && !op.fresh) reject({ code: 'INVALID_OP', message: 'rect and parts say which of the helper\'s copper is taken up and laid again: give fresh: true with them (without fresh the helper routes only what is open, and takes nothing up).' });
   if (area && op.from) reject({ code: 'INVALID_OP', message: 'route from, to is one connection: leave rect and parts out (fresh then lays its whole net again), or give nets with them.' });
-  const only: { nets?: string[]; pairs?: [BoardPad, BoardPad][] } = {};
+  const only: { nets?: string[]; pairs?: [BoardPad, BoardPad][]; drops?: BoardPad[] } = {};
   let what: string;
-  if (op.from) {
+  let blockNets: string[] | undefined;
+  if (op.block) {
+    // one functional block on its own: the connections between its parts and its pads' drops (docs/design/layout-blocks.md)
+    if (op.from || area || op.fresh) reject({ code: 'INVALID_OP', message: 'route block routes what is open inside one block: leave from, to, fresh, rect and parts out (erase_copper parts takes its copper up first).' });
+    const titles = (d.description?.blocks ?? []).map((x) => x.title);
+    const blk = d.description?.blocks.find((x) => x.title === op.block) ?? d.description?.blocks.find((x) => x.title.toLowerCase() === op.block!.toLowerCase());
+    if (!blk) reject({ code: 'REF_UNKNOWN', message: `No block "${op.block}".`, candidates: titles });
+    const mine = new Set(blk!.components);
+    const wanted = op.nets?.map((n) => {
+      const net = findNet(d, n);
+      if (!net) reject({ code: 'NET_UNKNOWN', message: `No net "${n}".`, candidates: Object.values(d.nets).map((x) => x.name) });
+      return net!.id;
+    });
+    const onPlane = new Set(board.planes.map((pl) => pl.netId));
+    const byNet = new Map<string, BoardPad[]>();
+    for (const part of board.parts) {
+      if (!mine.has(part.componentId) || part.parked) continue; // (a part not placed yet has nothing to route to)
+      for (const pad of part.pads) {
+        if (!pad.netId || (wanted && !wanted.includes(pad.netId))) continue;
+        if (!byNet.has(pad.netId)) byNet.set(pad.netId, []);
+        byNet.get(pad.netId)!.push(pad);
+      }
+    }
+    only.pairs = [];
+    only.drops = [];
+    for (const [netId, pads] of byNet) {
+      if (onPlane.has(netId)) {
+        only.drops.push(...pads);
+        continue;
+      }
+      // the shortest tree through the block's pads of the net (pads joined already are skipped by the router)
+      const inTree = [pads[0]!];
+      const rest = pads.slice(1);
+      while (rest.length) {
+        let best: [number, number, number] = [Infinity, 0, 0];
+        inTree.forEach((a, i) => rest.forEach((z, j) => {
+          const v = Math.hypot(a.x - z.x, a.y - z.y);
+          if (v < best[0]) best = [v, i, j];
+        }));
+        only.pairs.push([inTree[best[1]]!, rest[best[2]]!]);
+        inTree.push(rest.splice(best[2], 1)[0]!);
+      }
+    }
+    blockNets = [...byNet.keys()];
+    what = `block ${blk!.title}${op.nets ? `: ${blockNets.map((n) => netName(d, n)).join(', ')}` : ''}`;
+  } else if (op.from) {
     const a = padOf(d, board, op.from!).pad;
     const z = padOf(d, board, op.to!).pad;
+    for (const [pin, pad] of [[op.from!, a], [op.to!, z]] as const) if (board.parts.find((q) => q.pads.includes(pad))?.parked) reject({ code: 'BOARD_INVALID', message: `${pin}'s part is not placed yet (parked beside the board): place it first.` });
     if (!a.netId || a.netId !== z.netId) reject({ code: 'NET_MISMATCH', message: `${op.from} and ${op.to} are not on one net.` });
     only.pairs = [[a, z]];
     what = `${op.from} → ${op.to}`;
@@ -980,7 +1026,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
       : [...new Set(board.parts.flatMap((p) => p.pads.flatMap((q) => (q.netId ? [q.netId] : []))))];
     what = op.nets ? only.nets.map((n) => netName(d, n)).join(', ') : 'every open connection';
   }
-  let scoped = only.nets ?? [only.pairs![0]![0].netId!];
+  let scoped = blockNets ?? only.nets ?? [only.pairs![0]![0].netId!];
   const hooks = ctx.helper;
   let res = hooks?.results?.[ctx.index];
   // a fresh run the user stopped changes nothing (its best pass so far is no better than the copper it would take up)
@@ -1064,17 +1110,21 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     // (the route ops of one transaction share the time: an agent's call must come back)
     const budgetMs = Math.max(1000, Math.min(HELPER_BUDGET_MS, (ctx.deadline ?? Infinity) - Date.now()));
     const input = boardRouteInput(d, board, { budgetMs });
+    // (parts not placed yet stand beside the board: nothing is routed to them, and they are in no one's way)
+    input.parts = input.parts.filter((p) => !p.parked);
     input.drawn = { ...input.drawn!, only };
     if (Object.keys(forCurrent).length) input.netWidths = { ...input.netWidths, ...forCurrent };
     if (op.width_mm) input.netWidths = { ...input.netWidths, ...Object.fromEntries(scoped.map((n) => [n, op.width_mm!])) };
     // what the router laid: not the drawn copper (it has ids), nor the stubs and vias of add_vias groups
     const given = new Set<object>([...(input.vias?.stubs ?? []), ...(input.vias?.fixed ?? [])]);
     const inScope = new Set(scoped);
+    // a block on its own: only what is open between its own pads
+    const blockPads = blockNets ? new Set([...(only.pairs ?? []).flat(), ...(only.drops ?? [])]) : null;
     const label = (p: BoardPad) => `${board.parts.find((q) => q.pads.includes(p))?.refdes ?? '?'}.${p.number}`;
     const helperResult = (r: RouteResult): RouteHelperResult => ({
       tracks: r.tracks.filter((t) => !(t as { id?: string }).id && !given.has(t)).map((t) => ({ ...t, pts: t.pts.map(r3) })),
       vias: r.vias.filter((v) => !(v as { id?: string }).id && !v.group && !given.has(v)).map((v) => ({ ...v, x: r3(v.x), y: r3(v.y) })),
-      open: r.failed.filter((f) => inScope.has(f.netId)).map((f) => ({ netId: f.netId, from: label(f.a), to: label(f.b), ...(f.blockedBy?.length ? { blockedBy: f.blockedBy } : {}), ...(f.enclosed ? { enclosed: true } : {}) })),
+      open: r.failed.filter((f) => inScope.has(f.netId) && (!blockPads || (blockPads.has(f.a) && blockPads.has(f.b)))).map((f) => ({ netId: f.netId, from: label(f.a), to: label(f.b), ...(f.blockedBy?.length ? { blockedBy: f.blockedBy } : {}), ...(f.enclosed ? { enclosed: true } : {}) })),
       passes: r.passes,
       ...(r.timedOut ? { timedOut: true } : {}),
       ...(r.lines?.length ? { lines: r.lines } : {}),
@@ -1103,6 +1153,11 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   }
   d.board = b;
   const open = res.open;
+  // what waits for a part not placed yet (park) is no failure of the helper's
+  const inScopeNets = new Set(scoped);
+  const blockParts = op.block ? new Set((d.description?.blocks.find((x) => x.title === op.block) ?? d.description?.blocks.find((x) => x.title.toLowerCase() === op.block!.toLowerCase()))?.components ?? []) : null;
+  const waiting = board.parts.filter((p) => p.parked && (blockParts ? blockParts.has(p.componentId) : p.pads.some((q) => q.netId && inScopeNets.has(q.netId)))).map((p) => p.refdes).sort(natCmp);
+  const waitText = waiting.length ? `; not routed to ${waiting.length} part${waiting.length === 1 ? '' : 's'} not placed yet (${waiting.slice(0, 8).join(', ')}${waiting.length > 8 ? ', …' : ''})` : '';
   const openText = open.length
     ? `; ${open.length} still open: ${open.slice(0, 8).map((f) => `${netName(d, f.netId)} ${f.from} → ${f.to}${f.blockedBy?.length ? ` (in the way: ${f.blockedBy.map((n) => netName(d, n)).join(', ')})` : f.enclosed ? ' (closed off)' : ''}`).join('; ')}${open.length > 8 ? '; …' : ''}`
     : '';
@@ -1119,7 +1174,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     effect:
       `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
       (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
-      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
+      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
     ids: ['board', ...ids],
   }, open.length);
 }
@@ -1179,6 +1234,9 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   set_board: 'follow',
   set_fab_profile: 'follow',
   place: 'follow',
+  place_at: 'follow',
+  // (the tracks on a parked part's pads are erased, nothing follows it off the board)
+  park: null,
   arrange: 'follow',
   attach: 'follow',
   add_test_points: 'follow',

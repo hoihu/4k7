@@ -126,11 +126,12 @@ export interface RouteInput {
    * Drawn copper (the agent's own, BoardSettings.drawn): there from the start exactly as it lies,
    * never ripped up nor checked here (the DRC judges it). With it the router lays copper only for
    * `only`: the open connections of those nets (their pads' drops to a plane too), or those pairs
-   * of pads; without `only`, nothing (it just fills the pours and says what is connected). Open
+   * of pads, and with `drops` the way down to their planes of those pads alone (a block routed on
+   * its own, docs/design/layout-blocks.md); without `only`, nothing (it just fills the pours and says what is connected). Open
    * connections are then counted between the pieces of copper each net is in, whatever the
    * connections the drawn copper made.
    */
-  drawn?: { tracks: Track[]; vias: Via[]; only?: { nets?: string[]; pairs?: [BoardPad, BoardPad][] } };
+  drawn?: { tracks: Track[]; vias: Via[]; only?: { nets?: string[]; pairs?: [BoardPad, BoardPad][]; drops?: BoardPad[] } };
   /**
    * Connections the agent laid with draw_track (BoardSettings.laid), laid before anything else in
    * every pass: pad `from` to pad `to` (indices into all parts' pads in order) through `points`, at
@@ -1151,7 +1152,7 @@ function routeOnce(
    * sites are reserved now (see reserveDrops).
    */
   // (drawn copper: only the nets asked for drop onto their planes; the others' drops are drawn)
-  const mayDrop = (pl: Plane) => !input.drawn || !!input.drawn.only?.nets?.includes(pl.netId);
+  const mayDrop = (pl: Plane) => !input.drawn || !!input.drawn.only?.nets?.includes(pl.netId) || !!input.drawn.only?.drops?.some((p) => p.netId === pl.netId);
   dropOnto(planes.filter((pl) => !OUTER.has(pl.layer) && mayDrop(pl)));
   // pours of nets without an inner plane (GND on B.Cu of a 2-layer board); a local pour (an area
   // on an outer layer) only joins what reaches it, as an area plane does

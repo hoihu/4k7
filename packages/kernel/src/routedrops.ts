@@ -43,6 +43,10 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
     return input.powerNets.has(netId) && takes(rules.powerTrack) ? 1 : 0;
   };
   const groupPads = (root: number) => pads.flatMap((_, idx) => (find(idx) === root ? [idx] : []));
+  // drawn copper, a block routed on its own: only these pads drop (a net asked for whole drops all of its pads)
+  const dropPads = input.drawn?.only?.drops ? new Set(input.drawn.only.drops) : null;
+  const wholeNets = new Set(input.drawn?.only?.nets ?? []);
+  const mayDropPad = (netId: string, idx: number) => !dropPads || wholeNets.has(netId) || dropPads.has(pads[idx]!);
   /*
    * Drop sites for outer pours, reserved before the signals: every SMD pad of the pour's net off
    * the pour layer gets the nearest via site with a short stub (on its own layer, within
@@ -59,7 +63,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       const viaFree = viaFreeFor(pnet);
       const rr = rules.viaPad / 2 + margin + rules.clearance;
       pads.forEach((p, idx) => {
-        if (padNet[idx] !== pnet || p.drill || p.layers.includes(pl.layer) || now() > clock.until) return;
+        if (padNet[idx] !== pnet || p.drill || p.layers.includes(pl.layer) || now() > clock.until || !mayDropPad(pl.netId, idx)) return;
         // its copper already reaches the pour's layer (a kept drop, thermal vias)
         if (groupCells.get(find(idx))!.some((st) => Math.floor(st / N) === l)) return;
         const siteAt = (k: number) => {
@@ -120,7 +124,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       return true;
     };
     // (an area plane: only the groups with a pad inside the area; the others are joined by tracks)
-    const roots = [...new Set(pads.map((_, idx) => find(idx)).filter((r) => padNet[r] === rg.pnet))].filter((r) => !pl.area || pads.some((p, idx) => find(idx) === r && inArea(pl, p)));
+    const roots = [...new Set(pads.map((_, idx) => find(idx)).filter((r) => padNet[r] === rg.pnet))].filter((r) => !pl.area || pads.some((p, idx) => find(idx) === r && inArea(pl, p))).filter((r) => groupPads(r).some((idx) => mayDropPad(pl.netId, idx)));
     // copper of the drops so far → the via it leads down to: a later drop may simply join it
     const dropCopper = new Map<number, { x: number; y: number }>();
     /*

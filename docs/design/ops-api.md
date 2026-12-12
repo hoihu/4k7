@@ -35,6 +35,7 @@ transaction; query ops in the QueryOp union, read-only). The field-level docs li
 - `get_fab_profiles`: the built-in manufacturer profiles and the one this board uses. On several boards it takes *board*: the named board's profile and layers, or, with none named, every board's (*boards*), the presets once.
 - `get_schematic`: the schematic drawing: pages, blocks, where each symbol and net label stands.
 - `get_copper`: drawn tracks and vias with their ids, optionally by net or area; on the router's copper the same list read-only (capped at 100 of each), by the ids taking it over (`set_copper_mode drawn keep: true`) would give.
+- `get_block`: one functional block on the board, for placing and routing it: its text, its parts with every pad (net and position), its nets (inside, leaving and to where, on a plane), each net's copper against the straight distance, what is open, other blocks' parts in its area, the findings at its parts; without *block*, every block with its box and what is open ([layout-blocks](layout-blocks.md), a spike).
 - `get_board`: board outline, part positions, routing stats and DRC results; on a design of several boards, every board's, or the one named with its board argument (as `get_copper`, `get_current_map`, `try_placements` and `suggest_moves` take it). With *project* it reads another stored project's board as stored instead (§7). The open DRC findings come first in the answer, errors first, at most 20 of them; when there are more, *drc_found* counts them all by code (with the nets, or net pairs, and the parts each code names most) and says how many are not listed. The *drc* parameter pages them (*offset*, *limit* up to 200) and narrows them to one *code*, *net* or *ref* (a part, track or via), so every finding can be read however many there are; with several boards and none named, it applies to each board's list. *brief: true* leaves out the parts, planes, stack-up and the rest: the findings, the routing and the placement measures only, for the check after an edit.
 - `get_current_map`: the routed copper against each net's current: per net ok, unverified or unknown (and, with loads stated, the drop to the furthest load against 3 % of the rail), and the tracks and vias that do not carry it, worst first, with their fixes (see [layout](layout.md) §14).
 - `get_power_tree`: what feeds what: per power rail its source, the series parts it is fed through, the rails it feeds, its loads, current budget and a linear regulator's dissipation (shape in §6).
@@ -43,7 +44,7 @@ transaction; query ops in the QueryOp union, read-only). The field-level docs li
 - `suggest_moves`: small-part moves (turn, swap, shift) that close open connections, without applying them; and, under *swaps*, the pin and gate swaps the part cards declare that make the ratsnest shorter or cross less, each with its `swap_pins` op, the crossings and ratsnest mm before and after, and `schematic_change: true` (`layout.md` §10).
 - `list_blocks`: the functional blocks of another stored project, to reuse one: parts, internal and boundary nets (shape in §7).
 - `get_enclosure`: the enclosure brief, script, board API and last render report; on a large design an overview, with each part read on its own (part) and a long one in line ranges (lines) (`enclosure.md` §3).
-- `get_guide`: an agent guide (schematic, cost, mechanics, high_speed, boards, firmware, review_schematic and review_datasheet: the reviewers' tasks, [review-schematic](review-schematic.md), [review-datasheet](review-datasheet.md)).
+- `get_guide`: an agent guide (schematic, cost, mechanics, high_speed, boards, firmware, layout_blocks: a board laid out block by block, [layout-blocks](layout-blocks.md), review_schematic and review_datasheet: the reviewers' tasks, [review-schematic](review-schematic.md), [review-datasheet](review-datasheet.md)).
 
 ### Library
 
@@ -138,6 +139,8 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 ### Placement
 
 - `place`: put a component at a position, rotation and side on the board, optionally locked. On drawn copper the copper by the part follows it, and what the route helper laid and the move broke is laid again (*reroute: false* leaves it; layout.md §9).
+- `place_at`: place a part by a pad instead of by coordinates: one of its pads facing the pad named, a gap away in a direction, the two in line, turned so the rest of it points away (layout-blocks.md).
+- `park`: drawn copper only. Takes parts off the board into rows below the outline (a block's parts together): every part not locked and not placed by the user, or the parts named in *refs*. Their placement choices are dropped, the drawn tracks on their pads and the vias at them erased. A parked part is not placed (`DRC.NOT_PLACED`, an error, lists them) and comes onto the board when it is placed. The start of a layout by blocks (layout-blocks.md, layout.md §18).
 - `arrange`: place parts on a ring, grid or line in one op, each as `place` places it (a ring's turns rounded to quarter turns).
 - `attach`: say which part a small part belongs with on the board.
 - `add_test_points`: a test point pad on each named net (or every supply rail), at the part that drives it, labelled TP_<net>.
@@ -147,6 +150,7 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 ### Copper
 
 - `route`: router copper for the board as placed; *fresh* drops the router's copper kept from before and routes the whole board (or the *nets* given) again, laid and locked copper staying (layout.md §5.5). On drawn copper it is the route helper: the open connections of the nets given (or one connection, or every open one), laid as drawn copper; *fresh* takes the helper's own copper of those nets up first, with *rect* or *parts* only its copper in that area or at those parts (layout.md §9).
+  With *block* (drawn copper) it routes one functional block on its own: the open connections between its parts and its pads' drops onto their planes, nothing that leaves it (layout-blocks.md).
 - `set_copper_mode`: who lays the copper: the router, or you (drawn mode).
 - `draw_track`: draw one track of one net on one layer; with router copper, lay one connection pad to pad through given points, laid first on every route, at its width all along (necked only into a smaller end pad), straight between points on one line, meeting another connection of its net at a shared point in a T; `exact: true` lays it exactly as given (layout.md §5.8.1).
 - `draw_pair`: draw a differential pair along a centre line.
@@ -187,7 +191,8 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 ## 3. Transactions and results
 
 A `Transaction` (`packages/schema/src/ops.ts`) is a one-line `summary`, a list of edit `ops`, and
-`dry_run`; it applies all or nothing:
+`dry_run`; it applies all or nothing. An optional `stage` says what the agent is working on, for the
+user watching the Layout view (layout-blocks.md); the kernel ignores it:
 
 ```jsonc
 {

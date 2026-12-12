@@ -84,6 +84,7 @@ import { canonicalJson, migrate } from './canonical.ts';
 import { MIN_FREE, circuitSignature, guardOp, measure, positions, resolveScope, ripple, widenScope, type ResolvedScope } from './scope.ts';
 import { schematicChecks } from './schcheck.ts';
 import { tryPlacements } from './trial.ts';
+import { blockView } from './blocklayout.ts';
 import { suggestMoves } from './suggest.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
@@ -757,7 +758,7 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_copper' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
     const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles';
     if (onBoard) {
@@ -1067,6 +1068,11 @@ export class Kernel {
       }
       case 'get_board':
         return this.boardAnswer(all, bid, q.drc, q.brief);
+      case 'get_block': {
+        // the board as get_board reads it: drawn copper as it is, else the routing kept for this placement
+        const routed = d.board?.drawn ? this.board({}, bid) : (this.viewOfBoard(all, bid) ?? this.routedNow(all, bid));
+        return blockView(d, routed ?? this.boardPlacement(bid), q);
+      }
       case 'try_placements':
         return tryPlacements(d, this.analyse(all).view, q.candidates, !!q.route, this.viewOfBoard(all, bid), q.explore !== false);
       case 'suggest_moves':

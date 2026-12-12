@@ -1007,6 +1007,8 @@ export interface BoardPart {
   topImage?: { src: string; rot: 0 | 90 | 180 | 270 };
   /** Locked (a hard position constraint); the placer does not move it. */
   locked: boolean;
+  /** Taken off the board (park): it stands beside the outline until it is placed (DRC.NOT_PLACED). See docs/design/layout.md §18. */
+  parked?: true;
   /** Placed where someone put it (a soft position constraint), relative to this part if set. */
   intent?: { anchor?: string };
   /** Who placed or locked it: the user (a drag, the lock button, their words) or the agent on its own. */
