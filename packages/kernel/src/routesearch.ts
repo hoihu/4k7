@@ -131,6 +131,8 @@ export function passSearch(grid: PassGrid) {
   const search = (net: number, k: number, starts: number[], isGoal: (s: number) => boolean, target: { x: number; y: number } | { x0: number; y0: number; x1: number; y1: number }, accept?: (s: number) => boolean, corr = 0, floodFirst = false, within = Infinity, steady?: { style: Style; oneLayer: boolean }): number[] | null => {
     // no new search once the time is up (its reachability flood alone can take a while)
     if (now() > clock.until) return null;
+    // (a width class without clearance maps finds no way: the caller falls back as for any other)
+    if (!maps[k]?.length) return null;
     const free = freeNeck(net, k);
     const hist = steady ? (noHistory ??= new Float32Array(S)) : history;
     const sty = steady ? steady.style : style;

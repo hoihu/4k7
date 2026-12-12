@@ -183,7 +183,9 @@ pours last). What changed:
   to the plane; only where no such track fits does it drop (`passDrops`). Before, a buck's inductor
   1.5 mm from the F.Cu pour of its output caps dropped to the In2.Cu plane through one via, and its
   3 A ran through that via and the thin plane. A pad with only other pads of its net near it, and no
-  pour, still drops as before.
+  pour, still drops as before. The same holds when the route helper is asked only for drops (`route
+  block` of a block whose nets all lie on planes, such as an LDO's): such a call searches with every
+  width class too (issue #402, where it threw instead).
 - **No tracks between vias on the plane** (2026-12-11, issue #385). An outer pour of a net that also
   has a full inner plane (GND on In1.Cu and on B.Cu) lays its drops only for the groups that do not
   reach that plane (`onPlane` in `dropOnto`). Before, a pad whose drop via stood in a part of the pour
