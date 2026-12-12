@@ -203,6 +203,12 @@ function refsIn(d: Design, op: unknown): Component[] {
     const c = d.components[head] ?? cs.find((x) => x.refdes === head) ?? (anyCase ? cs.find((x) => x.refdes.toUpperCase() === head.toUpperCase()) : undefined);
     if (c) out.push(c);
   }
+  // a functional block (get_block, route block) names its parts
+  const title = (op as { block?: unknown } | null)?.block;
+  if (typeof title === 'string') {
+    const blk = d.description?.blocks.find((b) => b.title === title) ?? d.description?.blocks.find((b) => b.title.toLowerCase() === title.toLowerCase());
+    for (const id of blk?.components ?? []) if (d.components[id]) out.push(d.components[id]!);
+  }
   return out;
 }
 

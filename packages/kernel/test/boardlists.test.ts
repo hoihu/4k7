@@ -38,7 +38,7 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 ];
 
 /** The query ops Kernel.query reads on one board (its `onBoard` test). */
-const BOARD_QUERIES = ['get_board', 'get_copper', 'get_current_map', 'get_fab_profiles', 'suggest_moves', 'try_placements'];
+const BOARD_QUERIES = ['get_block', 'get_board', 'get_copper', 'get_current_map', 'get_fab_profiles', 'suggest_moves', 'try_placements'];
 
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather
@@ -52,6 +52,7 @@ const EVERY_BOARD_WHEN_UNNAMED = ['get_board', 'get_fab_profiles'];
  * name nothing that settles the board (X9 is no part), so without board they must be refused.
  */
 const QUERY_ARGS: Record<string, Record<string, unknown>> = {
+  get_block: {},
   get_board: {},
   get_copper: {},
   get_current_map: {},
@@ -62,6 +63,7 @@ const QUERY_ARGS: Record<string, Record<string, unknown>> = {
 
 /** Arguments that name something only on the second board (LED board), from which the board is inferred. */
 const ON_SECOND_BOARD: Record<string, Record<string, unknown>> = {
+  get_block: { block: 'LED' },
   get_board: { drc: { ref: 'R4' } },
   get_copper: { nets: ['LED_A'] },
   get_current_map: { nets: ['LED_A'] },
@@ -129,6 +131,8 @@ describe('the per-board op lists agree', () => {
     const k = twoBoards();
     // copper on the second board only, so its answers differ from the first board's
     expect(k.transact({ summary: 'route', ops: [{ op: 'route', board: 'LED board' }] }).status).toBe('ok');
+    // (get_block names a functional block: one whose parts are all on the LED board)
+    expect(k.transact({ summary: 'blocks', ops: [{ op: 'describe', blocks: [{ title: 'LED', refs: ['J3', 'R4', 'D2'] }] }] }).status).toBe('ok');
     for (const op of withBoardRef(QueryOp)) {
       const args = ON_SECOND_BOARD[op];
       expect(args, `add arguments of ${op} naming something on the LED board to ON_SECOND_BOARD`).toBeDefined();

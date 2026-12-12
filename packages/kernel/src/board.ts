@@ -61,6 +61,15 @@ export function placedOf(d: Design): BoardView {
   });
 }
 
+/** What a parked part alone leaves in the checks is dropped: it is not placed, which DRC.NOT_PLACED says once. */
+const OF_PARKED = new Set(['DRC.NOT_PLACED', 'DRC.UNROUTED', 'DRC.ROUTING_INCOMPLETE']);
+function placedOnly(parts: BoardPart[], diags: Diagnostic[]): Diagnostic[] {
+  const parked = new Set(parts.filter((p) => p.parked).map((p) => p.refdes));
+  if (!parked.size) return diags;
+  const of = (e: string) => parked.has(e) || (e.includes('.') && parked.has(e.slice(0, e.lastIndexOf('.'))));
+  return diags.filter((x) => OF_PARKED.has(x.code) || !x.entities.length || !x.entities.every(of));
+}
+
 export function placeBoard(d: Design, sch: SchematicView): BoardView {
   const { settings, rules, layers, missing, items, declared, springs, parent, userSize, shape, satellites, w, h, cutouts, cornerR, holeParts } = placeParts(d, sch);
   /* ---- result ---- */
@@ -79,13 +88,30 @@ export function placeBoard(d: Design, sch: SchematicView): BoardView {
     }),
     ...holeParts,
   ];
-  // keep-outs where they stand now (those attached to a part follow it; one whose part is gone is inert)
+  // taken off the board (park): the courtyard wholly beside the outline's box. Not placed yet, so not checked as placed (see docs/design/layout.md §18)
+  for (const p of parts) {
+    const c = p.courtyard;
+    if (!p.componentId.startsWith('hole:') && (c.x >= w || c.y >= h || c.x + c.w <= 0 || c.y + c.h <= 0)) p.parked = true;
+  }
+  // keep-outs where they stand now (those attached to a part follow it; one whose part is gone, or not placed yet, is inert)
   const boardKeepouts = (settings.keepouts ?? []).flatMap((k) => {
     const host = k.part ? parts.find((p) => p.componentId === k.part) : undefined;
-    return k.part && !host ? [] : [placeKeepout(k, layers, host)];
+    return k.part && (!host || host.parked) ? [] : [placeKeepout(k, layers, host)];
   });
-  const diagnostics = placementChecks(parts, w, h, rules.edgeClearance, { outline: { w, h }, cornerRadius: cornerR, shape }, boardCutouts);
-  diagnostics.push(...roomChecks(d, parts), ...nearChecks(d, parts));
+  const placed = parts.filter((p) => !p.parked);
+  const diagnostics = placementChecks(placed, w, h, rules.edgeClearance, { outline: { w, h }, cornerRadius: cornerR, shape }, boardCutouts);
+  diagnostics.push(...roomChecks(d, placed), ...nearChecks(d, placed));
+  if (placed.length < parts.length) {
+    const off = parts.filter((p) => p.parked).map((p) => p.refdes).sort(natCmp);
+    diagnostics.push({
+      code: 'DRC.NOT_PLACED',
+      severity: 'error',
+      message: `${off.length} part${off.length === 1 ? ' is' : 's are'} not on the board yet (parked beside it): ${off.slice(0, 20).join(', ')}${off.length > 20 ? ` and ${off.length - 20} more` : ''}. Place ${off.length === 1 ? 'it' : 'each'} (place, place_at).`,
+      at: { x: w / 2, y: h },
+      entities: off,
+      ...(d.focus ? { board: d.focus.name } : {}),
+    });
+  }
   // silkscreen graphics: wholly on the board (the real outline, not its box), and clear of parts?
   const outlineOf = { outline: { w, h }, cornerRadius: cornerR, shape };
   const outlineKey = JSON.stringify([w, h, cornerR, shape, boardCutouts]);
@@ -197,6 +223,7 @@ export function placeBoard(d: Design, sch: SchematicView): BoardView {
   }
   // (pads that touch: a short, from the placement on, routed or not)
   view.diagnostics.push(...fabPlacementDrc(view, boardName(d), !!d.focus), ...viaRuleDrc(view, boardName(d), !!d.focus), ...keepoutDrc(view), ...padShorts(view));
+  view.diagnostics = placedOnly(view.parts, view.diagnostics);
   applyWaivers(d, view.diagnostics);
   return view;
 }
@@ -481,8 +508,9 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
       entities: [],
     });
   }
-  applyWaivers(d, diags);
-  return { ...routed, diagnostics: diags };
+  const onBoard = placedOnly(routed.parts, diags);
+  applyWaivers(d, onBoard);
+  return { ...routed, diagnostics: onBoard };
 }
 
 /**
@@ -999,8 +1027,8 @@ export function planVias(groups: ViaGroup[], parts: BoardPart[], w: number, h: n
     if (g.kind === 'pad') {
       const part = parts.find((p) => p.componentId === g.pad?.componentId);
       const pad = part?.pads.filter((p) => p.number === g.pad?.number).sort((a, b) => b.w * b.h - a.w * a.h)[0];
-      if (!part || !pad) {
-        entry(0, part ? `${part.refdes} has no pad ${g.pad?.number} any more` : 'its part is not on the board');
+      if (!part || !pad || part.parked) {
+        entry(0, part?.parked ? `${part.refdes} is not placed yet` : part ? `${part.refdes} has no pad ${g.pad?.number} any more` : 'its part is not on the board');
         continue;
       }
       if (pad.netId !== g.netId) {

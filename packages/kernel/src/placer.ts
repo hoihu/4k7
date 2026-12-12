@@ -1131,6 +1131,10 @@ export function placeParts(d: Design, sch: SchematicView) {
   } else {
     /* ---- from the stored placement: only what changed moves ---- */
     const before = new Map<Item, { x: number; y: number; rot: number }>();
+    const offBoard = (it: Item, at: { x: number; y: number }) => {
+      const e = extent(it);
+      return at.x - e.w / 2 >= frame.outline.w || at.y - e.h / 2 >= frame.outline.h || at.x + e.w / 2 <= 0 || at.y + e.h / 2 <= 0;
+    };
     for (const it of items) {
       const p = stored.parts[it.comp.id];
       if (!p) continue;
@@ -1150,6 +1154,8 @@ export function placeParts(d: Design, sch: SchematicView) {
       const was = before.get(it);
       const paWas = pa && before.get(pa);
       if (!pa || !was || !paWas || it.fixed || it.intent) continue;
+      // (a part taken off the board waits there for its own placement, and nothing follows a part that comes back onto it: park)
+      if (offBoard(it, was) || offBoard(pa, paWas)) continue;
       const moved = pa.x !== paWas.x || pa.y !== paWas.y || pa.rot !== paWas.rot || followers.includes(pa);
       if (!moved) continue;
       const dr = (((pa.rot - paWas.rot) % 360) + 360) % 360;

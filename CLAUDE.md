@@ -66,7 +66,7 @@ Start with `docs/ARCHITECTURE.md` (overview, package table, roadmap).
 | `ai-loop.md` | Agent loop, hints, BYO AI, MCP (`packages/agent`, `tools/server`) |
 | `part-ingest.md` | Datasheet PDF to verified part (`packages/parts`) |
 | `schematic-drawing.md`, `schematic-rules.md`, `schematic.md` | Schematic drawing, notes/checks (`packages/schema/src/rules.ts`), and the agent guide (`get_guide schematic`) |
-| `layout.md`, `zoom-optimize.md`, `panel.md` | Placement/routing (`packages/kernel`), zoom & optimize, fabrication panels |
+| `layout.md`, `layout-blocks.md`, `zoom-optimize.md`, `panel.md` | Placement/routing (`packages/kernel`), a board laid out block by block (agent guide `get_guide layout_blocks`), zoom & optimize, fabrication panels |
 | `multi-board.md`, `boards.md` | Designs of several boards: board focus, per-board ops and outputs, mates (`packages/kernel/src/boards.ts`, `mates.ts`, `assembly.ts`); agent guide `get_guide boards` |
 | `impedance.md`, `high-speed.md` | Controlled-impedance lines; agent guide `get_guide high_speed` |
 | `fab-rules.md`, `fab-check.md`, `assembly.md` | Manufacturer limits; production files read back and checked (`packages/fab`); polarity marks, pick-and-place |
@@ -81,7 +81,7 @@ built code. `docs/MARKET_REVIEW.md` is a source of the roadmap; the table at its
 `docs/design/spec.md` (A1, A2), `scorecard.md` (Q1) and `kicad-export.md` (X1, X2) are the designs of the first
 packages: build from them, and correct them in the same PR where the code has to differ.
 
-Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `boards.md`, `firmware.md`) are text the agent itself reads: write them to the agent.
+Several docs (`schematic.md`, `high-speed.md`, `cost.md`, `mechanics.md`, `boards.md`, `firmware.md`, `layout-blocks.md`) are text the agent itself reads: write them to the agent.
 
 ## Conventions
 

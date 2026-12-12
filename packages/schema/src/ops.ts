@@ -733,6 +733,25 @@ export const PlaceOp = z.object({
   reroute: z.boolean().optional().describe('Drawn copper only. Left out (the default): what the route helper laid (or was taken over from the router) and this move leaves shorted, too close to other copper or stretched out of shape is taken up and laid again by the helper, round your own copper (which only follows the part and is reported). The effect says what was laid again and what stays open. false: all copper stays as the move left it, for you to fix'),
 });
 
+export const PlaceAtOp = z.object({
+  op: z.literal('place_at'),
+  board: boardRef,
+  ref: componentRef.describe('The part to place, e.g. a decoupling cap, a series resistor, a crystal\'s load cap'),
+  at: pinRef.describe('The pad it stands by, e.g. "U5.44" (the pin it serves) or "C3.2" (the next part of a chain)'),
+  pad: z.string().min(1).optional().describe('Which pad of ref faces that pad (number or pin name). Default: its pad on the same net; needed when it has none or several'),
+  gap_mm: z.number().min(0).max(20).optional().describe('Copper edge to copper edge between the two pads. Left out: as close as the two parts\' courtyards allow (touching), at least 0.2 mm'),
+  dir: z.enum(['out', 'left', 'right', 'up', 'down']).optional().describe('Where ref stands, seen from the pad it stands by. out (default): away from the centre of that pad\'s part, on the side the pad is on (a pad on an IC\'s left edge: to the left). left, right, up, down: on the board as you see it (up is towards y = 0)'),
+  along_mm: z.number().min(-20).max(20).optional().describe('Shift sideways from the line through the two pads: positive is to the right (dir up or down) or down (dir left or right, out), mm. For a part that cannot stand straight in front of its pin (a neighbour is there)'),
+  rot: rot90.optional().describe('Its rotation; left out, it is turned so that the pad named is its nearest to the pad it stands by and the rest of it points away (a two-pin part in line with the connection)'),
+  side: PlaceOp.shape.side,
+}).describe('Place a part by a pad instead of by coordinates: ref stands with one of its pads facing the pad `at`, `gap_mm` away, in direction `dir`, the two pads in line. The kernel works out the centre and the turn and places it as place does (the effect gives the coordinates and what it now overlaps, if anything). For the small parts of a block: the cap at its supply pin, the series resistor at the pin it comes from, the next part of a chain at the last one\'s free pad. Move it further with place.');
+
+export const ParkOp = z.object({
+  op: z.literal('park'),
+  board: boardRef,
+  refs: z.array(componentRef).min(1).optional().describe('Only these parts, to take one block off again and place it afresh. Left out (the start of a new layout): every part that is not locked'),
+}).describe('Drawn copper only. Take parts off the board: they stand in rows beside it (below the outline, a block\'s parts together), where nothing is in the way of the parts you place, and each comes onto the board when you place it (place, place_at, arrange). Without `refs` it starts a new layout: every part that is not locked goes, whoever placed it and however good its place looks, and all drawn copper is erased; only a locked part stays (lock what must stay first: place with lock). With `refs` only those parts go, with their placement choices, the drawn tracks that end on their pads and the vias at them. A parked part counts as not placed: DRC.NOT_PLACED (an error) lists them until every part is on the board. See get_guide topic "layout_blocks".');
+
 const arrangeAt = (what: string) => z.object({ x_mm: z.number(), y_mm: z.number() }).describe(`${what}, mm on the board from its top-left corner`);
 const arrangeRot = rot90.optional().describe('Clockwise rotation of every part (omit it to keep each one\'s)');
 
@@ -904,6 +923,7 @@ export const RouteOp = z.object({
   width_mm: z.number().positive().optional().describe('Drawn copper only: the width of the tracks laid (default: the net\'s width, power width for supplies where the pads take it, else the signal width)'),
   fresh: z.boolean().optional().describe('Router copper: drop the router\'s copper kept from the routing before (get_board routing.incremental) and route the whole board again from scratch, or with nets only those nets (the rest kept); locked copper (lock_copper) and the connections you laid (draw_track) stay as they are. Drawn copper: first take up the copper the helper laid before, or that was taken over from the router, of these nets (nothing given: all of it), then lay them again round your own copper, which never moves. For when the helper\'s copper is in the way (an open connection names the nets in the way) or should adapt to what you redrew. With rect or parts only the helper\'s copper there is taken up, not the whole net\'s'),
   rect: rectMm.optional().describe('Drawn copper, with fresh: take up only the helper\'s copper that runs through this rectangle (top-left corner and size, mm), with what that leaves hanging (each connection back to its next pad or junction), and lay those connections again; the rest of the net stays as it lies. With nets: only of those nets'),
+  block: z.string().min(1).optional().describe('Drawn copper: route only inside this functional block (its title as in the description): the open connections with both ends on its parts, and the drops of its pads onto their planes; with nets, only those nets of it. What leaves the block stays open until you route it (nets, or from/to)'),
   parts: z.array(componentRef).min(1).optional().describe('Drawn copper, with fresh: take up only the helper\'s copper at these parts (the tracks ending on their pads and the vias by them, each connection back to its next pad or junction) and lay those connections again; the rest of the net stays as it lies. With nets: only of those nets'),
 }).describe('Router copper: route the board as it is placed now (once the main parts are settled; the small parts may still change, and routing again after a small change takes seconds: suggest_moves), aiming at every connection: passes are repeated, pushing the nets in the way of open connections aside, which can take a minute on a big board (the user watches it fill in). get_board then lists any open connection with what blocks it and the parts near it. A later placement change shows the routing as out of date until route runs again. Drawn copper (set_copper_mode drawn): a helper that finds paths for the open connections you name (nets, or from/to; nothing given: every open one) round the copper already drawn, which it never moves; what it lays becomes drawn copper like your own (ids in the effect), so edit or erase it as you like. Connections it finds no way for stay open and are listed. A net of up to four pads with max_current and no width of its own (set_net track_mm) is laid at the width that current needs, narrowed only in a short neck into a pad too small for it; a rail with more pads keeps the power width unless you set one. Loose pieces of the helper\'s own copper on the nets it routes (a stub left by an erase) are taken up first. Many connections can take up to half a minute; the user watches it fill in and may stop it (what it found by then is kept, the effect says so).');
 
@@ -1184,6 +1204,8 @@ export const EditOp = z.discriminatedUnion('op', [
   PlaceBlockOp,
   ProposePlacementOp,
   RefinePlacementOp,
+  PlaceAtOp,
+  ParkOp,
   RouteOp,
   SetCopperModeOp,
   DrawTrackOp,
@@ -1227,13 +1249,14 @@ export const Transaction = z.object({
   summary: z.string().min(1).describe('One line describing the intent of this change'),
   ops: z.array(EditOp).min(1),
   dry_run: z.boolean().optional().describe('Validate and report diff + diagnostics without applying'),
+  stage: z.string().trim().min(2).max(90).optional().describe('On a longer job (a board laid out block by block): what you are working on now, in a few words, shown to the user over the Layout view while you work, e.g. "Floor plan", "Planes", "RP2040 controller: placing", "RP2040 controller: copper", "Final checks". Name the block by its title: the view then frames it. Give it whenever it changes; it stays until the next one'),
 });
 export type Transaction = z.infer<typeof Transaction>;
 
 /* ------------------------------- query ops -------------------------------- */
 
 /** The get_guide topics: each is the agent guide in docs/design/<topic, _ as ->.md. */
-export const GuideTopic = z.enum(['mechanics', 'cost', 'high_speed', 'schematic', 'boards', 'firmware', 'review_schematic', 'review_datasheet']);
+export const GuideTopic = z.enum(['mechanics', 'cost', 'high_speed', 'schematic', 'boards', 'firmware', 'layout_blocks', 'review_schematic', 'review_datasheet']);
 export type GuideTopic = z.infer<typeof GuideTopic>;
 
 export const QueryOp = z.discriminatedUnion('op', [
@@ -1288,6 +1311,12 @@ export const QueryOp = z.discriminatedUnion('op', [
     brief: z.boolean().optional().describe('true: only the DRC findings and the routing (connections made and open, with what blocks them) and placement_measures, without the parts, planes, stack-up and the rest. For the check after an edit: a fraction of the full answer on a big board'),
   }).describe('Board layout: outline, part positions (mm, centre, clockwise rotation, pinned or placed automatically), routing stats and DRC results (up to 20 listed; drc pages and filters them)'),
   z.object({
+    op: z.literal('get_block'),
+    board: boardRef,
+    block: z.string().min(1).optional().describe('The block\'s title as in the description (get_description); left out: the list of blocks with where each stands and how far it is'),
+    pads: z.boolean().optional().describe('false leaves out the pads of each part (default true)'),
+  }).describe('One functional block on the board, for placing and routing it: what it does (its text), its parts with centre, turn, courtyard size and every pad (net, position, size), its nets (inside: every pin in the block; leaves: where the other pins are, by part, block and position; plane: joined through a plane, with the connections still open that end in the block), the copper of each net against the straight distance (copper_mm over direct_mm, vias), what is still open, the parts of other blocks standing in its area, and the findings at its parts. Without block: every block with its box, parts placed, connections open inside and to which other blocks it connects'),
+  z.object({
     op: z.literal('get_current_map'), board: boardRef,
     nets: z.array(netName).optional().describe('Only these nets'),
     rect: rectMm.optional().describe('Only hotspots inside this rectangle (mm)'),
@@ -1334,6 +1363,6 @@ export const QueryOp = z.discriminatedUnion('op', [
     part: z.enum(ENCLOSURE_PARTS).optional().describe('get_enclosure: only this part: brief (with the open questions, the graphics and how to work), script, board_api or last_render. Without: everything when it fits in one answer, else an overview with each part\'s size'),
     lines: z.tuple([z.number().int().min(1), z.number().int().min(1)]).optional().describe('get_enclosure, with part script, board_api or last_render: the lines [from, to], 1-based as render_enclosure\'s errors count them. A long part comes in ranges anyway: each answer has lines, total_lines and next'),
   }).describe("The enclosure: the brief, the script, board_api (the board as the script finds it: its variables and functions, the parts with where they are and which way they are plugged, and the geometry the script can call), the last render's report. A large one (several boards, many parts, a long script) answers with an overview: then read each part with part, and a long one in ranges with lines"),
-  z.object({ op: z.literal('get_guide'), topic: GuideTopic }).describe('A guide: firmware = keeping a firmware repository you can see in step with the pin map (the needs to set before a pin swap, regenerating the header or overlay when a swap is accepted, a bring-up sketch, what is not generated, one file per MCU on several boards), read when the firmware is open next to the design; boards = a product of several boards in one design (a main board and a display board on a header or a cable): when to split, setting up the boards, which kind of mate, what the mate checks mean, changing from a header to a cable; read before you split a design or join boards; schematic = how to arrange a schematic that reads well (functional blocks, their order and place on the pages, what goes inside a block, wire or label), read before you arrange or tidy a sheet; cost = how to make a design cheaper to make (what costs money at the assembly house, how far each kind of part may move its value, series and parallel pairs, the board), read before optimising cost; mechanics = how to design an enclosure (the brief\'s questions, connectors, holding the board, fits, printing, the script), read before the first brief; high_speed = how to lay out lines at a set impedance (fast interfaces such as USB, Ethernet, HDMI, LVDS, and RF lines to antennas and connectors): which lines need it, the stack-up, widths and gaps, planes and return paths, pairs, vias, antennas. Read it before routing such lines; review_schematic = the task of a schematic reviewer (REV.SCHEMATIC): what to ask of a block\'s circuit and how to report findings; the review tool hands it out with the scopes; review_datasheet = the task of a datasheet reviewer (REV.DATASHEET): the circuit round one IC held against its datasheet, layout advice proposed as near constraints'),
+  z.object({ op: z.literal('get_guide'), topic: GuideTopic }).describe('A guide: layout_blocks = laying a board out block by block with the copper drawn by you (the floor plan, the planes, then each block placed, routed and rearranged until it is right, before the next), read when the user asks for a layout by blocks or by hand; firmware = keeping a firmware repository you can see in step with the pin map (the needs to set before a pin swap, regenerating the header or overlay when a swap is accepted, a bring-up sketch, what is not generated, one file per MCU on several boards), read when the firmware is open next to the design; boards = a product of several boards in one design (a main board and a display board on a header or a cable): when to split, setting up the boards, which kind of mate, what the mate checks mean, changing from a header to a cable; read before you split a design or join boards; schematic = how to arrange a schematic that reads well (functional blocks, their order and place on the pages, what goes inside a block, wire or label), read before you arrange or tidy a sheet; cost = how to make a design cheaper to make (what costs money at the assembly house, how far each kind of part may move its value, series and parallel pairs, the board), read before optimising cost; mechanics = how to design an enclosure (the brief\'s questions, connectors, holding the board, fits, printing, the script), read before the first brief; high_speed = how to lay out lines at a set impedance (fast interfaces such as USB, Ethernet, HDMI, LVDS, and RF lines to antennas and connectors): which lines need it, the stack-up, widths and gaps, planes and return paths, pairs, vias, antennas. Read it before routing such lines; review_schematic = the task of a schematic reviewer (REV.SCHEMATIC): what to ask of a block\'s circuit and how to report findings; the review tool hands it out with the scopes; review_datasheet = the task of a datasheet reviewer (REV.DATASHEET): the circuit round one IC held against its datasheet, layout advice proposed as near constraints'),
 ]);
 export type QueryOp = z.infer<typeof QueryOp>;

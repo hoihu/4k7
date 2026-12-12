@@ -30,6 +30,28 @@
   const prog = $derived(app.routeProgress ?? helper?.progress ?? null);
   // (the heat map goes with the routed copper: not with the copper laid so far)
   const shown = $derived(b && prog ? { ...b, tracks: prog.tracks, vias: prog.vias, current: undefined } : b);
+  /**
+   * The block the agent is working on, as a frame on the board: the box of its parts' courtyards,
+   * without the ones standing far from the rest (a test point at the edge).
+   */
+  const stageFrame = $derived.by(() => {
+    const blk = app.stageBlock;
+    if (!blk || !shown) return null;
+    const refs = new Set(blk.refs);
+    // (the block's parts on the board: those not placed yet stand beside it)
+    const parts = shown.parts.filter((p) => refs.has(p.refdes) && !p.parked);
+    if (!parts.length) return null;
+    const mid = (v: number[]) => [...v].sort((a, z) => a - z)[Math.floor(v.length / 2)]!;
+    const cx = mid(parts.map((p) => p.x));
+    const cy = mid(parts.map((p) => p.y));
+    const far = Math.max(8, 3 * mid(parts.map((p) => Math.hypot(p.x - cx, p.y - cy))));
+    const near = parts.filter((p) => Math.hypot(p.x - cx, p.y - cy) <= far);
+    const x0 = Math.min(...near.map((p) => p.courtyard.x)) - 0.5;
+    const y0 = Math.min(...near.map((p) => p.courtyard.y)) - 0.5;
+    const x1 = Math.max(...near.map((p) => p.courtyard.x + p.courtyard.w)) + 0.5;
+    const y1 = Math.max(...near.map((p) => p.courtyard.y + p.courtyard.h)) + 0.5;
+    return { title: blk.title, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  });
   const secs = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
   let show = $state<Record<string, boolean>>({ board: true, 'F.Cu': true, 'In1.Cu': true, 'In2.Cu': true, 'B.Cu': true, silk: true, courtyard: false, ratsnest: true, placement: false, dims: true });
   let hotNet = $state<string | null>(null);
@@ -361,6 +383,7 @@
     <BoardCanvas
       bind:this={canvas2d}
       board={shown}
+      frame={stageFrame}
       show={canvasShow}
       {hotNet}
       selectedNet={app.selectedNet}
@@ -399,6 +422,17 @@
       {#if app.k && app.k.boards.length > 1}<div class="seg boards" role="group" aria-label="Board">{#each app.k.boards as bd (bd.id)}<button aria-pressed={app.shownBoard === bd.id} onclick={() => app.showBoard(bd.id)}>{bd.name}</button>{/each}</div>{/if}
       {#if app.boardBusy && !prog}<span class="busy">updating…</span>{/if}
     </div>
+    {#if app.agentStage}
+      <!-- what the agent is working on (design_edit stage): the user watches, and stops it to say something -->
+      <div class="routing stage" role="status" aria-live="polite">
+        <div class="rl">
+          <b>Agent</b>
+          <span class="trunc">{app.agentStage}</span>
+          {#if app.running}<button class="btn stop" onclick={() => app.stop()} title="Stop the agent here. What it has done so far stays as a change for you to review; say what you want different in the chat and it goes on from there.">Stop</button>{/if}
+        </div>
+        {#if stageFrame}<div class="rs">working on the framed block; stop it to say what you want different</div>{/if}
+      </div>
+    {/if}
     {#if helper && mode === '2d'}
       <!-- the route helper on drawn copper: the copper it lays shows as it goes; a stop keeps what it found -->
       <div class="routing" role="status" aria-live="polite">
@@ -601,6 +635,8 @@
   .routing .bar { height: 4px; margin-top: 5px; border-radius: 2px; background: var(--line); overflow: hidden; }
   .routing .bar > div { height: 100%; background: var(--accent); transition: width 0.2s; }
   .routing .rs { margin-top: 4px; font-size: 11px; color: var(--txt-3); }
+  .routing.stage { border-color: var(--accent); }
+  .routing.stage .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
   .busy { font-size: 11px; color: var(--txt-3); background: var(--panel); padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
   .pend { display: flex; gap: 6px; align-items: center; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px 4px 10px; box-shadow: var(--shadow); font-size: 12px; max-width: calc(100% - 24px); }
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }

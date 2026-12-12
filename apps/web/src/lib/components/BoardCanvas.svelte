@@ -23,6 +23,8 @@
     focus?: BoardFocus | null;
     /** Gentle hover highlight from a changeset or ledger row. */
     hover?: BoardFocus | null;
+    /** The functional block the agent is working on (LayoutView stageFrame): a dashed frame with its title. */
+    frame?: { title: string; x: number; y: number; w: number; h: number } | null;
     onselect?: (refdes: string, additive: boolean) => void;
     onclear?: () => void;
     onhovernet?: (netId: string | null) => void;
@@ -37,7 +39,7 @@
     /** A silkscreen graphic dragged by dx, dy (mm). Says whether the edit went through. */
     ongraphic?: (id: string, dx: number, dy: number) => Promise<boolean>;
   }
-  let { board, show, selection = [], hotNet = null, selectedNet = null, pinNames, marker = null, focus = null, hover = null, onselect, onclear, onhovernet, onselectnet, onplace, onlock, onflip, ongraphic }: Props = $props();
+  let { board, show, selection = [], hotNet = null, selectedNet = null, pinNames, marker = null, focus = null, hover = null, frame = null, onselect, onclear, onhovernet, onselectnet, onplace, onlock, onflip, ongraphic }: Props = $props();
 
   /* dragging a silkscreen graphic: like a part, it stays where it was dropped until the board shows it there */
   let gfxDrag = $state<{ id: string; at: { x: number; y: number }; sx: number; sy: number; dx: number; dy: number; moved: boolean } | null>(null);
@@ -119,16 +121,33 @@
     movingTimer = setTimeout(() => (moving = false), 150);
   }
 
+  /** The parts not placed yet (park): the box of their rows beside the board. See docs/design/layout.md §18. */
+  const parkedBox = $derived.by(() => {
+    const off = board?.parts.filter((p) => p.parked) ?? [];
+    if (!off.length) return null;
+    const x0 = Math.min(...off.map((p) => p.courtyard.x));
+    const y0 = Math.min(...off.map((p) => p.courtyard.y));
+    return { x: x0, y: y0, w: Math.max(...off.map((p) => p.courtyard.x + p.courtyard.w)) - x0, h: Math.max(...off.map((p) => p.courtyard.y + p.courtyard.h)) - y0, n: off.length };
+  });
+  /** A point beside the board (in the parked rows): an open connection to a part not placed yet is drawn faint. */
+  const beside = (x: number, y: number) => !!board && (x < 0 || y < 0 || x > board.outline.w || y > board.outline.h);
+  /** The board with the parked rows: what the whole view shows. */
+  const fitKey = () => `${board!.outline.w}x${board!.outline.h}${parkedBox ? `+${Math.round(parkedBox.w)}x${Math.round(parkedBox.h)}` : ''}`;
+
   function fit() {
     if (!board) return;
     // room around the board for the dimensions (shown or not, so turning them on does not move the view)
     const m = Math.max(Math.max(board.outline.w, board.outline.h) * 0.08 + 2, (dimensions?.extent ?? 0) + 1);
-    view.vb = { x: -m, y: -m, w: board.outline.w + 2 * m, h: board.outline.h + 2 * m };
+    const x1 = Math.max(board.outline.w, parkedBox ? parkedBox.x + parkedBox.w : 0);
+    const y1 = Math.max(board.outline.h, parkedBox ? parkedBox.y + parkedBox.h : 0);
+    const x0 = Math.min(0, parkedBox?.x ?? 0);
+    const y0 = Math.min(0, parkedBox?.y ?? 0);
+    view.vb = { x: x0 - m, y: y0 - m, w: x1 - x0 + 2 * m, h: y1 - y0 + 2 * m };
   }
 
   $effect(() => {
     if (!board) return;
-    const key = `${board.outline.w}x${board.outline.h}`;
+    const key = fitKey();
     if (key !== fittedFor && !view.userMoved) {
       fittedFor = key;
       fit();
@@ -156,7 +175,7 @@
   /** Zoom & centre on `rect` (mm), or fit the whole board when null. */
   export function focusBox(rect: Rect | null) {
     if (!board) return;
-    fittedFor = `${board.outline.w}x${board.outline.h}`;
+    fittedFor = fitKey();
     if (!rect) {
       view.userMoved = false;
       fit();
@@ -602,11 +621,23 @@
 
     {#if show.ratsnest}
       {#each board.ratsnest as l, i (i)}
-        <line class="rats" class:hot={lit.has(l.netId)} data-net={l.netId} data-tip="open connection" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+        <line class="rats" class:hot={lit.has(l.netId)} class:off={!!parkedBox && (beside(l.x1, l.y1) || beside(l.x2, l.y2))} data-net={l.netId} data-tip="open connection" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
       {/each}
     {/if}
 
     <path class="edge" d={outlinePath} />
+    {#if parkedBox}
+      <g class="parked">
+        <rect x={parkedBox.x - 1} y={parkedBox.y - 1} width={parkedBox.w + 2} height={parkedBox.h + 2} rx={px * 4} stroke-width={px} stroke-dasharray="{px * 3} {px * 4}" />
+        <text x={parkedBox.x - 1 + px * 4} y={parkedBox.y - 1 - px * 5} font-size={px * 12}>Not placed yet ({parkedBox.n})</text>
+      </g>
+    {/if}
+    {#if frame}
+      <g class="stage-frame">
+        <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={px * 4} stroke-width={px * 1.5} stroke-dasharray="{px * 6} {px * 4}" />
+        <text x={frame.x + px * 4} y={frame.y - px * 5} font-size={px * 12}>{frame.title}</text>
+      </g>
+    {/if}
     {#each cutoutPaths as d, i (i)}<path class="edge" {d} />{/each}
     {#if show.dims && dimensions}
       <!-- the Dimensions layer (mm): size above and left, the holes' positions below and right, their diameters by them -->
@@ -715,6 +746,12 @@
   .silkmark { fill: none; stroke: #e9ecef; stroke-linecap: round; stroke-linejoin: round; }
   .ref { fill: #e9ecef; text-anchor: middle; dominant-baseline: central; font-family: var(--mono); pointer-events: none; opacity: 0.9; }
   .keepout { pointer-events: none; }
+  .stage-frame { pointer-events: none; }
+  .parked { pointer-events: none; }
+  .parked rect { fill: none; stroke: var(--txt-3); opacity: 0.7; }
+  .parked text { fill: var(--txt-3); stroke: none; }
+  .stage-frame rect { fill: var(--accent); fill-opacity: 0.06; stroke: var(--accent); }
+  .stage-frame text { fill: var(--accent); stroke: none; font-weight: 600; }
   .keepout .kofill { fill: #ffb02e; fill-opacity: 0.14; stroke: none; }
   .keepout .kohatch { fill: none; stroke: #ffb02e; stroke-opacity: 0.55; stroke-width: 0.08; }
   .keepout .koline { fill: none; stroke: #ffb02e; stroke-width: 0.12; stroke-dasharray: 0.5 0.3; }
@@ -722,6 +759,7 @@
   .keepout text.sub { font-weight: 400; fill-opacity: 0.9; }
   .court { fill: none; stroke: #d65db1; stroke-width: 0.05; stroke-dasharray: 0.3 0.2; opacity: 0.6; }
   .rats { stroke: #e9ecef; stroke-width: 0.06; opacity: 0.55; }
+  .rats.off { opacity: 0.16; }
   .rats.hot { stroke: #fff27a; opacity: 1; stroke-width: 0.1; }
   .hit { fill: transparent; }
   .part:hover .silk { stroke: #9fd2ff; opacity: 1; }

@@ -1468,3 +1468,132 @@ nothing checked it. Now ([datasheet reviewer](datasheet-reviewer.md), A4a):
   and the entry's id; the message gives the distance, the limit and the datasheet page. On a design of
   several boards the finding carries `board` (the board's name). Entries written before pins existed are
   checked centre to centre.
+
+## 18. Layout by blocks (spike, 2026-12-12)
+
+The user, on why layouts still come out wrong: *the work order is too strict: first all the parts are
+placed, then the board is routed. A person places the main parts with the schematic in mind, then lays
+out one block, sees that a small turn of a resistor simplifies it, and goes back and forth; define the
+blocks roughly, settle the planes, place a block's parts, route it, rearrange until the block is
+perfect, then the next.* Six layout chats of December showed the same from the other side: the agent
+went back to the placement only when a connection stayed open, and the router closes nearly every
+board, so it never did (one `place` after the first route on a 127-part board laid out from scratch).
+The guide told it that completion is all that counts, and `suggest_moves` drops a move that closes
+nothing. Measures for a kernel-side loop (how strained is a connection) were judged hard to define; the
+agent gets full control instead, as §9 gave it over the copper.
+
+**What the spike adds.** Nothing is taken away: the placer, the router and the three steps of the
+general guide stay, and a board is laid out this way only when the user asks ("block by block", "by
+hand", "the way a person would").
+
+- **The guide** [layout-blocks](layout-blocks.md) (`get_guide layout_blocks`), written to the agent:
+  the floor plan (the main part of each block, roughly), the planes, then one block at a time, placed,
+  routed, looked at and rearranged until it is right, then joined to the blocks done before. It has no
+  score and few rules; §7 of it says what a good block looks like.
+- **`get_block`** (`blocklayout.ts`): one functional block (`describe`) on the board in numbers, the
+  agent's main view. Its text, each part with centre, turn, courtyard and every pad (net, position),
+  each net as inside the block, leaving it (the nearest pins elsewhere, with their block and position)
+  or on a plane (which pads are not joined yet), and for routed nets the copper against the straight
+  distance (`detour` = copper over the shortest tree through the pads) and its vias; what overlaps, the
+  other blocks' parts within 2 mm, the findings at its parts. Without a block: every block with its box,
+  what is open inside it and to which blocks.
+- **`place_at`**: a part by a pad, not by coordinates. `ref`'s pad (`pad`, default its pad on the same
+  net) faces the pad `at`, in line with it, in direction `dir` (default out of that pad's part: the
+  courtyard edge the pad is nearest), `gap_mm` between their copper (default: the courtyards touching,
+  at least 0.2 mm), shifted `along_mm` off the line; turned so the pad named is the part's nearest
+  (or as `rot` says). Placed by `place` itself, so the ledger, the side and the checks are the same.
+- **`park`** (drawn copper, added after the trial below on the user's word: a new layout starts with
+  the parts off the board, where they are in nobody's way): every part that is not locked, or the parts
+  named (`refs`), goes into rows below the outline, a block's parts together. Their placement choices
+  are dropped; without `refs` all drawn copper is erased (a new layout), with `refs` the drawn tracks
+  on their pads and the vias of their nets right at them. (First it left the parts the user had placed
+  on the board too, and the guide did not forbid `refs` at the start: in the user's first run the agent
+  parked 59 small parts by name and kept the main parts "where they already sit", against what the
+  user expected. Now only a lock keeps a part, and the guide says so.)
+  The run after that parked everything, and nine seconds later placed all eight main parts back at the
+  coordinates it had read with `get_board` before, to the micron: the floor plan was copied, not
+  worked out. The guide now empties the board before the agent looks at it, says that where a part
+  stood is no reason for a spot, and asks for the floor plan in words (per block where and why) in
+  the summary of the transaction that places the main parts. Nothing is stored for it: a part whose courtyard lies wholly beside
+  the outline's box is `parked` in the board view (`board.ts`), and it stays there because drawn copper
+  freezes the placement, which is why `park` needs drawn copper (the router's placer would pull the
+  parts back). The placer lets no part follow its parent onto or off the board (`placer.ts`, so an IC
+  placed from the rows comes alone). A parked part is not checked as placed: one error `DRC.NOT_PLACED`
+  lists them, and what a check says of a parked part alone is dropped; keep-outs and drop vias attached
+  to it are inert; the route helper leaves it out of its input and says what waits for it; `get_block`
+  gives it as `placed: "not placed"`, without coordinates, outside the block's box. The Layout view
+  fits the rows in and titles them "Not placed yet". The guide's floor plan starts with it, in place of
+  `propose_placement parts`, which nudged the parts it was given by up to 0.45 mm and spread the small
+  parts over the board. Not yet run on a whole board by an agent.
+- **`route` with `block`** (drawn copper): the helper routes only the connections between the block's
+  own parts (the shortest tree through its pads of each net) and drops only its pads onto their planes
+  (`RouteInput.drawn.only.drops`, `routedrops.ts`); `nets` narrows it. Before, the helper took whole
+  nets: `nets: ["GND"]` dropped every ground pad of the board, those of blocks not placed yet too.
+- **`stage`** on a transaction: what the agent is working on, in a few words ("USB hub: placing"). The
+  kernel ignores it; the app shows it in a card over the Layout view with Stop (in the header on other
+  views) and frames the block whose title it names (`AppState.agentStage`, `stageBlock`). It goes when
+  the turn ends or the agent proposes.
+- **A message typed while the agent works** is handed to it with its next tool result, as a
+  `<user_message>` block (`AppState.midRunNotes`, `runTool`), and shown in its turn. Before, the chat
+  dropped it. A note the agent never read (it finished first) goes back into the input.
+
+**Result: a whole board** (a real 56-part, 4-layer board, 45 × 28 mm, 8 blocks, the locked connectors
+and buttons kept). A fresh agent with only the guide and the ops laid it out from scratch through a
+headless harness (one call = one tool call), against the pipeline's board of the same design. Measured
+with one script on both boards, the board checks the kernel's own:
+
+| | placed, then routed (the pipeline) | by blocks (the agent) |
+|---|---|---|
+| open connections, errors | 0, 0 | 0, 0 |
+| vias | 166 | 79 |
+| … of them on signal nets | 82 | 19 |
+| track | 767 mm | 546 mm |
+| signal nets with copper over 1.5 × the straight distance | 8 of 37 | 2 of 37 |
+| RP2040 crystal, XOUT | 28.7 mm, 2 vias | 4.0 mm, none |
+| the 30 mm USB pair to the phone | on the bottom, 6 vias | on top, none |
+| warnings | 4 (2 necks, a current, a track not laid) | 2 (a via in a pad's land pattern, twice) |
+
+It took 96 harness calls (24 edit transactions, 51 queries, 10 pictures), 47 minutes and 410 000
+tokens; 121 of the 160 tracks are the agent's own, 39 tracks and 39 vias the helper's (the drops).
+What it changed after seeing copper: the flash moved 0.55 mm for two QSPI lines, a resistor 0.3 mm to
+make room for a via beside its capacitor, the hub 0.6 mm so its pair narrows before it turns, two
+bottom test points swapped so their tracks do not cross, and a dozen of the helper's vias moved off
+the lanes later blocks needed. Not judged here: the pairs' widths are the agent's estimate, not a
+checked impedance (no `set_impedance` in its op list); three tracks pass between the pads of a part;
+it had no datasheets.
+
+The hub block alone, laid out by the session that built the tools (3 edits, 3 `get_block`, 2
+pictures): its five inside nets went from 42.0 mm and 9 vias to 34.3 mm and 1.
+
+**What it showed** (the agent's notes and the session's own, most important first).
+
+- The board was decided in the floor plan, before the first block: which side each pair leaves its
+  part, and where the long pair runs. The guide's floor plan said nothing of corridors; it does now.
+- The helper works against the order. `route block` says how much it laid, not where; its drop vias
+  land wherever there is room, several times on the lane a later block needed. Wanted: the via's place
+  per pad in the effect, and a way to keep a corridor free before calling it (a keep-out does it today).
+- A `place` on a part with hand-drawn copper was applied although it left seven shorts, and took the
+  part's followers along unasked; nine tracks were drawn again. Wanted: a refusal or a dry run when a
+  move leaves shorts, and a move without the followers.
+- A move laid the helper's copper of a whole net again (GND, in blocks not started), §9's relay: on
+  this path it should stay inside the block.
+- Nothing answers "must these cross?". That a pair's order is reversed for every turn of a part, or
+  that a pad is closed in by a pair, was worked out by hand and was most of the thinking; a pin or
+  gate swap would have removed some vias and no query offers it here.
+- Placing by pad worked for the parts in line with a pin; for a column of capacitors along a pin row,
+  or a part standing on a track, the agent went back to `place` with its own coordinates (two thirds
+  of the parts). `place_at` does not know keep-outs.
+- Numbers were enough for the agent's own tracks (nearly all "check: clear"); pictures were needed to
+  see what the helper had laid and to judge an arrangement (a four-pad crystal lying across a pair's
+  way out).
+- Each op's note on what a part overlaps is of the moment the op ran; `get_block`'s `overlapping`
+  after the transaction is the truth.
+- Fixed since: `get_block` listed a finding of C12 under the block of C1, named joined pads of a plane
+  net as not joined (it lists the open connections now), and rounded pad positions to 0.01 mm.
+
+**Open.** One board, one run: the same on a second design and on a 2-layer board; the notes above
+as ops (where the helper put its vias, a corridor, a move that refuses shorts, fanning parts along a
+pin row, the crossing question); a whole-board run that starts from `park`; whether the general guide's long layout paragraph can shrink to this
+guide; the router's negotiated passes are not used on this path, so `route` without `block` could
+become the simple helper for good; the stage card was looked at in a browser with a test server
+(card, frame and header), the notes typed during a run not yet in a live chat.
