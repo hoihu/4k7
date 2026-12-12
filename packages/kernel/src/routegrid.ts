@@ -3,7 +3,7 @@
  * integers, the clearance maps per width class with everything there from the start stamped in, each
  * pad's cells and escape, what the search's costs are made of, and the copper joined so far.
  */
-import { type BoardPad, type BoardPart, boardPolygon, type CopperLayer, cutoutBounds, cutoutDistance, holeToCopper, keepoutDistance, type PlaneStyle, roundPadDist, type Track, type Via } from '@4k7/schema';
+import { type BoardPad, type BoardPart, boardPolygon, type CopperLayer, cutoutBounds, cutoutDistance, holeToCopper, keepoutDistance, planeAreaGap, type PlaneStyle, roundPadDist, type Track, type Via } from '@4k7/schema';
 import { r3, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { type KeptCopper } from './keep.ts';
 import { type RouteInput } from './router.ts';
@@ -715,7 +715,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
       for (const pl of input.planes ?? []) {
         if (!pl.area || pl.layer !== layers[ref]) continue;
         const [x0, y0, x1, y1] = pl.area;
-        const band = Math.max(pl.style?.gap ?? rules.clearance, rules.clearance) / 2 + SPLIT_BAND;
+        const band = planeAreaGap(rules.clearance, pl.style) / 2 + SPLIT_BAND;
         for (let j = Math.max(0, Math.floor((y0 - band) / G)); j <= Math.min(H - 1, Math.ceil((y1 + band) / G)); j++) {
           for (let i = Math.max(0, Math.floor((x0 - band) / G)); i <= Math.min(W - 1, Math.ceil((x1 + band) / G)); i++) {
             const [px, py] = [i * G, j * G];

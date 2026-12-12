@@ -2,7 +2,7 @@
  * Copper design-rule check on exact geometry, independent of the router's grid: clearance
  * between tracks, vias and pads of different nets on the same layer.
  */
-import { buttCorners, cutoutDistance, insideBoard, padCapsule, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
+import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
@@ -472,6 +472,36 @@ export function splitDrc(b: BoardView, signal: (netId: string) => boolean): Diag
         message: `${net} crosses the edge of the ${area}${f.n > 1 ? ` ${f.n} times` : ''} on ${f.layer}, the layer over it: its return current detours round the gap. Cross on ${other} (over ${over[other]}) or move the area's edge; waive it for a slow signal.`,
         at: { x: Math.round(f.at.x * 100) / 100, y: Math.round(f.at.y * 100) / 100 },
         entities: [`net:${net}`],
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Splits between two nets' planes on one layer narrower than PLANE_SPLIT_GAP: the gap round an
+ * area plane (set_plane_style gap_mm) to the plane it lies in, or to a larger area it touches. The
+ * board's clearance suits fine-pitch signals, not two supplies side by side. One finding per area
+ * and plane round it. See docs/design/layout.md.
+ */
+export function planeGapDrc(b: BoardView): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (const q of b.planes) {
+    if (!q.area) continue;
+    const g = planeAreaGap(b.rules.clearance, q.style);
+    if (g >= PLANE_SPLIT_GAP - 1e-9) continue;
+    const [x0, y0, x1, y1] = q.area;
+    for (const pl of b.planes) {
+      if (pl.netId === q.netId || !planeGoesRound(b.planes, pl, q)) continue;
+      // another area: only where it reaches the gap round this one
+      if (pl.area && (pl.area[0] > x1 + g || pl.area[2] < x0 - g || pl.area[1] > y1 + g || pl.area[3] < y0 - g)) continue;
+      const [a, c] = [b.netNames[q.netId] ?? q.netId, b.netNames[pl.netId] ?? pl.netId];
+      out.push({
+        code: 'PLANE.GAP_NARROW',
+        severity: 'warning',
+        message: `${q.layer}: the ${a} ${q.under ? `area under ${q.under.join(', ')}` : 'area'} is split from the ${c} ${pl.area ? 'area' : 'plane'} round it by ${g} mm, under ${PLANE_SPLIT_GAP} mm: a narrow split between two nets is a risk in production and couples them. Widen it (set_plane_style layer ${q.layer} net ${a} gap_mm 0.3 or more), or waive it.`,
+        at: { x: Math.round(((x0 + x1) / 2) * 100) / 100, y: Math.round(y0 * 100) / 100 },
+        entities: [`net:${a}`, `net:${c}`],
       });
     }
   }

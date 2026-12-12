@@ -174,6 +174,12 @@ pours last). What changed:
   0.175 mm; 0.25 mm is asked without a profile), the grid's via class keeps a via's spot that far from
   other nets' tracks, pads and vias, and a via stamped in keeps other copper that far from its hole, per
   layer (`routegrid.ts stamp`); the route helper with drawn copper alike. `DRC.HOLE_COPPER` checks it.
+- **Split planes keep 0.3 mm** (2026-12-12). The gap round an area plane (`set_plane` `under` or
+  `rect`) to the plane it lies in is its `set_plane_style gap_mm`, else the board's clearance but at
+  least 0.3 mm (`PLANE_SPLIT_GAP`, `planeAreaGap` in schema): the clearance suits fine-pitch signals,
+  a split between two supplies wants more. `PLANE.GAP_NARROW` (a warning, waivable) names a split
+  between two nets on one layer under 0.3 mm (an explicit narrower gap), with the layer, both nets and
+  the gap. `get_board` planes list `gap_mm` (area planes) and `clearance_mm` in effect, defaults included.
 - **Vias join their plane solid** (2026-11-30). A plane or pour gives a thermal relief (a ring with
   four spokes, `set_plane_style thermal` and `spoke_mm`) only to its own net's pads; its own vias join
   it solid on every layer, in the raster and the exact shape alike, as KiCad's zone filler does. A via
@@ -845,7 +851,7 @@ joined only where the track's other end meets a pad, via or track of the net), `
 short jog onto a pad aside), `DRAW.JOG` (a piece shorter than the track's width, at most 0.25 mm, that is
 not the whole track, as where an off-grid pad centre meets the grid; or a piece that turns back by more
 than 90° on the one before, an out-and-back zigzag), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
-net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
+net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:
 pads, tracks, vias and pours of two nets, a pad on no net counting as a net of its own) are also in

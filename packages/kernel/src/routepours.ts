@@ -2,7 +2,7 @@
  * One pass of the router, its planes and pours (router.ts): the areas they may fill on the grid, in
  * islands, and their exact geometry.
  */
-import { boardPolygon, cutoutBounds, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, cutoutBounds, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeAreaGap, planeClearance, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
 import { r3, segDist } from './geom.ts';
 import { G, islandsOf, type PassGrid, type Plane } from './routegrid.ts';
 
@@ -36,7 +36,7 @@ export function passPours(grid: PassGrid) {
   /** A plane's distances as set_plane_style shaped it (never below the board's own). */
   const planeLook = (pl: Plane) => {
     const st = pl.style ?? {};
-    const clear = Math.max(rules.clearance, st.clearance ?? 0);
+    const clear = planeClearance(rules.clearance, st);
     return {
       clear,
       edge: Math.max(rules.edgeClearance, st.edge ?? 0),
@@ -46,7 +46,7 @@ export function passPours(grid: PassGrid) {
     };
   };
   /** The gap round an area plane, to the plane it lies in. */
-  const areaGap = (q: Plane) => Math.max(rules.clearance, q.style?.gap ?? 0);
+  const areaGap = (q: Plane) => planeAreaGap(rules.clearance, q.style);
   /** Whether `pl` goes round the area plane `q` on its layer (q lies on top, in pl's gap round it). */
   const goesRound = (pl: Plane, q: Plane) => planeGoesRound(planes, pl, q);
   const region = (pl: Plane) => {
