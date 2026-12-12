@@ -866,8 +866,8 @@ describe('planes', () => {
     expect(area.area![2]).toBeCloseTo(u2.x + u2.w + 1.5, 3);
     const zone = (net: string) => b.zones.find((z) => b.netNames[z.netId] === net && z.layer === 'In2.Cu')!;
     expect(zone('+3V3').shape!.outline).toEqual([Math.max(0.5, area.area![0]), area.area![1], area.area![2], area.area![3]]);
-    // the full plane goes round the area with the clearance
-    expect(zone('+12V').shape!.cuts).toContainEqual({ k: 'rect', x: expect.closeTo(area.area![0] - 0.2, 3), y: expect.closeTo(area.area![1] - 0.2, 3), w: expect.closeTo(area.area![2] - area.area![0] + 0.4, 3), h: expect.closeTo(area.area![3] - area.area![1] + 0.4, 3) });
+    // the full plane goes round the area with the default gap (the clearance, at least 0.3 mm)
+    expect(zone('+12V').shape!.cuts).toContainEqual({ k: 'rect', x: expect.closeTo(area.area![0] - 0.3, 3), y: expect.closeTo(area.area![1] - 0.3, 3), w: expect.closeTo(area.area![2] - area.area![0] + 0.6, 3), h: expect.closeTo(area.area![3] - area.area![1] + 0.6, 3) });
     expect(b.tracks.filter((t) => t.layer === 'In2.Cu')).toEqual([]);
     expect(b.stats.unrouted).toBe(0);
     expect(b.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
@@ -891,7 +891,7 @@ describe('planes', () => {
     const zone = (b: ReturnType<Kernel['board']>, net: string) => b.zones.find((z) => b.netNames[z.netId] === net && z.layer === 'In2.Cu')!.shape!;
     const before = routed(k);
     const cut = (b: ReturnType<Kernel['board']>) => zone(b, '+12V').cuts.find((c) => c.k === 'rect' && c.w > 8 && c.h > 6) as { x: number; w: number };
-    expect(cut(before)).toMatchObject({ x: 3.8, w: 8.4 });
+    expect(cut(before)).toMatchObject({ x: 3.7, w: 8.6 });
     const r = k.transact({
       summary: 'style',
       ops: [
@@ -1316,8 +1316,8 @@ describe('a local pour inside another, stitched to an inner plane', () => {
     const top = (net: string) => b.zones.find((z) => z.layer === 'F.Cu' && b.netNames[z.netId] === net)!;
     const area = b.planes.find((p) => p.layer === 'F.Cu' && b.netNames[p.netId] === '+3V3')!.area!;
     expect(top('+3V3').rects.length).toBeGreaterThan(20);
-    // the GND pour goes round it (its gap), not the other way round
-    expect(top('GND').shape!.cuts.some((c) => c.k === 'rect' && Math.abs(c.x - (area[0] - 0.2)) < 1e-6 && Math.abs(c.y - (area[1] - 0.2)) < 1e-6)).toBe(true);
+    // the GND pour goes round it (its gap: the default 0.3 mm), not the other way round
+    expect(top('GND').shape!.cuts.some((c) => c.k === 'rect' && Math.abs(c.x - (area[0] - 0.3)) < 1e-6 && Math.abs(c.y - (area[1] - 0.3)) < 1e-6)).toBe(true);
     const stitched = b.vias.filter((v) => v.group === 'V1');
     expect(stitched.length).toBeGreaterThan(5);
     for (const v of stitched) {
