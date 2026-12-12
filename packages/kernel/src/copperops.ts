@@ -16,9 +16,11 @@ import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
-import { padPointDist } from './keep.ts';
+import { padPointDist, padSegDist } from './keep.ts';
+import { firstClash, nearBox, type Existing } from './copperclear.ts';
+import { trackInKeepout } from './keepgeo.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
 import { route, type RouteProgress, type RouteResult } from './router.ts';
 import { impedanceDrc, ruleWidth } from './lines.ts';
@@ -1175,7 +1177,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   // it) is kept as it is, not stacked a second time
   const same = (t: { netId: string; layer: string; width: number; pts: number[] }) => (u: { netId: string; layer: string; width: number; pts: number[] }) => u.netId === t.netId && u.layer === t.layer && u.width === t.width && u.pts.length === t.pts.length && u.pts.every((v, i) => v === t.pts[i]);
   const there = { tracks: [...dc.tracks], vias: [...dc.vias] };
-  for (const t of res.tracks) {
+  for (const t of withoutJogs(board, res)) {
     if (there.tracks.some(same(t))) continue;
     const track = anchored(board, { ...t, id: nextId(dc, 't'), by: 'helper' });
     dc.tracks.push(track);
@@ -1213,6 +1215,63 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
       `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
     ids: ['board', ...ids],
   }, open.length);
+}
+
+/**
+ * The helper's tracks with their jogs merged (DRAW.JOG, docs/design/layout.md): where a run of pieces
+ * with one shorter than the width (as jogLength) lies along a single straight or 45° piece, every
+ * corner of it within half the width of that piece, the run becomes that piece. Its two ends never
+ * move (a pad centre, a via), and a merge is kept only where the copper stays clear of other nets'
+ * copper, the edge and the keep-outs, and still meets every piece of its net the old one met.
+ */
+function withoutJogs(board: BoardView, res: RouteHelperResult): RouteHelperResult['tracks'] {
+  const geo = { outline: board.outline, cornerRadius: board.cornerRadius, shape: board.shape, cutouts: board.cutouts, layers: board.layers, rules: board.rules };
+  const all: Existing = { parts: board.parts, tracks: [...board.tracks, ...res.tracks], vias: [...board.vias, ...res.vias] };
+  return res.tracks.map((t) => {
+    if (!jogOf(t.pts, t.width)) return t;
+    const near = nearBox(all, [Math.min(...t.pts.filter((_, i) => i % 2 === 0)), Math.min(...t.pts.filter((_, i) => i % 2)), Math.max(...t.pts.filter((_, i) => i % 2 === 0)), Math.max(...t.pts.filter((_, i) => i % 2))], t.width + board.rules.clearance + 2);
+    // what of its net it meets: other tracks' ends, vias, pads (each must still be met)
+    const touches = (pts: number[]) => {
+      const segs = segmentsOf(pts);
+      const d = (x: number, y: number) => Math.min(...segs.map(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y)));
+      return [
+        ...near.tracks.filter((o) => o !== t && o.netId === t.netId && o.layer === t.layer).flatMap((o) => [[o.pts[0]!, o.pts[1]!, o.width], [o.pts.at(-2)!, o.pts.at(-1)!, o.width]] as const).map(([x, y, w]) => d(x, y) <= (w + t.width) / 2 + HANG_EPS),
+        ...near.vias.filter((v) => v.netId === t.netId).map((v) => d(v.x, v.y) <= (v.pad + t.width) / 2 + HANG_EPS),
+        ...near.parts.flatMap((p) => p.pads).filter((q) => q.netId === t.netId && (q.drill || q.layers.includes(t.layer))).map((q) => segs.some(([ax, ay, bx, by]) => padSegDist(q, ax, ay, bx, by) <= t.width / 2 + HANG_EPS)),
+      ];
+    };
+    const met = touches(t.pts);
+    const clear = (pts: number[]) =>
+      !firstClash(geo, near, t.netId, { tracks: [{ layer: t.layer, width: t.width, pts }] }, { skip: (x) => x === t }) &&
+      !trackInKeepout(board.keepouts, board.parts, t.layer, pts, t.width) &&
+      touches(pts).every((m, i) => m || !met[i]);
+    if (!clear(t.pts)) return t; // (not as the helper keeps the rules: left as it is)
+    let pts = t.pts;
+    const at = (i: number) => [pts[2 * i]!, pts[2 * i + 1]!] as const;
+    for (let merged = true; merged; ) {
+      merged = false;
+      const n = pts.length / 2;
+      search: for (let a = 0; a < n - 2; a++) {
+        for (let b = n - 1; b >= a + 2; b--) {
+          const [[ax, ay], [bx, by]] = [at(a), at(b)];
+          const len = Math.hypot(bx - ax, by - ay);
+          const deg = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+          if (Math.abs(deg / 45 - Math.round(deg / 45)) * 45 > 0.5 || (len < jogLength(t.width) && (a > 0 || b < n - 1))) continue;
+          let short = false;
+          let off = false;
+          for (let i = a; i < b; i++) if (Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1]) < jogLength(t.width) - HANG_EPS) short = true;
+          for (let i = a + 1; i < b; i++) if (segDist(ax, ay, bx, by)(...at(i)) > t.width / 2) off = true;
+          if (!short || off) continue;
+          const next = [...pts.slice(0, 2 * a + 2), ...pts.slice(2 * b)];
+          if (!clear(next)) continue;
+          pts = next;
+          merged = true;
+          break search;
+        }
+      }
+    }
+    return pts === t.pts ? t : { ...t, pts };
+  });
 }
 
 /* --------------------------- copper that follows -------------------------- */
