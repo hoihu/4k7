@@ -335,9 +335,10 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
    * Drawn copper with nothing asked of the router: no search runs, what is wanted is the pours and
    * what the copper joins. The clearance maps and the costs are all for the search, but for the
    * signal width's, which says where a pad's escape ends (its cell counts as the pad's copper), and
-   * the via's when stitching vias look for their spots.
+   * the via's when stitching vias look for their spots. Pads asked to drop onto their planes
+   * (a block whose nets are all on planes) search too.
    */
-  const searching = !input.drawn || !!input.drawn.only?.nets?.length || !!input.drawn.only?.pairs?.length || order.length > 0 || planeOnly.length > 0;
+  const searching = !input.drawn || !!input.drawn.only?.nets?.length || !!input.drawn.only?.pairs?.length || !!input.drawn.only?.drops?.length || order.length > 0 || planeOnly.length > 0;
   const stitching = !!input.vias?.fill?.length || !!input.vias?.along?.length;
   const CLASSES = searching ? widths.map((_, k) => k) : stitching ? [0, 2] : [0];
   const maps = widths.map((_, k) => (CLASSES.includes(k) ? Array.from({ length: L }, () => new Int32Array(N)) : []));
