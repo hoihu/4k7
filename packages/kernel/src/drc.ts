@@ -744,6 +744,113 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     const jog = jogOf(t.pts, t.width);
     if (jog) out.push({ code: 'DRAW.JOG', severity: 'warning', message: `Track ${id} (${name(t.netId)}) ${jog.what} at ${jog.x.toFixed(2)}, ${jog.y.toFixed(2)}; edit_copper with its corners in via, without the jog's, takes it out (where the end is a via off the pad's line, move the via onto it first).`, at: { x: jog.x, y: jog.y }, entities: [id] });
   }
+  out.push(...redundantViaDrc(b, focus));
+  return out;
+}
+
+/** How near (mm) the plated hole or via that makes a via redundant, and the copper joining them, must be (DRAW.REDUNDANT_VIA). */
+export const REDUNDANT_VIA_MM = 3;
+
+/**
+ * DRAW.REDUNDANT_VIA: a drawn via that joins nothing a plated hole of its net nearby does not
+ * already join. A through-hole pad (or another via) of the net within REDUNDANT_VIA_MM, and on every
+ * layer: each track, pad and via the via touches reaches that hole on the same layer without it
+ * (through copper of the net that lies within REDUNDANT_VIA_MM of the via), and a pour or plane it
+ * lies in holds the hole too, with pour all along the line between them. Removing it then changes no
+ * connectivity. Vias placed with add_vias (stitching, thermal, current) are meant and left alone; of
+ * two vias that make each other redundant only the one drawn later is named. Conservative: what it
+ * cannot tell is left silent. `focus`: only vias by these ids or touched by these tracks. See docs/design/layout.md.
+ */
+function redundantViaDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const R = REDUNDANT_VIA_MM;
+  type Node = { k: 'track'; t: Track } | { k: 'pad'; pad: BoardPad; ref: string } | { k: 'via'; v: BoardView['vias'][number] };
+  const pads = b.parts.flatMap((p) => p.pads.filter((pad) => pad.netId && !pad.npth).map((pad) => ({ k: 'pad' as const, pad, ref: `${p.refdes}.${pad.number}` })));
+  const onLayer = (n: Node, l: CopperLayer) => (n.k === 'track' ? n.t.layer === l : n.k === 'pad' ? !!n.pad.drill || n.pad.layers.includes(l) : true);
+  const segs = (t: Track) => segmentsOf(t.pts.length === 2 ? [...t.pts, ...t.pts] : t.pts);
+  // whether two nodes' copper touches (tracks: one's end on the other, or crossing)
+  const touch = (a: Node, c: Node): boolean => {
+    if (a.k === 'track' && c.k !== 'track') return touch(c, a);
+    if (a.k === 'via' && c.k === 'pad') return touch(c, a);
+    if (a.k === 'track' && c.k === 'track') return segs(a.t).some(([ax, ay, bx, by]) => segs(c.t).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= (a.t.width + c.t.width) / 2 + EPS));
+    if (a.k === 'pad') {
+      if (c.k === 'track') return segs(c.t).some(([ax, ay, bx, by]) => padSegDist(a.pad, ax, ay, bx, by) <= c.t.width / 2 + EPS);
+      if (c.k === 'via') return padPointDist(a.pad, c.v.x, c.v.y) <= c.v.pad / 2 + EPS;
+      return false; // (two pads: joined by copper between them, if at all)
+    }
+    if (a.k === 'via' && c.k === 'track') return segs(c.t).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(a.v.x, a.v.y) <= (a.v.pad + c.t.width) / 2 + EPS);
+    if (a.k === 'via' && c.k === 'via') return Math.hypot(a.v.x - c.v.x, a.v.y - c.v.y) <= (a.v.pad + c.v.pad) / 2 + EPS;
+    return false;
+  };
+  // whether a point lies in the net's pour or plane on a layer (with a filled pour: a ring round it too)
+  const pourAt = (netId: string, l: CopperLayer, x: number, y: number, r: number): object[] =>
+    b.zones.length
+      ? b.zones.filter((z) => z.netId === netId && z.layer === l && (inRects(z.rects, x, y) || [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => inRects(z.rects, x + dx! * (r + 0.3), y + dy! * (r + 0.3)))))
+      : b.planes.filter((pl) => pl.netId === netId && pl.layer === l && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
+  const gone = new Set<object>();
+  // (newest first: of two that make each other redundant, the one drawn later is named)
+  const all = [...(b.drawn?.vias ?? [])].reverse();
+  for (const dv of all) {
+    if (dv.group || dv.inPad) continue;
+    const v = b.vias.find((o) => idOf(o) === dv.id) ?? dv;
+    const near = (x: number, y: number) => Math.hypot(x - v.x, y - v.y) <= R + EPS;
+    const self: Node = { k: 'via', v };
+    const nodes: Node[] = [
+      ...b.tracks.filter((t) => t.netId === v.netId && segs(t).every(([ax, ay, bx, by]) => near(ax, ay) && near(bx, by))).map((t) => ({ k: 'track' as const, t })),
+      ...pads.filter((p) => p.pad.netId === v.netId && near(p.pad.x, p.pad.y)),
+      ...b.vias.filter((o) => o !== v && o.netId === v.netId && !gone.has(o) && near(o.x, o.y)).map((o) => ({ k: 'via' as const, v: o })),
+    ];
+    const holes = nodes.filter((n) => n.k === 'via' || (n.k === 'pad' && !!n.pad.drill)).sort((p, q) => dist(p) - dist(q));
+    function dist(n: Node) {
+      return n.k === 'pad' ? Math.hypot(n.pad.x - v.x, n.pad.y - v.y) : n.k === 'via' ? Math.hypot(n.v.x - v.x, n.v.y - v.y) : 0;
+    }
+    const touched = b.layers.map((l) => nodes.filter((n) => onLayer(n, l) && touch(self, n)));
+    const pours = b.layers.map((l) => pourAt(v.netId, l, v.x, v.y, v.pad / 2));
+    // (a via that touches nothing is a loose one, not this check's)
+    if (!touched.some((x) => x.length) && !pours.some((x) => x.length)) continue;
+    const joins = (h: Node) =>
+      b.layers.every((l, i) => {
+        if (touched[i]!.length) {
+          const reached = new Set<Node>([h]);
+          const todo = [h];
+          while (todo.length) {
+            const n = todo.pop()!;
+            for (const m of nodes) if (!reached.has(m) && onLayer(m, l) && touch(n, m)) reached.add(m), todo.push(m);
+          }
+          if (!touched[i]!.every((n) => reached.has(n))) return false;
+        }
+        if (!pours[i]!.length) return true;
+        const [hx, hy] = h.k === 'pad' ? [h.pad.x, h.pad.y] : h.k === 'via' ? [h.v.x, h.v.y] : [0, 0];
+        const hr = h.k === 'pad' ? Math.max(h.pad.w, h.pad.h) / 2 : h.k === 'via' ? h.v.pad / 2 : 0;
+        const there = pourAt(v.netId, l, hx, hy, hr);
+        if (!b.zones.length) return there.length > 0;
+        // the same pour, filled all along the line between them (not two islands of it)
+        const len = Math.hypot(hx - v.x, hy - v.y);
+        const steps = Math.ceil(len / 0.1);
+        return (there as typeof b.zones).some((z) => {
+          if (!pours[i]!.includes(z)) return false;
+          for (let s = 0; s <= steps; s++) {
+            const [x, y] = [v.x + ((hx - v.x) * s) / steps, v.y + ((hy - v.y) * s) / steps];
+            const clear = Math.hypot(x - v.x, y - v.y) <= v.pad / 2 + 0.6 || (h.k === 'pad' ? padPointDist(h.pad, x, y) : Math.hypot(x - hx, y - hy) - hr) <= 0.6;
+            if (!clear && !inRects(z.rects, x, y)) return false;
+          }
+          return true;
+        });
+      });
+    const h = holes.find(joins);
+    if (!h) continue;
+    gone.add(v);
+    if (focus && !focus.has(dv.id) && !touched.flat().some((n) => n.k === 'track' && focus.has(idOf(n.t) ?? ''))) continue;
+    const what = h.k === 'pad' ? `the plated hole of ${h.ref}` : h.k === 'via' ? `via ${idOf(h.v) ?? `at ${h.v.x.toFixed(2)}, ${h.v.y.toFixed(2)}`}` : '';
+    const d = dist(h);
+    out.push({
+      code: 'DRAW.REDUNDANT_VIA',
+      severity: 'warning',
+      message: `Via ${dv.id} (${b.netNames[v.netId] ?? v.netId}) joins nothing that ${what}, ${d.toFixed(2)} mm away, does not already join on every layer: erase_copper takes it out without changing what is connected (or keep it on purpose, e.g. for current, and waive this).`,
+      at: { x: v.x, y: v.y },
+      entities: [dv.id],
+    });
+  }
   return out;
 }
 

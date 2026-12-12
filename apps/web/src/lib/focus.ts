@@ -69,6 +69,7 @@ const SPOT_CODES = new Set([
   'DRAW.DANGLING',
   'DRAW.ANGLE',
   'DRAW.JOG',
+  'DRAW.REDUNDANT_VIA',
   'PLANE.SPLIT_CROSSING',
 ]);
 
