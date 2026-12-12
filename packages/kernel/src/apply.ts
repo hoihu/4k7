@@ -4,7 +4,7 @@
  */
 import { type Design, type EditOp, type OpResult } from '@4k7/schema';
 import { park, placeAt } from './blocklayout.ts';
-import { addCutout, addGraphic, addHole, addVias, arrange, attach, editGraphic, place, proposePlacement, refineStep, routeStep, setBoard, setFabProfile, setOutline, setPanel, setPlane, setPlaneStyle } from './boardops.ts';
+import { addCutout, addGraphic, addHole, addVias, arrange, attach, editGraphic, padFacing, place, proposePlacement, refineStep, routeStep, setBoard, setFabProfile, setOutline, setPanel, setPlane, setPlaneStyle } from './boardops.ts';
 import { drawPair, drawTrack, drawVia, editCopper, eraseCopper, lockCopper, unlockCopper, type OpContext, routeDrawn, setCopperMode } from './copperops.ts';
 import { boardCopy, nextId, reject } from './doc.ts';
 import { eraseOp, labelOp, moveSupplyOp, textOp, wireOp } from './drawops.ts';
@@ -208,8 +208,12 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return setBoard(d, op);
     case 'set_fab_profile':
       return setFabProfile(d, op);
-    case 'place':
-      return place(d, op, by);
+    case 'place': {
+      // a two-pin part with its signal pad turned away from the pin it connects to says so (issue #404)
+      const r = place(d, op, by);
+      const facing = padFacing(d, op.ref);
+      return facing ? { ...r, effect: `${r.effect}; ${facing}` } : r;
+    }
     case 'place_at':
       return placeAt(d, op, by);
     case 'park':
