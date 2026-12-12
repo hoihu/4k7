@@ -733,6 +733,14 @@ its copper's key, so sizing there would route every kept board again). A pad who
 before, a pad on that layer) waits for the pour like a pad with a reserved drop site, however close
 the two pads are (`onPour` in router.ts): asked for GND again on a finished 2-layer board, the
 helper laid a track beside every drop (7 on the buck) and now lays none.
+The helper's tracks then lose their jogs (`withoutJogs` in copperops.ts, issue #406): where an
+off-grid pad centre met the grid, a run of pieces with one shorter than the width (as `DRAW.JOG`)
+that lies along a single straight or 45° piece, every corner within half the width of it, becomes
+that piece. The ends never move, and a merge is kept only where the copper stays clear (`firstClash`,
+keep-outs) and meets every piece of its net the old one met. On the buck, FB between R1 and R2
+(pads on one line) was laid out 0.028 mm onto the grid and back and is now one straight piece. A jog
+that only a slid corner or a moved via takes out (a drop whose via is 0.01 mm off the pad's line)
+stays, and `DRAW.JOG` names it.
 
 **Checked at once.** What `draw_track`, `draw_pair`, `draw_via`, `edit_copper` and `tune_length` laid, and what a move dragged
 along, is checked when the transaction is applied (`annotateChecks`: the copper DRC, edge, fab
@@ -840,7 +848,9 @@ the agent may), the fab's limits, parts off the board or overlapping, `DRC.UNROU
 yet", unless `propose open_connections` says why). Warnings are soft, the agent's judgement:
 `DRAW.DANGLING` (a track end meeting no copper of its net; an end in the net's pour counts as
 joined only where the track's other end meets a pad, via or track of the net), `DRAW.ANGLE` (a piece off 45°, the
-short jog onto a pad aside), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
+short jog onto a pad aside), `DRAW.JOG` (a piece shorter than the track's width, at most 0.25 mm, that is
+not the whole track, as where an off-grid pad centre meets the grid; or a piece that turns back by more
+than 90° on the one before, an out-and-back zigzag), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:

@@ -741,8 +741,34 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       out.push({ code: 'DRC.PAD_OVERHANG', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) ends on ${ref} (${Math.min(on.pad.w, on.pad.h)} mm across) and its copper sticks out ${o.toFixed(2)} mm beyond the pad, toward the next pin or the part's body. Draw it again to the pad (draw_track brings a track wider than the pad in straight, square at the pad's end, and necks in at the pad's width), or narrow it (edit_copper width).`, at: { x: on.pad.x, y: on.pad.y }, entities: [id] });
     }
     if (odd) out.push({ code: 'DRAW.ANGLE', severity: 'warning', message: `Track ${id} (${name(t.netId)}) has a piece off the 45° directions (${odd.map((v) => v.toFixed(2)).join(', ')}); edit_copper with bend (no via) bends just that piece to 45°, keeping the other corners, where it is clear of other copper.`, at: { x: (odd[0] + odd[2]) / 2, y: (odd[1] + odd[3]) / 2 }, entities: [id] });
+    const jog = jogOf(t.pts, t.width);
+    if (jog) out.push({ code: 'DRAW.JOG', severity: 'warning', message: `Track ${id} (${name(t.netId)}) ${jog.what} at ${jog.x.toFixed(2)}, ${jog.y.toFixed(2)}; edit_copper with its corners in via, without the jog's, takes it out (where the end is a via off the pad's line, move the via onto it first).`, at: { x: jog.x, y: jog.y }, entities: [id] });
   }
   return out;
+}
+
+/**
+ * A jog in a track's points (DRAW.JOG): a piece shorter than the track's width (at most JOG_MM: the
+ * short leg a wide power track leaves its pad by is none) that is not the whole track (a step where
+ * an off-grid pad centre meets the grid), or two pieces where the second turns back by more than 90°
+ * on the first (an out-and-back zigzag). See docs/design/layout.md.
+ */
+export const jogLength = (width: number) => Math.min(width, JOG_MM);
+const JOG_MM = 0.25;
+export function jogOf(pts: number[], width: number): { what: string; x: number; y: number } | null {
+  const segs = segmentsOf(pts);
+  if (segs.length < 2) return null;
+  for (const [i, [ax, ay, bx, by]] of segs.entries()) {
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < jogLength(width) - EPS) return { what: `has a ${len.toFixed(3)} mm piece, shorter than its ${width} mm width (${[ax, ay, bx, by].map((v) => +v.toFixed(3)).join(', ')})`, x: (ax + bx) / 2, y: (ay + by) / 2 };
+    const prev = segs[i - 1];
+    if (!prev) continue;
+    const [ux, uy] = [prev[2] - prev[0], prev[3] - prev[1]];
+    const ul = Math.hypot(ux, uy);
+    // (more than 90°, with a margin for rounding: a 90° corner between two diagonals is fine)
+    if (ul > EPS && (ux * (bx - ax) + uy * (by - ay)) / (ul * len) < -0.02) return { what: `turns back on itself: a ${len.toFixed(3)} mm piece back along the ${ul.toFixed(3)} mm one before it`, x: ax, y: ay };
+  }
+  return null;
 }
 
 const inRects = (rects: number[], x: number, y: number) => {
