@@ -1054,7 +1054,7 @@ export const SetPlaneStyleOp = z.object({
   board: boardRef,
   layer: copperLayer,
   net: netName.describe('The net of the plane on that layer (a full plane or an area plane)'),
-  gap_mm: planeMm('An area plane: the gap between it and the plane round it, e.g. 0.5 to separate +3V3 from +5V clearly (default: the board\'s clearance)'),
+  gap_mm: planeMm('An area plane: the gap between it and the plane round it, e.g. 0.5 to separate +3V3 from +5V clearly (default: the board\'s clearance, at least 0.3; under 0.3 between two nets is PLANE.GAP_NARROW)'),
   clearance_mm: planeMm('How far the plane keeps from other nets\' pads, tracks and vias (default: the board\'s clearance); only the plane, tracks keep theirs'),
   edge_mm: planeMm('How far the plane is pulled back from the board edge and cutouts (default: the board\'s edge clearance)'),
   thermal: z.boolean().nullable().optional().describe('Thermal reliefs (a ring with four spokes) where the plane meets its own pads: true (default, easier to solder), false: joined solid (lower resistance, better for heat). Its own vias always join it solid, as in KiCad'),
@@ -1309,7 +1309,7 @@ export const QueryOp = z.discriminatedUnion('op', [
       .optional()
       .describe('get_board: which DRC findings to list. Many findings (a stricter clearance, say) do not fit in one answer: get_board lists 20, counts all of them by code (with the nets and parts they name most) and says how many are not listed; page on with offset or narrow by code, net or ref. With several boards and none named, it applies to each board'),
     brief: z.boolean().optional().describe('true: only the DRC findings and the routing (connections made and open, with what blocks them) and placement_measures, without the parts, planes, stack-up and the rest. For the check after an edit: a fraction of the full answer on a big board'),
-  }).describe('Board layout: outline, part positions (mm, centre, clockwise rotation, pinned or placed automatically), routing stats and DRC results (up to 20 listed; drc pages and filters them)'),
+  }).describe('Board layout: outline, part positions (mm, centre, clockwise rotation, pinned or placed automatically), routing stats and DRC results (up to 20 listed; drc pages and filters them); planes with the gap (area planes) and clearance in effect, defaults included'),
   z.object({
     op: z.literal('get_block'),
     board: boardRef,

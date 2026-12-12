@@ -262,7 +262,7 @@ export const PLANE_AREA_MARGIN = 1.5;
  * in mm; never below the board's own clearance and edge clearance.
  */
 export interface PlaneStyle {
-  /** An area plane: the gap to the plane round it (default: the board's clearance). */
+  /** An area plane: the gap to the plane round it (default: the board's clearance, at least PLANE_SPLIT_GAP). */
   gap?: number;
   /** From other nets' pads, tracks and vias (default: the board's clearance). */
   clearance?: number;
@@ -272,6 +272,23 @@ export interface PlaneStyle {
   thermal?: boolean;
   /** Width of the relief spokes. */
   spoke?: number;
+}
+
+/**
+ * The narrowest gap a split between two planes should have (mm): the default gap round an area
+ * plane, and below it PLANE.GAP_NARROW. The board's clearance is set for fine-pitch signals; a
+ * split between two supplies wants more. See docs/design/layout.md.
+ */
+export const PLANE_SPLIT_GAP = 0.3;
+
+/** The gap in effect round an area plane: its own (set_plane_style), else the board's clearance but at least PLANE_SPLIT_GAP. */
+export function planeAreaGap(clearance: number, style?: PlaneStyle): number {
+  return style?.gap !== undefined ? Math.max(clearance, style.gap) : Math.max(clearance, PLANE_SPLIT_GAP);
+}
+
+/** The clearance in effect from a plane to other nets' copper: its own (set_plane_style), never below the board's. */
+export function planeClearance(clearance: number, style?: PlaneStyle): number {
+  return Math.max(clearance, style?.clearance ?? 0);
 }
 
 /** Why a connection stayed open (the router's probe: what its way would have to cross). */
@@ -1716,7 +1733,7 @@ function boardFacts(b: BoardView, routed: boolean, drc?: DrcFilter) {
           ? 'out of date: the placement changed since the route step (route again when the placement is final)'
           : 'not routed yet (the route op, once the placement is final)',
     placement_measures: { ratsnest_mm: b.measures.ratsnestMm, ratsnest_crossings: b.measures.crossings, congestion_mm: b.measures.congestion.overflowMm, congestion_peak: b.measures.congestion.peak },
-    planes: b.planes.map((p) => ({ net: b.netNames[p.netId] ?? p.netId, layer: p.layer, dedicated: p.layer !== 'F.Cu' && p.layer !== 'B.Cu', automatic: p.auto, ...(p.area ? { area_mm: p.area, ...(p.under ? { under: p.under } : {}) } : {}), ...(p.style ? { style_mm: p.style } : {}) })),
+    planes: b.planes.map((p) => ({ net: b.netNames[p.netId] ?? p.netId, layer: p.layer, dedicated: p.layer !== 'F.Cu' && p.layer !== 'B.Cu', automatic: p.auto, ...(p.area ? { area_mm: p.area, ...(p.under ? { under: p.under } : {}), gap_mm: planeAreaGap(b.rules.clearance, p.style) } : {}), clearance_mm: planeClearance(b.rules.clearance, p.style), ...(p.style ? { style_mm: p.style } : {}) })),
     ...(b.viaGroups.length
       ? {
           via_groups: b.viaGroups.map((g) => {
