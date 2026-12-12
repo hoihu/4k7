@@ -1267,7 +1267,16 @@ export const QueryOp = z.discriminatedUnion('op', [
     text: z.string().optional().describe('Substring of refdes, part id, value or net name'),
     category: z.string().optional(),
   }),
-  z.object({ op: z.literal('get_component'), ref: componentRef }),
+  z
+    .object({
+      op: z.literal('get_component'),
+      ref: componentRef,
+      x_mm: z.number().optional().describe('get_component: with rot/side, the centre to give the pad positions for (default 0: offsets from the centre)'),
+      y_mm: z.number().optional().describe('get_component: as x_mm'),
+      rot: rot90.optional().describe('get_component: pads as they would lie at this rotation (as for place), without placing the part'),
+      side: z.enum(['top', 'bottom']).optional().describe('get_component: pads as they would lie on this side (default: its side now)'),
+    })
+    .describe("A part: its card facts, params, package, pins with their nets, constraints, and pads: each pad's centre (mm) and net. With any of x_mm, y_mm, rot, side: where the pads would land at that pose (place's rot and side; x_mm/y_mm default 0, giving offsets from the centre), so you can work out the place before you place it. Without them: where a placed part's pads are on its board now, or for a part not yet on the board (parked) their offsets from its centre at rot 0. pads_frame says which"),
   z
     .object({ op: z.literal('explain'), ref: componentRef.optional().describe('A part: explain it'), net: netName.optional().describe('A net: explain it (instead of ref)'), constraint: z.string().min(1).optional().describe('A ledger entry by its id ("k_12", as get_ledger and get_component show it): explain it (instead of ref or net)'), value: componentRef.optional().describe("A part's values: explain them (instead of ref, net or constraint)") })
     .describe("Why a part, a part's values, a net or a constraint is here, from what the design records; give one of ref, value, net, constraint. A part: the accepted changesets of this session that added and changed it (their summaries, who, when; then any pending change), the spec items that name or count it with their status, its ledger entries and waivers, its functional block, sheet and board, and its part card's provenance. A net: the changesets that created, renamed it or changed its attributes, each attribute (set_net names) with the changeset that last set it, the spec items that name or verify it, ledger entries and waivers that name it, its boards and the mates that carry it. A constraint (a ledger entry): its kind, text, value, strength and source (who, their words), the changesets that added it, changed it or replaced an earlier entry on the same subject with it, the parts (with their boards), pin, block and sheet it is about and the nets its words name, the spec items, waivers and findings that name it. A part's values (value: R1): each param with the changeset that last set it and the calc call that op gave (not re-run; matches: false when its result is not the value), the changesets that set and changed them (earlier values first), the param ledger entries and the spec items naming the part, its board. not_recorded says per kind what nothing records; nothing is guessed"),
