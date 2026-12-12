@@ -8,6 +8,7 @@ import {
   QueryOp,
   Transaction,
   emptyDesign,
+  type Component,
   type Design,
   type BoardSettings,
   type DesignSummary,
@@ -88,6 +89,7 @@ import { blockView } from './blocklayout.ts';
 import { suggestMoves } from './suggest.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
+import { padsAtPose } from './placer.ts';
 import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
@@ -822,6 +824,7 @@ export class Kernel {
         const c = findComponent(d, q.ref);
         if (!c) return queryError(`No component ${q.ref}`, 'REF_UNKNOWN', closest(q.ref!, Object.values(d.components).map((x) => x.refdes)));
         const card = cardOf(d, c.part);
+        const side = Object.values(d.ledger).some((k) => k.kind === 'layer' && k.a === c.id && k.value === 'bottom') ? 'bottom' : 'top';
         return {
           refdes: c.refdes,
           part: c.part,
@@ -831,7 +834,7 @@ export class Kernel {
           ...(c.dnp ? { dnp: true } : {}),
           ...(card?.padOnly ? { padOnly: true } : {}),
           /** The board side it is mounted on (a layer constraint; top unless told otherwise). */
-          side: Object.values(d.ledger).some((k) => k.kind === 'layer' && k.a === c.id && k.value === 'bottom') ? 'bottom' : 'top',
+          side,
           /** Every parameter this component may carry (the card's and the universal lcsc), for editors. */
           specs: card ? paramsOf(card) : {},
           ...(card && packageOptions(card).length ? { package: { ...packageChoice(card, c.params, d.packageDefaults), options: packageOptions(card) } } : {}),
@@ -842,6 +845,7 @@ export class Kernel {
             net: c.pins[p.number] ? d.nets[c.pins[p.number]!]?.name : c.noConnect.includes(p.number) ? '(no-connect)' : null,
           })),
           constraints: Object.values(d.ledger).filter((k) => k.a === c.id || k.b === c.id).map((k) => ({ id: k.id, text: describeConstraint(d, k), strength: k.strength })),
+          ...this.componentPads(d, c, side, q),
         };
       }
       case 'explain': {
@@ -1109,6 +1113,34 @@ export class Kernel {
         if (!ctx.sources) return { error: 'No projects folder: the app is not connected to the 4k7 server.' };
         return blocksOfProject(q.project, ctx.sources.files[q.project], ctx.sources.projects);
     }
+  }
+
+  /**
+   * get_component's pads: at the pose asked for, else where the part stands on its board now, else
+   * (not on the board: parked or no placement) its offsets from its centre at rot 0. See docs/design/ops-api.md.
+   */
+  private componentPads(d: Design, c: Component, side: 'top' | 'bottom', q: { x_mm?: number; y_mm?: number; rot?: number; side?: 'top' | 'bottom' }) {
+    const posed = q.x_mm !== undefined || q.y_mm !== undefined || q.rot !== undefined || q.side !== undefined;
+    let pose = { x: q.x_mm ?? 0, y: q.y_mm ?? 0, rot: q.rot ?? 0, side: q.side ?? side };
+    let frame = posed ? `at x ${pose.x}, y ${pose.y}, rot ${pose.rot}, ${pose.side}${q.x_mm === undefined && q.y_mm === undefined ? ': offsets from the centre' : ''}` : 'offsets from the centre at rot 0: not on the board';
+    if (!posed) {
+      const bid = boardOf(d, c);
+      const now = this.boardPlacement(bid).parts.find((p) => p.componentId === c.id);
+      if (now && !now.parked) {
+        pose = { x: now.x, y: now.y, rot: now.rot, side: now.side };
+        frame = `on the board now${multiBoard(d) ? ` (${d.boards![bid]!.name})` : ''}: x ${now.x}, y ${now.y}, rot ${now.rot}, ${now.side}`;
+      }
+    }
+    const pads = padsAtPose(d, c, pose);
+    if (!pads) return {};
+    const card = cardOf(d, c.part);
+    return {
+      pads_frame: `pad centres in mm, ${frame}`,
+      pads: pads.map((p) => {
+        const name = card?.pins.find((x) => x.number === p.number)?.name;
+        return { pad: p.number, ...(name && name !== p.number ? { name } : {}), net: p.netId ? (d.nets[p.netId]?.name ?? null) : null, x_mm: p.x, y_mm: p.y };
+      }),
+    };
   }
 
   /** get_board for one board: routing is expensive, so the routed board where it has been computed, otherwise placement only (drawn copper routes nothing: always computed). */
