@@ -96,6 +96,24 @@ function mirrored(fp: Footprint): Footprint {
   return { ...fp, pads: fp.pads.map((p) => ({ ...p, x: -p.x || 0 })), pin1: { x: -fp.pin1.x || 0, y: fp.pin1.y }, body: { ...fp.body, ...(chamfer ? { chamfer } : {}) } };
 }
 
+/**
+ * A part's pads at a pose, as the placer would put them (mirrored on the bottom, then turned):
+ * each pad's number, centre (mm) and net id. Null when it has no footprint. For get_component
+ * (docs/design/ops-api.md).
+ */
+export function padsAtPose(d: Design, comp: Component, pose: { x: number; y: number; rot: number; side: 'top' | 'bottom' }): { number: string; x: number; y: number; netId?: string }[] | null {
+  const card = cardOf(d, comp.part);
+  const pkg = card && packageOf(card, comp.params, d.packageDefaults);
+  const fp = pkg ? footprintFor(pkg, card!.pins.map((p) => p.number)) : null;
+  if (!fp?.ok) return null;
+  const foot = pose.side === 'bottom' ? mirrored(fp.footprint) : fp.footprint;
+  return foot.pads.map((p) => {
+    const [x, y] = rotate(p.x, p.y, pose.rot);
+    const net = padNet(comp, p);
+    return { number: p.number, x: r3(pose.x + x) || 0, y: r3(pose.y + y) || 0, ...(net ? { netId: net } : {}) };
+  });
+}
+
 /** A body corner as a direction from the body's centre (y down), and back. */
 export const CORNER: Record<BodyCorner, [number, number]> = { tl: [-1, -1], tr: [1, -1], br: [1, 1], bl: [-1, 1] };
 
