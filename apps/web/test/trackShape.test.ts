@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trackShape } from '../src/lib/trackShape.ts';
+import { glowShape, trackShape } from '../src/lib/trackShape.ts';
 
 // The overlays (selected-net glow, current heat map) and the 3D view draw a track's true copper:
 // the canvases have no test harness, so the shared shape is tested here. Issue #381.
@@ -36,5 +36,15 @@ describe('trackShape: the copper the overlays draw', () => {
   it('a filled polygon (draw_polygon): its area, not a 0 mm line round its outline', () => {
     const pts = [0, 0, 4, 0, 4, 4, 0, 4, 0, 0];
     expect(trackShape({ pts, width: 0, fill: true })).toEqual({ lines: [], polys: [pts] });
+  });
+
+  // the agent-focus glow (BoardCanvas focusTracks): grown by `grow` round the true copper
+  it('glowShape: a line `grow` wider, a polygon outlined `grow` wide (half each side), none round-capped past a square end', () => {
+    expect(glowShape({ pts: [0, 0, 4, 0], width: 0.5 }, 0.3)).toEqual({ lines: [{ pts: [0, 0, 4, 0], w: 0.8 }], polys: [] });
+    const rect = glowShape({ pts: [0, 0, 4, 0], width: 2, caps: ['square', 'square'] }, 0.4);
+    expect(rect.lines.every((l) => Math.max(...l.pts.filter((_, i) => i % 2 === 0)) + l.w / 2 <= 4 + 0.2 + 1e-9)).toBe(true);
+    expect(rect.polys.map((p) => p.w)).toEqual([0.4, 0.4]);
+    const pts = [0, 0, 4, 0, 4, 4, 0, 4, 0, 0];
+    expect(glowShape({ pts, width: 0, fill: true }, 0.4)).toEqual({ lines: [], polys: [{ pts, w: 0.4 }] });
   });
 });

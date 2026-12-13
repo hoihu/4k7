@@ -4,7 +4,7 @@
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
-  import { trackShape } from '../trackShape.ts';
+  import { glowShape, trackShape } from '../trackShape.ts';
   import { cellPitch, cellsLookExact } from '../pourCells.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
@@ -436,9 +436,9 @@
       <g class="selnet">
         <!-- (a square end, a taper or a polygon as its own shape, grown by the glow: trackShape) -->
         {#each selTracks as t, i (i)}
-          {@const sh = trackShape(t)}
-          {#each sh.lines as pts, j (j)}<path d={path(pts)} stroke-width={t.width + px * 7} />{/each}
-          {#each sh.polys as c, j (j)}<path class="area" d={polyPath(c)} stroke-width={px * 7} />{/each}
+          {@const sh = glowShape(t, px * 7)}
+          {#each sh.lines as l, j (j)}<path d={path(l.pts)} stroke-width={l.w} />{/each}
+          {#each sh.polys as c, j (j)}<path class="area" d={polyPath(c.pts)} stroke-width={c.w} />{/each}
         {/each}
         {#each selVias as v, i (i)}<circle cx={v.x} cy={v.y} r={v.pad / 2 + px * 3.5} />{/each}
       </g>
@@ -672,8 +672,13 @@
       <rect class="foc-area" x={focusArea.x} y={focusArea.y} width={focusArea.w} height={focusArea.h} stroke-width={px * 2} stroke-dasharray="{px * 6} {px * 4}" />
     {/if}
     {#each focusTracks as t, i (i)}
-      <path class="foc-track-glow" d={path(t.pts)} stroke-width={Math.max(t.width + px * 8, t.width * 2.2)} />
-      <path class="foc-track" d={path(t.pts)} stroke-width={Math.max(t.width, px * 2.5)} />
+      <!-- (its true copper, trackShape: a square end, a taper or a polygon as its shape, not a round-capped line) -->
+      {@const glow = glowShape(t, Math.max(px * 8, t.width * 1.2))}
+      {@const core = glowShape(t, Math.max(0, px * 2.5 - t.width))}
+      {#each glow.lines as l, j (j)}<path class="foc-track-glow" d={path(l.pts)} stroke-width={l.w} />{/each}
+      {#each glow.polys as c, j (j)}<path class="foc-track-glow area" d={polyPath(c.pts)} stroke-width={c.w} />{/each}
+      {#each core.lines as l, j (j)}<path class="foc-track" d={path(l.pts)} stroke-width={l.w} />{/each}
+      {#each core.polys as c, j (j)}<path class="foc-track area" d={polyPath(c.pts)} stroke-width={c.w} />{/each}
     {/each}
     {#each focusVias as v, i (i)}
       <circle class="foc-via" cx={v.x} cy={v.y} r={Math.max(v.pad / 2 + px * 5, v.pad * 0.9)} stroke-width={px * 2.2} />
@@ -795,6 +800,8 @@
   .part.foc .hit { fill: rgba(255, 216, 102, 0.16); }
   .foc-track-glow { fill: none; stroke: #fff27a; stroke-opacity: 0.35; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
   .foc-track { fill: none; stroke: #fff799; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .foc-track-glow.area { fill: #fff27a; fill-opacity: 0.35; }
+  .foc-track.area { fill: #fff799; }
   .foc-via { fill: rgba(255, 242, 122, 0.2); stroke: #fff27a; pointer-events: none; }
   .foc-area { fill: rgba(255, 216, 102, 0.12); stroke: #ffd866; pointer-events: none; }
   .foc-spot { fill: none; stroke: #ffd866; pointer-events: none; }
