@@ -1343,6 +1343,11 @@ export const QueryOp = z.discriminatedUnion('op', [
     nets: z.array(netName).optional().describe('get_net_quality: only these nets (default: every signal net with copper on the board, supplies and plane nets left out)'),
   }).describe('How well each net\'s copper is drawn, as numbers to read after a copper edit instead of a picture: length_mm (its tracks), detour (that length over its pads\' shortest tree, 1 = straight), vias, bends, short_pieces (pieces shorter than the track\'s width, as DRAW.JOG), staircases (a diagonal, straight, diagonal run edit_copper straighten may take out) and findings (its open board findings by code: DRAW.JOG, DRAW.ANGLE, DRC.PAD_OVERHANG, DRC.ACID_TRAP, ...). Worst first (findings, short pieces and staircases, then vias, then detour), at most 40, then "and N more". Drawn and router copper alike'),
   z.object({
+    op: z.literal('get_changes'),
+    board: boardRef,
+    since: z.enum(['last', 'opened', 'committed']).optional().describe('get_changes: compared with what. last (default): this board at your previous get_changes (the first time: as the design was opened); opened: as the design was opened; committed: the last accepted design, so only the pending change'),
+  }).describe('What changed on the board since you last looked, as numbers instead of comparing pictures: parts moved, turned, flipped, added or removed (ref, from and to, moved_mm), tracks and vias added, removed or changed (id, net, layer, length_mm), planes set or taken away, and board findings introduced and resolved by code. Empty lists left out: an answer with nothing but the board means nothing changed. At most 30 per list. Each call is the next one\'s "last" (per board); without board on a design of several boards, every board\'s'),
+  z.object({
     op: z.literal('get_board'),
     board: boardRef,
     project: z.string().min(1).optional().describe('Another project in the projects folder, by its id (as for list_blocks): its board as stored, read-only; board then names one of its boards (default its first). Copper only where its stored copper is current'),

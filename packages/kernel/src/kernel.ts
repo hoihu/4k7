@@ -93,6 +93,7 @@ import { suggestMoves } from './suggest.ts';
 import { neighbourhood, type Centre } from './neighbourhood.ts';
 import { REGION_MAX_MM, regionAscii } from './regionascii.ts';
 import { netQuality } from './netquality.ts';
+import { boardChanges, type Look } from './changes.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
@@ -180,6 +181,9 @@ export class Kernel {
   private history: HistoryEntry[] = [];
   private historySeq = 1;
   private pendingSummaries: string[] = [];
+  /** The design as opened (constructor, load), and each board's working copy at the last get_changes on it, by board id: what get_changes compares with. */
+  private opened: Design;
+  private looks = new Map<string, Design>();
   /** The Optimize area while the agent works on it, with the state it started from. */
   private scoped: { sc: ResolvedScope; sheet: SheetView; pos: Map<string, readonly number[]>; circuit: string } | null = null;
   /** The SCH checks with the levels they run at (setChecks); the shipped levels until the user changes them. */
@@ -189,6 +193,7 @@ export class Kernel {
     this.committed = design ? migrate(clone(design)) : emptyDesign();
     syncDrawing(this.committed);
     this.draft = this.committed;
+    this.opened = this.committed;
   }
 
   /* ------------------------------ analysis -------------------------------- */
@@ -766,9 +771,9 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_net_quality' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_net_quality' || q.op === 'get_changes' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
-    const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles';
+    const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles' || q.op === 'get_changes';
     if (onBoard) {
       const ref = (q as { board?: string }).board;
       if (ref !== undefined) {
@@ -1169,6 +1174,18 @@ export class Kernel {
           ...netQuality(b, copperWithIds(d, b), nets, (n) => !!d.nets[n] && !isPowerNet(d.nets[n]!), name),
         };
       }
+      case 'get_changes': {
+        // what changed on a board since the last look (docs/design/ops-api.md); every board when none is named
+        const ids = q.board === undefined && multiBoard(all) ? boardList(all).map((b) => b.id) : [bid];
+        const answers = ids.map((id) => {
+          const base = q.since === 'opened' ? this.opened : q.since === 'committed' ? this.committed : (this.looks.get(id) ?? this.opened);
+          this.looks.set(id, all);
+          const name = (n: string) => all.nets[n]?.name ?? base.nets[n]?.name ?? n;
+          const before = boardList(base).some((b) => b.id === id) ? this.lookAt(base, id) : null;
+          return { ...(multiBoard(all) ? { board: boardList(all).find((x) => x.id === id)?.name } : {}), ...boardChanges(before, this.lookAt(all, id), name) };
+        });
+        return q.board === undefined && multiBoard(all) ? { boards: answers } : answers[0];
+      }
       case 'get_board':
         return this.boardAnswer(all, bid, q.drc, q.brief);
       case 'get_block': {
@@ -1236,6 +1253,14 @@ export class Kernel {
   }
 
   /** get_board for one board: routing is expensive, so the routed board where it has been computed, otherwise placement only (drawn copper routes nothing: always computed). */
+  /** Board `id` of `d` for get_changes: as routed or drawn where that routes nothing, else its placement (copper unknown). */
+  private lookAt(d: Design, id: string): Look {
+    const f = this.focus(d, id);
+    const routed = this.routedFor(d, id);
+    const b = routed ?? placedOf(f);
+    return { b, copper: routed ? copperWithIds(f, routed) : { tracks: [], vias: [] }, routed: !!routed };
+  }
+
   private boardAnswer(all: Design, id: string, drc?: DrcFilter, brief = false) {
     const d = this.focus(all, id);
     // (the copper the design keeps for this placement too, as propose's checks read it: routedNow)
@@ -1426,6 +1451,8 @@ export class Kernel {
     this.history = [];
     this.pendingSummaries = [];
     this.scoped = null;
+    this.opened = this.committed;
+    this.looks.clear();
   }
 
   rename(name: string): void {
