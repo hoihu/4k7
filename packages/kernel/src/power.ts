@@ -58,16 +58,16 @@ export interface PowerSource {
 
 /**
  * The switch nodes of switching regulators: nets on an IC's pin named SW, LX or PH (SW1, LX2 …),
- * whatever type the card gives that pin (often a plain output).
+ * whatever type the card gives that pin (often a plain output): net id → the regulator's component id.
  */
-export function switchNodes(d: Design): Set<string> {
-  const out = new Set<string>();
+export function switchNodes(d: Design): Map<string, string> {
+  const out = new Map<string, string>();
   for (const c of Object.values(d.components)) {
     const card = cardOf(d, c.part);
     if (!card || card.category !== 'ic' || c.dnp) continue;
     for (const p of card.pins) {
       const net = c.pins[p.number];
-      if (net && p.type !== 'pwr_in' && /^(SW|LX|PH)\d*$/i.test(p.name)) out.add(net);
+      if (net && p.type !== 'pwr_in' && /^(SW|LX|PH)\d*$/i.test(p.name) && !out.has(net)) out.set(net, c.id);
     }
   }
   return out;

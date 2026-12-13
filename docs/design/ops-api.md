@@ -254,6 +254,7 @@ transactions of the same ops.
                 "ref": "U1", "regulator": "linear", // linear | switching, left out when neither is clear
                 "from": "+5V" },                   // the regulator's input rail
     "through": [{ "ref": "R1", "category": "resistor", "from": "+3V3" }], // series parts from the source down to this rail
+    "also_through": [{ "ref": "Q1", "category": "transistor", "from": "+5V" }], // a MOSFET from another rail (bypass, load switch); not in the budget
     "feeds": ["+1V8"],                             // the rails fed from this one (through a regulator or series parts)
     "supplies": ["U2"],                            // parts with a power input on it
     "loads": [{ "pin": "U2.3", "a": 0.1 }],        // set_net loads
@@ -280,11 +281,16 @@ gives none of these fields:
 
 A rail on two boards without `crosses` has no mated pin carrying it (`ERC.BOARD_CROSSING`).
 
-A source is a part's power output pin (a regulator; `from` is its power input's rail), a connector's pin
-on an external net, or a battery's pins (a part whose card says battery or cell, or refdes BT). Current
+A source is a part's power output pin (a regulator; `from` is its power input's rail), a switching
+regulator's switch node (an IC's SW, LX or PH pin, whatever type its card gives it, as `switchNodes` in
+`power.ts`: the rail behind its inductor shows the regulator, switching, with the inductor in `through`),
+a connector's pin on an external net, or a battery's pins (a part whose card says battery or cell, or
+refdes BT). Current
 then flows through series parts (inductors, ferrite beads, fuses, diodes, a choke's windings; a resistor
-only between two power nets, as elsewhere it is a pull-up or a divider), away from the sources; a rail with
-neither is `unknown`. `dissipation` is on the rail a linear regulator drives directly; a switcher's rail
+only between two power nets, as elsewhere it is a pull-up or a divider), away from the sources, never into
+ground and out of a switch node only through its inductor; a rail with neither is `unknown`. A MOSFET
+between two rails (a bypass, a load switch) is listed in `also_through` of the rail on its drain
+(P-channel) or source (N-channel), as a second path beside the source. `dissipation` is on the rail a linear regulator drives directly; a switcher's rail
 has none. The budget is `unknown` without max_current, and where a switcher is fed (its input current
 depends on its efficiency).
 

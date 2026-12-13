@@ -11,7 +11,7 @@ import { isSwitcher, linearRegulators } from './checks.ts';
 import { cardOf, isGroundNet, isPowerNet, natCmp, netMembers } from './doc.ts';
 import { boardList, boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { matePairs } from './mates.ts';
-import { powerWalk, seriesEdges, type SeriesEdge } from './power.ts';
+import { powerWalk, seriesEdges, switchNodes, type SeriesEdge } from './power.ts';
 import { loadsDraw, statedLoads } from './current.ts';
 import { r3 } from './geom.ts';
 
@@ -58,11 +58,26 @@ export function powerTreeAnswer(d: Design): unknown {
       if (s) (direct.get(net) ?? direct.set(net, []).get(net)!).push(s);
     }
   }
+  // a switching regulator's switch node (SW, LX, PH), also where the card makes that pin a plain
+  // output: the regulator feeds it, and through the inductor the rail behind it (as powerSources)
+  const sw = switchNodes(d);
+  for (const [net, id] of sw) {
+    const c = d.components[id]!;
+    if (direct.get(net)?.some((s) => s.ref === c.refdes)) continue;
+    const card = cardOf(d, c.part)!;
+    const input = card.pins.map((p) => (p.type === 'pwr_in' ? c.pins[p.number] : undefined)).find((n) => !!n && !isGroundNet(d.nets[n]!));
+    (direct.get(net) ?? direct.set(net, []).get(net)!).push({ kind: 'regulator', ref: c.refdes, regulator: 'switching', ...(input ? { from: name(input) } : {}) });
+  }
 
   // the series parts current flows through, away from the sources; a resistor only between two rails
-  // (between a rail and a signal it is a pull-up or a divider)
+  // (between a rail and a signal it is a pull-up or a divider); never into ground, and out of a switch
+  // node only through an inductor (not its catch diode)
   const edges = seriesEdges(d);
-  const pass = (e: SeriesEdge, from?: string) => !d.components[e.componentId]?.dnp && (e.category !== 'resistor' || (rail(e.to) && (from === undefined || rail(from))));
+  const pass = (e: SeriesEdge, from?: string) =>
+    !d.components[e.componentId]?.dnp &&
+    !(d.nets[e.to] && isGroundNet(d.nets[e.to]!)) &&
+    (from === undefined || !sw.has(from) || e.category === 'inductor') &&
+    (e.category !== 'resistor' || (rail(e.to) && (from === undefined || rail(from))));
   const from = new Map<SeriesEdge, string>([...edges].flatMap(([n, list]) => list.map((e) => [e, n] as const)));
   const depth = powerWalk(d, direct.keys(), edges, (e) => pass(e, from.get(e)));
 
@@ -78,6 +93,19 @@ export function powerTreeAnswer(d: Design): unknown {
   };
 
   const rails = nets.filter((n) => rail(n.id)).sort((a, b) => natCmp(a.name, b.name));
+  // a MOSFET between two rails (a bypass or a load switch): a second path into the rail on its drain
+  // (P-channel) or source (N-channel), from the other; it is not in the budget
+  const switched = new Map<string, Hop[]>();
+  for (const c of Object.values(d.components).sort((a, b) => natCmp(a.refdes, b.refdes))) {
+    const card = cardOf(d, c.part);
+    if (!card || c.dnp || card.category !== 'transistor') continue;
+    const at = (re: RegExp) => card.pins.filter((p) => re.test(p.name)).map((p) => c.pins[p.number]);
+    const [ss, ds] = [at(/^(S|SOURCE)$/i), at(/^(D|DRAIN)$/i)];
+    const [s, dr] = [ss[0], ds[0]];
+    if (!s || !dr || s === dr || !ss.every((x) => x === s) || !ds.every((x) => x === dr) || !rail(s) || !rail(dr)) continue;
+    const [up, down] = /p-?channel|pmos|\bp-?fet/i.test(`${card.id} ${card.description} ${card.title ?? ''}`) ? [s, dr] : [dr, s];
+    (switched.get(down) ?? switched.set(down, []).get(down)!).push({ ref: c.refdes, category: card.category, from: name(up) });
+  }
   const byName = new Map(rails.map((n) => [n.name, n]));
   const info = new Map(rails.map((n) => [n.id, resolve(n.id)]));
   /** The rail a rail is fed from, and whether its current passes unchanged (series parts, a linear regulator). */
@@ -162,6 +190,7 @@ export function powerTreeAnswer(d: Design): unknown {
       voltage: n.attrs.voltage ?? 'unknown',
       source,
       ...(through.length ? { through } : {}),
+      ...(switched.has(n.id) ? { also_through: switched.get(n.id) } : {}),
       ...(down.length ? { feeds: down.map((x) => x.net.name) } : {}),
       ...(supplies.length ? { supplies } : {}),
       ...(loads.length ? { loads } : {}),
