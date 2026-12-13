@@ -91,6 +91,7 @@ import { tryPlacements } from './trial.ts';
 import { blockView } from './blocklayout.ts';
 import { suggestMoves } from './suggest.ts';
 import { neighbourhood, type Centre } from './neighbourhood.ts';
+import { REGION_MAX_MM, regionAscii } from './regionascii.ts';
 import { netQuality } from './netquality.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
@@ -765,7 +766,7 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_net_quality' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_net_quality' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
     const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles';
     if (onBoard) {
@@ -1097,14 +1098,9 @@ export class Kernel {
         let centre: Centre;
         let at: Record<string, unknown>;
         if (q.ref !== undefined) {
-          const [head, tail] = q.ref.includes('.') && q.pad === undefined ? [q.ref.slice(0, q.ref.indexOf('.')), q.ref.slice(q.ref.indexOf('.') + 1)] : [q.ref, q.pad];
-          const c = findComponent(d, head);
-          if (!c) return queryError(`No component ${head}`, 'REF_UNKNOWN', closest(head, Object.values(d.components).map((x) => x.refdes)));
-          const part = b.parts.find((p) => p.componentId === c.id);
-          if (!part) return queryError(`${c.refdes} is not on the board (no footprint)`, 'REF_UNKNOWN', []);
-          if (tail === undefined) return queryError(`Say which pad of ${c.refdes} with pad`, 'PIN_UNKNOWN', part.pads.map((p) => p.number));
-          const pad = part.pads.find((p) => padHasPin(p, tail)) ?? part.pads.find((p) => padHasPin(p, cardOf(d, c.part)?.pins.find((x) => x.name.toUpperCase() === tail.toUpperCase())?.number ?? ''));
-          if (!pad) return queryError(`${c.refdes} has no pad ${tail}`, 'PIN_UNKNOWN', closest(tail, part.pads.map((p) => p.number)));
+          const found = padOfRef(d, b, q.ref, q.pad, true);
+          if ('error' in found) return found;
+          const { part, pad } = found as { part: BoardView['parts'][number]; pad: BoardView['parts'][number]['pads'][number] };
           centre = { kind: 'pad', part: part.refdes, pad };
           at = { pad: `${part.refdes}.${pad.number}`, ...(pad.netId ? { net: name(pad.netId) } : {}), at: [pad.x, pad.y] };
         } else if (q.id !== undefined) {
@@ -1126,6 +1122,28 @@ export class Kernel {
           ...(q.layer ? { layer: q.layer } : {}),
           ...(b.routing === 'done' ? {} : { copper: 'the router\'s copper is not routed for this placement: route first (pads, courtyards and keep-outs are listed)' }),
           ...neighbourhood(b, copper, centre, r, q.layer, name),
+        };
+      }
+      case 'get_region_ascii': {
+        // a raster of a small region on one layer (docs/design/ops-api.md)
+        const b = this.board({}, bid);
+        let area: [number, number, number, number];
+        if (q.rect) area = [q.rect.x_mm, q.rect.y_mm, q.rect.x_mm + q.rect.width_mm, q.rect.y_mm + q.rect.height_mm];
+        else if (q.ref !== undefined) {
+          const found = padOfRef(d, b, q.ref, undefined, false);
+          if ('error' in found) return found;
+          const c = found.pad ?? found.part;
+          const r = q.r_mm ?? 1.5;
+          area = [c.x - r, c.y - r, c.x + r, c.y + r];
+        } else return { error: 'get_region_ascii needs a region: rect, or ref (a part or pad) with r_mm.' };
+        if (area[2] - area[0] > REGION_MAX_MM + 1e-9 || area[3] - area[1] > REGION_MAX_MM + 1e-9) return { error: `The region is at most ${REGION_MAX_MM} × ${REGION_MAX_MM} mm: give a smaller rect (get_board_image shows a larger one).` };
+        const layer = q.layer ?? 'F.Cu';
+        if (!b.layers.includes(layer)) return { error: `The board has no layer ${layer}: it has ${b.layers.join(', ')}.` };
+        return {
+          ...(multiBoard(all) ? { board: boardList(all).find((x) => x.id === bid)?.name } : {}),
+          ...(q.ref !== undefined ? { around: q.ref } : {}),
+          ...(b.routing === 'done' || b.drawn ? {} : { copper: 'the router\'s copper is not routed for this placement: route first (pads, courtyards and keep-outs are shown)' }),
+          ...regionAscii(b, copperWithIds(d, b), area, layer, q.cell_mm ?? 0.1, (id) => d.nets[id]?.name ?? id),
         };
       }
       case 'get_net_quality': {
@@ -1410,6 +1428,23 @@ export class Kernel {
 }
 
 /* --------------------------------- helpers -------------------------------- */
+
+/**
+ * The part and pad a query names: ref "U1" with pad, or "U1.3" (the pad's number or its pin's name).
+ * Without a pad, the part alone unless `needPad`.
+ */
+function padOfRef(d: Design, b: BoardView, ref: string, padName: string | undefined, needPad: boolean) {
+  type Part = BoardView['parts'][number];
+  const [head, tail] = ref.includes('.') && padName === undefined ? [ref.slice(0, ref.indexOf('.')), ref.slice(ref.indexOf('.') + 1)] : [ref, padName];
+  const c = findComponent(d, head);
+  if (!c) return queryError(`No component ${head}`, 'REF_UNKNOWN', closest(head, Object.values(d.components).map((x) => x.refdes)));
+  const part = b.parts.find((p) => p.componentId === c.id);
+  if (!part) return queryError(`${c.refdes} is not on the board (no footprint)`, 'REF_UNKNOWN', []);
+  if (tail === undefined) return needPad ? queryError(`Say which pad of ${c.refdes} with pad`, 'PIN_UNKNOWN', part.pads.map((p) => p.number)) : { part, pad: undefined };
+  const pad = part.pads.find((p) => padHasPin(p, tail)) ?? part.pads.find((p) => padHasPin(p, cardOf(d, c.part)?.pins.find((x) => x.name.toUpperCase() === tail.toUpperCase())?.number ?? ''));
+  if (!pad) return queryError(`${c.refdes} has no pad ${tail}`, 'PIN_UNKNOWN', closest(tail, part.pads.map((p) => p.number)));
+  return { part, pad } as { part: Part; pad: Part['pads'][number] | undefined };
+}
 
 const isShort = (x: Diagnostic) => x.code === 'DRC.SHORT' || x.code === 'DRC.CLEARANCE';
 const shortsOf = new WeakMap<BoardView, Diagnostic[]>();
