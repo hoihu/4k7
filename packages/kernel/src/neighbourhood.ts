@@ -117,7 +117,7 @@ export const box = (s: Shape): [number, number, number, number] => {
 
 /** Board directions, y down: N is towards y−, E towards x+. */
 const DIRS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
-function direction(dx: number, dy: number): string {
+export function direction(dx: number, dy: number): string {
   if (Math.hypot(dx, dy) < 1e-6) return 'here';
   const a = Math.atan2(dy, dx);
   return DIRS[(Math.round(a / (Math.PI / 4)) + 8) % 8]!;
