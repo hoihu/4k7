@@ -38,14 +38,14 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 ];
 
 /** The query ops Kernel.query reads on one board (its `onBoard` test). */
-const BOARD_QUERIES = ['get_block', 'get_board', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'suggest_moves', 'try_placements'];
+const BOARD_QUERIES = ['get_block', 'get_board', 'get_changes', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'suggest_moves', 'try_placements'];
 
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather
  * than inferring one. The others infer their board as edits do (boardFor): from the parts they
  * name, else from nets on one board only; else BOARD_AMBIGUOUS.
  */
-const EVERY_BOARD_WHEN_UNNAMED = ['get_board', 'get_fab_profiles'];
+const EVERY_BOARD_WHEN_UNNAMED = ['get_board', 'get_changes', 'get_fab_profiles'];
 
 /**
  * The least each board query needs to parse, so the kernel gets as far as resolving its board. They
@@ -55,6 +55,7 @@ const QUERY_ARGS: Record<string, Record<string, unknown>> = {
   get_block: {},
   get_board: {},
   get_copper: {},
+  get_changes: {},
   get_current_map: {},
   get_fab_profiles: {},
   get_neighbourhood: { x_mm: 5, y_mm: 5 },
@@ -69,6 +70,7 @@ const ON_SECOND_BOARD: Record<string, Record<string, unknown>> = {
   get_block: { block: 'LED' },
   get_board: { drc: { ref: 'R4' } },
   get_copper: { nets: ['LED_A'] },
+  get_changes: {},
   get_current_map: { nets: ['LED_A'] },
   get_fab_profiles: {},
   get_neighbourhood: { ref: 'R4', pad: '1' },
