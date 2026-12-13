@@ -60,6 +60,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRC.PAD_OVERHANG': {},
   'DRC.PLANE_VIAS': {},
   'DRC.POLARITY_UNKNOWN': {},
+  'DRC.POUR_SLIVER': {},
   'DRC.ROOM': {},
   'DRC.ROUTING_INCOMPLETE': {},
   'DRC.SHARED_PAD_NETS': {},

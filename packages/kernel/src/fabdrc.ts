@@ -305,6 +305,180 @@ export function fabCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[]
   }
   out.push(...spacing(b, true, ids));
   out.push(...filledVias(b));
+  out.push(...pourSlivers(b));
+  return out;
+}
+
+/** The most pixels a pour's raster for the sliver check has: a bigger pour gets coarser pixels. */
+const SLIVER_PIXELS = 8e6;
+
+/**
+ * Pieces of a pour or plane (its exact shape, as the Gerber writes it) narrower than the fab etches
+ * (its minimum track): a strip left between the pour's edge and another net's clearance, a neck
+ * between two cuts. A morphological opening on a raster of the shape: the copper no disc of that
+ * width fits round is a sliver. Pixels are an eighth of the width (coarser on a pour of more than
+ * SLIVER_PIXELS), and a pixel's worth is allowed either side, so a piece is flagged when it is
+ * narrower than the minimum less two pixels; pieces smaller than the width squared or shorter than
+ * three widths (a sharp corner rounded off) are not. See docs/design/fab-rules.md.
+ */
+function pourSlivers(b: BoardView): Diagnostic[] {
+  const fab = b.fab!;
+  const min = fab.limits.track;
+  const out: Diagnostic[] = [];
+  for (const z of b.zones) {
+    const sh = z.shape;
+    if (!sh || !(min > 0)) continue;
+    const [x0, y0, x1, y1] = sh.outline;
+    if (x1 <= x0 || y1 <= y0) continue;
+    const p = Math.max(min / 8, Math.sqrt(((x1 - x0) * (y1 - y0)) / SLIVER_PIXELS));
+    // pixel i, j has its centre at x0 + (i − ½)·p, y0 + (j − ½)·p; a border of pixels without copper round it
+    const W = Math.ceil((x1 - x0) / p) + 2;
+    const H = Math.ceil((y1 - y0) / p) + 2;
+    // copper 255, none 0: what the distances below start from
+    const N = W * H;
+    const edge = new Uint8Array(N);
+    const Y = (j: number) => y0 + (j - 0.5) * p;
+    const rows = (a: number, c: number): [number, number] => [Math.max(1, Math.ceil((a - y0) / p + 0.5)), Math.min(H - 2, Math.floor((c - y0) / p + 0.5))];
+    /** Sets the pixels of row j whose centres lie from xa to xb. */
+    const row = (j: number, xa: number, xb: number, v: number) => {
+      const [i0, i1] = [Math.max(1, Math.ceil((xa - x0) / p + 0.5)), Math.min(W - 2, Math.floor((xb - x0) / p + 0.5))];
+      if (i0 <= i1) edge.fill(v, j * W + i0, j * W + i1 + 1);
+    };
+    /** The polygon (even–odd), row by row. */
+    const poly = (pts: number[], v: number) => {
+      const ys = pts.filter((_, i) => i % 2 === 1);
+      const [j0, j1] = rows(Math.min(...ys), Math.max(...ys));
+      for (let j = j0; j <= j1; j++) {
+        const y = Y(j);
+        const xs: number[] = [];
+        for (let k = 0, n = pts.length; k < n; k += 2) {
+          const [ax, ay, bx, by] = [pts[k]!, pts[k + 1]!, pts[(k + 2) % n]!, pts[(k + 3) % n]!];
+          if (ay <= y !== by <= y) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
+        }
+        xs.sort((u, w) => u - w);
+        for (let k = 0; k + 1 < xs.length; k += 2) row(j, xs[k]!, xs[k + 1]!, v);
+      }
+    };
+    /** A stroke, segment by segment: on each row a capsule is one span (its end discs and the band between). */
+    const stroke = (pts: number[], w: number, v: number) => {
+      const r = w / 2;
+      for (let q = 0; q + 1 < pts.length; q += 2) {
+        const [ax, ay] = [pts[q]!, pts[q + 1]!];
+        const [bx, by] = pts.length === 2 ? [ax, ay] : [pts[q + 2]!, pts[q + 3]!];
+        if (pts.length > 2 && q + 3 >= pts.length) break;
+        const [dx, dy] = [bx - ax, by - ay];
+        const L = Math.hypot(dx, dy);
+        const [j0, j1] = rows(Math.min(ay, by) - r, Math.max(ay, by) + r);
+        for (let j = j0; j <= j1; j++) {
+          const y = Y(j);
+          let [lo, hi] = [Infinity, -Infinity];
+          for (const [cx, cy] of [[ax, ay], [bx, by]] as const) {
+            const h = r * r - (y - cy) ** 2;
+            if (h >= 0) [lo, hi] = [Math.min(lo, cx - Math.sqrt(h)), Math.max(hi, cx + Math.sqrt(h))];
+          }
+          if (L > 0) {
+            // 0 ≤ along ≤ L and |across| ≤ r, each linear in x on this row
+            let [u, w] = [-Infinity, Infinity];
+            for (const [k, at, c0, c1] of [[dx / L, ((y - ay) * dy) / L, 0, L], [dy / L, (-(y - ay) * dx) / L, -r, r]] as const) {
+              if (Math.abs(k) < 1e-12) {
+                if (at < c0 || at > c1) [u, w] = [Infinity, -Infinity];
+                continue;
+              }
+              const [e0, e1] = [(c0 - at) / k + ax, (c1 - at) / k + ax];
+              [u, w] = [Math.max(u, Math.min(e0, e1)), Math.min(w, Math.max(e0, e1))];
+            }
+            if (u <= w) [lo, hi] = [Math.min(lo, u), Math.max(hi, w)];
+          }
+          if (lo <= hi) row(j, lo, hi, v);
+        }
+      }
+    };
+    const rect = (rx0: number, ry0: number, rx1: number, ry1: number, v: number) => {
+      const [j0, j1] = rows(ry0, ry1);
+      for (let j = j0; j <= j1; j++) row(j, rx0, rx1, v);
+    };
+    if (sh.clip) poly(sh.clip, 255);
+    else rect(x0, y0, x1, y1, 255);
+    for (const c of sh.cuts) {
+      if (c.k === 'circle') stroke([c.x, c.y], c.d, 0);
+      else if (c.k === 'rect') rect(c.x, c.y, c.x + c.w, c.y + c.h, 0);
+      else if (c.k === 'poly') poly(c.pts, 0);
+      else stroke(c.pts, c.w, 0);
+    }
+    for (const a of sh.adds) stroke(a.pts, a.w, 255);
+    // the distance of each copper pixel to the nearest pixel without, in fifths of a pixel (two
+    // chamfer passes: 5 to a side, 7 to a corner), up to 255
+    const chamfer = (d: Uint8Array) => {
+      for (let j = 1; j < H - 1; j++)
+        for (let k = j * W + 1, end = j * W + W - 1; k < end; k++) {
+          let v = d[k]!;
+          if (!v) continue;
+          let t = d[k - 1]! + 5;
+          if (t < v) v = t;
+          if ((t = d[k - W]! + 5) < v) v = t;
+          if ((t = d[k - W - 1]! + 7) < v) v = t;
+          if ((t = d[k - W + 1]! + 7) < v) v = t;
+          d[k] = v;
+        }
+      for (let j = H - 2; j > 0; j--)
+        for (let k = j * W + W - 2, end = j * W; k > end; k--) {
+          let v = d[k]!;
+          if (!v) continue;
+          let t = d[k + 1]! + 5;
+          if (t < v) v = t;
+          if ((t = d[k + W]! + 5) < v) v = t;
+          if ((t = d[k + W + 1]! + 7) < v) v = t;
+          if ((t = d[k + W - 1]! + 7) < v) v = t;
+          d[k] = v;
+        }
+    };
+    chamfer(edge);
+    // where a disc of the minimum width (less a pixel's tolerance) fits, and the copper such discs cover
+    const R = min / 2 - p;
+    const fits = 5 * (R / p + 0.5);
+    const fit = new Uint8Array(N);
+    for (let k = 0; k < N; k++) fit[k] = edge[k]! >= fits ? 0 : 255;
+    chamfer(fit);
+    // the slivers: connected pieces of copper no disc covers
+    const reach = 5 * (R / p + 1);
+    const thin = edge;
+    for (let k = 0; k < N; k++) thin[k] = thin[k] && fit[k]! > reach ? 1 : 0;
+    let n = 0;
+    let worst: { area: number; wide: number; x: number; y: number } | undefined;
+    const stack: number[] = [];
+    for (let s = 0; s < N; s++) {
+      if (!thin[s]) continue;
+      thin[s] = 0;
+      stack.push(s);
+      let count = 0;
+      let [bi0, bi1, bj0, bj1] = [W, 0, H, 0];
+      while (stack.length) {
+        const k = stack.pop()!;
+        const i = k % W;
+        const j = (k - i) / W;
+        count++;
+        if (i < bi0) bi0 = i;
+        if (i > bi1) bi1 = i;
+        if (j < bj0) bj0 = j;
+        if (j > bj1) bj1 = j;
+        for (const q of [k - 1, k + 1, k - W, k + W]) if (thin[q]) (thin[q] = 0), stack.push(q);
+      }
+      const area = count * p * p;
+      if (area < min * min || Math.max(bi1 - bi0 + 1, bj1 - bj0 + 1) * p < 3 * min) continue;
+      n++;
+      if (!worst || area > worst.area) worst = { area, wide: area / Math.hypot(bi1 - bi0 + 1, bj1 - bj0 + 1) / p, x: x0 + ((bi0 + bi1) / 2 - 0.5) * p, y: Y((bj0 + bj1) / 2) };
+    }
+    if (!worst) continue;
+    const name = b.netNames[z.netId] ?? z.netId;
+    const what = b.planes.some((q) => q.netId === z.netId && q.layer === z.layer && !q.area) && z.layer.startsWith('In') ? 'plane' : 'pour';
+    out.push({
+      code: 'DRC.POUR_SLIVER',
+      severity: 'warning',
+      message: `The ${name} ${what} on ${z.layer} leaves a sliver of copper about ${mm(Math.max(p, worst.wide))} wide near ${r3(worst.x)}, ${r3(worst.y)}${n > 1 ? ` (${n} such pieces)` : ''}; ${fab.house} makes ${mm(min)} at the narrowest, and a strip that thin can lift off the board and short. Move the ${what}'s edge (set_plane rect, or under with margin_mm) or the copper beside it, or widen its clearance (set_plane_style).`,
+      at: { x: r3(worst.x), y: r3(worst.y) },
+      entities: [`net:${name}`],
+    });
+  }
   return out;
 }
 

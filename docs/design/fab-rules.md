@@ -39,6 +39,7 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 | `silkHeight` | `DRC.FAB_SILK_TEXT`: a text graphic whose letters are lower than this (warning) |
 | `maskBridge` | `DRC.FAB_MASK_WEB`: the solder-mask web between the openings of two pads |
 | the track limit | `DRC.FAB_SPOKE` also for a pour's thermal spokes (`set_plane_style spoke_mm`) |
+| the track limit | `DRC.POUR_SLIVER` (warning): a piece of a pour or plane narrower than `track` (see below) |
 | `filledVia` | `DRC.FAB_VIA_FILL` on every filled and capped via (`Via.fill`): hole outside `minDrill`–`maxDrill`, ring below `ring`, or a wall below `holeToHole` to any other hole (JLCPCB POFV: 0.2–0.5 mm, 0.05, 0.45 mm) |
 | `minBoard`, `maxBoard` | `DRC.FAB_BOARD_SIZE`, either orientation |
 | the profile's `layers` | `DRC.FAB_LAYERS` (entity: the board's name; waivable with `add_waiver` for it) |
@@ -46,7 +47,19 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 
 All fab diagnostics are errors, so `propose` is refused while one is open, except spacing between
 two pads of one footprint, which is a warning: the footprint decides that, not the layout. The same goes for
-`DRC.FAB_MASK_WEB` (warning inside a footprint, error between parts).
+`DRC.FAB_MASK_WEB` (warning inside a footprint, error between parts), and `DRC.POUR_SLIVER`, a warning.
+
+**Pour slivers** (`pourSlivers`, fabdrc.ts; issue #465). A pour's exact shape (its outline less the cuts plus
+the spokes, as the Gerber writes it) can keep copper the router's 0.1 mm grid never filled: a strip between a local
+pour's edge and another net's clearance, or between the cuts of two tracks 0.7 mm apart. The check rasterises the shape
+and opens it with a disc of the fab's `track` width: copper no such disc covers is a sliver. One warning per pour
+names its net, layer, the biggest sliver's place and width, and how many there are. Pixels are `track` / 8, coarser on a pour
+of more than 8 million of them (about 3.5 × 3.5 cm at 0.1 mm), and a pixel is allowed on either side, so what is certainly
+flagged is copper narrower than `track` less two pixels (0.075 mm at 0.1 mm on a small board, about 0.055 mm on a
+6 × 7 cm one); pieces smaller than `track`² or shorter than 3 × `track` (sharp corners) are not reported. The pour itself is
+not changed: the slivers stay in the Gerbers until the pour or the copper beside it moves. Without a fab profile
+nothing is checked. `get_region_ascii` and `get_region_svg` draw a pour from the router's grid (`Zone.rects`), not its exact shape, so a
+sliver does not show there; the finding's place and the Gerber viewer show it.
 
 **Mask webs** (`maskWebs`, fabdrc.ts; 2026-10-29). The mask opens 0.05 mm past a pad (`MASK_MARGIN`, shared
 with the Gerber writer); the web is the copper gap between two pads of different nets on one side minus 0.1 mm.
