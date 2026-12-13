@@ -1329,6 +1329,11 @@ export const QueryOp = z.discriminatedUnion('op', [
     r_mm: z.number().positive().max(10).optional().describe('get_neighbourhood: how far to look, edge to edge (mm, default 3, at most 10)'),
   }).describe('What is next to a pad, track, via or point on the board, as text instead of a picture: every pad, track, via, pour, courtyard, keep-out and hole within r_mm, nearest first, each with its kind, id or ref.pad, net, layer, dir (the board direction from the centre, y down: N is up on screen towards y−, E is x+; "here" where it covers the centre) and dist_mm (edge to edge, 0 where it touches or overlaps); at most 40, then "and N more". The centre itself and its own part\'s courtyard are left out. Give the centre as ref + pad, id, or x_mm + y_mm. Drawn and router copper alike'),
   z.object({
+    op: z.literal('get_net_quality'),
+    board: boardRef,
+    nets: z.array(netName).optional().describe('get_net_quality: only these nets (default: every signal net with copper on the board, supplies and plane nets left out)'),
+  }).describe('How well each net\'s copper is drawn, as numbers to read after a copper edit instead of a picture: length_mm (its tracks), detour (that length over its pads\' shortest tree, 1 = straight), vias, bends, short_pieces (pieces shorter than the track\'s width, as DRAW.JOG), staircases (a diagonal, straight, diagonal run edit_copper straighten may take out) and findings (its open board findings by code: DRAW.JOG, DRAW.ANGLE, DRC.PAD_OVERHANG, DRC.ACID_TRAP, ...). Worst first (findings, short pieces and staircases, then vias, then detour), at most 40, then "and N more". Drawn and router copper alike'),
+  z.object({
     op: z.literal('get_board'),
     board: boardRef,
     project: z.string().min(1).optional().describe('Another project in the projects folder, by its id (as for list_blocks): its board as stored, read-only; board then names one of its boards (default its first). Copper only where its stored copper is current'),
