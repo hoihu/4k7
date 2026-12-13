@@ -39,6 +39,38 @@ export function segmentsOf(pts: number[]): Seg[] {
   return out;
 }
 
+/**
+ * A simple polygon (flat x, y list, either winding; a closing repeat of the first point is
+ * dropped) cut into triangles, each a flat list of 3 corners (ear clipping). For a filled polygon
+ * of copper (Track.fill) as convex pieces.
+ */
+export function triangles(pts: number[]): number[][] {
+  const v: [number, number][] = [];
+  for (let i = 0; i + 1 < pts.length; i += 2) v.push([pts[i]!, pts[i + 1]!]);
+  if (v.length > 3 && v[0]![0] === v.at(-1)![0] && v[0]![1] === v.at(-1)![1]) v.pop();
+  let area = 0;
+  for (let i = 0; i < v.length; i++) area += v[i]![0] * v[(i + 1) % v.length]![1] - v[(i + 1) % v.length]![0] * v[i]![1];
+  if (area < 0) v.reverse();
+  const cross = (a: [number, number], b: [number, number], c: [number, number]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const out: number[][] = [];
+  for (let guard = 0; v.length > 3 && guard < 10000; guard++) {
+    let cut = false;
+    for (let i = 0; i < v.length; i++) {
+      const [a, b, c] = [v[(i + v.length - 1) % v.length]!, v[i]!, v[(i + 1) % v.length]!];
+      if (cross(a, b, c) <= 1e-12) continue;
+      // an ear: no other corner inside (or on) the triangle
+      if (v.some((p) => p !== a && p !== b && p !== c && cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0)) continue;
+      out.push([...a, ...b, ...c]);
+      v.splice(i, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) v.splice(v.findIndex((_, i) => Math.abs(cross(v[(i + v.length - 1) % v.length]!, v[i]!, v[(i + 1) % v.length]!)) <= 1e-12), 1);
+  }
+  if (v.length === 3) out.push(v.flat());
+  return out;
+}
+
 /** A flat polyline, back to front. */
 export function reversePts(pts: number[]): number[] {
   const out: number[] = [];

@@ -1104,7 +1104,7 @@ export class Kernel {
         return {
           tracks: b.drawn.tracks
             .filter((t) => (!nets || nets.has(t.netId)) && t.pts.some((v, i) => i % 2 === 0 && inRect(v, t.pts[i + 1]!)))
-            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.caps ? { caps: t.caps } : {}), ...(rectOf(t) ? { rect: rectOf(t) } : {}), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
+            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.caps ? { caps: t.caps } : {}), ...(rectOf(t) ? { rect: rectOf(t) } : {}), ...(t.fill ? { polygon: pts(t.pts.slice(0, -2)) } : {}), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
           vias: b.drawn.vias.filter((v) => (!nets || nets.has(v.netId)) && inRect(v.x, v.y)).map((v) => ({ id: v.id, net: name(v.netId), at: [v.x, v.y], drill: v.drill, size: v.pad, ...(v.fill ? { fill: v.fill } : {}), ...(v.by ? { by: v.by } : {}) })),
         };
       }

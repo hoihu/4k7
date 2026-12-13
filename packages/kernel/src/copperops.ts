@@ -18,7 +18,7 @@ import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resol
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { userRuleDrc } from './userrules.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
-import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
+import { idOf, polyLength, r3, segDist, segmentsOf, segSegDist, squareSteps } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
 import { firstClash, nearBox, type Existing } from './copperclear.ts';
 import { trackInKeepout } from './keepgeo.ts';
@@ -436,6 +436,51 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
 }
 
 /**
+ * A filled polygon of copper on a net: stored as a drawn track with `fill` (its outline closed, width
+ * 0), so it is erased, moved and routed round as a track is, and the checks, the joins, the Gerbers
+ * and KiCad take it as the area it is. Simple polygons only: edges that cross are refused. See
+ * docs/design/layout.md (drawn copper, the ops).
+ */
+export function drawPolygon(d: Design, op: Extract<EditOp, { op: 'draw_polygon' }>): OpResult {
+  const { b, dc } = drawnOf(d);
+  const board = placedOf(d);
+  const netId = findNet(d, op.net)?.id;
+  if (!netId) reject({ code: 'NET_UNKNOWN', message: `No net "${op.net}".`, candidates: Object.values(d.nets).map((n) => n.name) });
+  const layer = op.layer ?? 'F.Cu';
+  trackLayer(board, layer);
+  // corners in order, a corner given twice in a row once, the first not repeated at the end
+  const pts: number[] = [];
+  for (const [x, y] of op.points.map(([x, y]) => [r3(x), r3(y)] as const)) if (!pts.length || x !== pts.at(-2) || y !== pts.at(-1)) pts.push(x, y);
+  if (pts.length > 4 && pts[0] === pts.at(-2) && pts[1] === pts.at(-1)) pts.splice(-2);
+  const n = pts.length / 2;
+  let area = 0;
+  for (let i = 0; i < n; i++) area += pts[2 * i]! * pts[(2 * i + 3) % (2 * n)]! - pts[(2 * i + 2) % (2 * n)]! * pts[2 * i + 1]!;
+  area = r3(Math.abs(area) / 2);
+  if (n < 3 || area <= 0) reject({ code: 'INVALID_OP', message: 'The polygon has no area: give at least 3 corners that are not on one line.' });
+  // no corner where the outline turns straight back, and no two edges that are not neighbours meeting
+  const at = (i: number) => [pts[(2 * i) % (2 * n)]!, pts[(2 * i + 1) % (2 * n)]!] as const;
+  for (let i = 0; i < n; i++) {
+    const [[ax, ay], [px, py], [cx, cy]] = [at(i + n - 1), at(i), at(i + 1)];
+    if (Math.abs((ax - px) * (cy - py) - (ay - py) * (cx - px)) < 1e-9 && (ax - px) * (cx - px) + (ay - py) * (cy - py) > 0) {
+      reject({ code: 'INVALID_OP', message: `The polygon's outline turns back on itself at (${px}, ${py}): give its corners in order round the outline.` });
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const [[ax, ay], [bx, by], [cx, cy], [dx, dy]] = [at(i), at(i + 1), at(j), at(j + 1)];
+      if (segSegDist(ax, ay, bx, by, cx, cy, dx, dy) < 1e-9) reject({ code: 'INVALID_OP', message: `The polygon's edges ${i + 1} and ${j + 1} cross or touch: give its corners in order round the outline, a simple polygon (an L, a U), not one that crosses itself.` });
+    }
+  }
+  const outline = [...pts, pts[0]!, pts[1]!];
+  rejectTrackInKeepout(board, layer as CopperLayer, outline, 0);
+  const track: DrawnTrack = { id: nextId(dc, 't'), netId: netId!, layer, width: 0, pts: outline, fill: true };
+  dc.tracks.push(track);
+  d.board = b;
+  return { op: op.op, effect: `polygon ${track.id}: ${netName(d, netId!)} on ${layer}, ${n} corners, ${area} mm²`, ids: ['board', track.id] };
+}
+
+/**
  * A filled rectangle of copper: laid as a track along its long side, as wide as its short side,
  * cut square at both ends (Track.caps), so it is exactly the rectangle and is checked, joined and
  * exported as a track is. A pad given as a corner: the rectangle takes in the whole pad. See
@@ -796,6 +841,9 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm, fill and align_to_pad change vias; ids names only tracks.' });
   // (via [] takes many tracks: each straight from end to end; issue #413)
   if (op.via?.length && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time; via [] (each straight from end to end) and bend take many.' });
+  // (a filled polygon, draw_polygon, has no width, corners to bend or ends: it moves whole and changes layer)
+  const poly = tracks.find((t) => t.fill);
+  if (poly && (op.via !== undefined || op.bend !== undefined || op.width_mm !== undefined || op.cap !== undefined || op.straighten)) reject({ code: 'INVALID_OP', message: `${poly.id} is a filled polygon: edit_copper only moves it (move) or puts it on another layer (layer); to change its shape, erase it and draw it again.` });
   const board = placedOf(d);
   if (op.layer) trackLayer(board, op.layer);
   const did: string[] = [];
@@ -811,7 +859,7 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
       const moved = new Set<number>();
       for (let i = 0; i < n; i++) {
         const end = i === 0 || i === n - 1;
-        if (end && (onPad(board, t, i) || dc.vias.some((v) => !moving.has(v) && v.netId === t.netId && onVia(v, old[2 * i]!, old[2 * i + 1]!)))) continue;
+        if (end && !t.fill && (onPad(board, t, i) || dc.vias.some((v) => !moving.has(v) && v.netId === t.netId && onVia(v, old[2 * i]!, old[2 * i + 1]!)))) continue;
         [t.pts[2 * i], t.pts[2 * i + 1]] = shift(old[2 * i]!, old[2 * i + 1]!);
         moved.add(i);
       }
@@ -822,7 +870,7 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
       const [ox, oy] = [v.x, v.y];
       [v.x, v.y] = shift(ox, oy);
       for (const t of dc.tracks) {
-        if (tracks.includes(t) || t.netId !== v.netId) continue;
+        if (tracks.includes(t) || t.fill || t.netId !== v.netId) continue;
         const n = t.pts.length / 2;
         for (const i of [0, n - 1]) {
           if (onPad(board, t, i) || Math.hypot(t.pts[2 * i]! - ox, t.pts[2 * i + 1]! - oy) > v.pad / 2 + 1e-3) continue;
@@ -1623,6 +1671,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   draw_pair: 'check',
   draw_track: 'check',
   draw_rect: 'check',
+  draw_polygon: 'check',
   draw_via: 'check',
   edit_copper: 'check',
   tune_length: 'check',
@@ -1694,7 +1743,8 @@ function contactsOf(dc: DrawnCopper): Contact[] {
   const out: Contact[] = [];
   const byNet = new Map<string, { tracks: DrawnTrack[]; vias: DrawnVia[] }>();
   const of = (net: string) => byNet.get(net) ?? (byNet.set(net, { tracks: [], vias: [] }), byNet.get(net)!);
-  for (const t of dc.tracks) of(t.netId).tracks.push(t);
+  // (a filled polygon has no ends to stretch)
+  for (const t of dc.tracks) if (!t.fill) of(t.netId).tracks.push(t);
   for (const v of dc.vias) of(v.netId).vias.push(v);
   for (const { tracks, vias } of byNet.values()) {
     for (const u of tracks) {
@@ -1843,6 +1893,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
     }
   };
   for (const t of dc.tracks) {
+    if (t.fill) continue; // (a filled polygon stays where it is drawn)
     const n = t.pts.length / 2;
     const [e0, e1] = [endMove(t, 0), endMove(t, n - 1)];
     if (e0 && e1 && alike(e0, e1)) {
@@ -1861,7 +1912,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
     [v.x, v.y] = m.map(ox, oy);
     used.add(m);
     for (const t of dc.tracks) {
-      if (t.netId !== v.netId) continue;
+      if (t.netId !== v.netId || t.fill) continue;
       const n = t.pts.length / 2;
       if (!wasMoved(t, 0) && Math.hypot(old(t)[0]! - ox, old(t)[1]! - oy) <= v.pad / 2 + 1e-3) walk(t, 0, m);
       if (!wasMoved(t, n - 1) && Math.hypot(old(t)[2 * n - 2]! - ox, old(t)[2 * n - 1]! - oy) <= v.pad / 2 + 1e-3) walk(t, 1, m);

@@ -248,8 +248,10 @@ class Gerber {
     this.aperture(`C,${d.toFixed(6)}`);
     this.body.push(`${this.xy(x, y)}D03*`);
   }
-  /** A track: stroked with a round aperture, its square ends (Track.caps) as regions. */
+  /** A track: stroked with a round aperture, its square ends (Track.caps) as regions; a filled polygon (Track.fill) as a region. */
   track(t: Track) {
+    // a filled polygon (draw_polygon): a region of its outline
+    if (t.fill) return this.region(t.pts.slice(0, -2));
     const { round, butt } = trackPieces(t);
     this.line(round, t.width);
     for (const s of butt) this.region(buttCorners(s, t.width));

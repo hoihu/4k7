@@ -272,7 +272,8 @@ export function fabCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[]
   const out: Diagnostic[] = [];
   const seen = new Set<string>();
   for (const t of b.tracks) {
-    if (t.width >= l.track - EPS) continue;
+    // (a filled polygon, draw_polygon, has no width: its outline is drawn 0 wide)
+    if (t.width >= l.track - EPS || t.fill) continue;
     const name = b.netNames[t.netId] ?? t.netId;
     const key = `${name}|${t.width}`;
     if (seen.has(key)) continue;
