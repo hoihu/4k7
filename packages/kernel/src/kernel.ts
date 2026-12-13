@@ -93,6 +93,7 @@ import { orientationOf, type Orientation } from './boardops.ts';
 import { suggestMoves } from './suggest.ts';
 import { neighbourhood, type Centre } from './neighbourhood.ts';
 import { REGION_MAX_MM, regionAscii } from './regionascii.ts';
+import { regionSvg } from './regionsvg.ts';
 import { netQuality } from './netquality.ts';
 import { boardChanges, type Look } from './changes.ts';
 import { impedanceText, resolveRule } from './lines.ts';
@@ -773,7 +774,7 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_net_quality' || q.op === 'get_changes' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_region_svg' || q.op === 'get_net_quality' || q.op === 'get_changes' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
     const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles' || q.op === 'get_changes';
     if (onBoard) {
@@ -1141,8 +1142,9 @@ export class Kernel {
           ...neighbourhood(b, copper, centre, r, q.layer, name),
         };
       }
-      case 'get_region_ascii': {
-        // a raster of a small region on one layer (docs/design/ops-api.md)
+      case 'get_region_ascii':
+      case 'get_region_svg': {
+        // a raster, or a vector SVG, of a small region (docs/design/ops-api.md)
         const b = this.board({}, bid);
         let area: [number, number, number, number];
         if (q.rect) area = [q.rect.x_mm, q.rect.y_mm, q.rect.x_mm + q.rect.width_mm, q.rect.y_mm + q.rect.height_mm];
@@ -1152,15 +1154,17 @@ export class Kernel {
           const c = found.pad ?? found.part;
           const r = q.r_mm ?? 1.5;
           area = [c.x - r, c.y - r, c.x + r, c.y + r];
-        } else return { error: 'get_region_ascii needs a region: rect, or ref (a part or pad) with r_mm.' };
+        } else return { error: `${q.op} needs a region: rect, or ref (a part or pad) with r_mm.` };
         if (area[2] - area[0] > REGION_MAX_MM + 1e-9 || area[3] - area[1] > REGION_MAX_MM + 1e-9) return { error: `The region is at most ${REGION_MAX_MM} × ${REGION_MAX_MM} mm: give a smaller rect (get_board_image shows a larger one).` };
-        const layer = q.layer ?? 'F.Cu';
-        if (!b.layers.includes(layer)) return { error: `The board has no layer ${layer}: it has ${b.layers.join(', ')}.` };
+        if (q.layer && !b.layers.includes(q.layer)) return { error: `The board has no layer ${q.layer}: it has ${b.layers.join(', ')}.` };
+        const name = (id: string) => d.nets[id]?.name ?? id;
         return {
           ...(multiBoard(all) ? { board: boardList(all).find((x) => x.id === bid)?.name } : {}),
           ...(q.ref !== undefined ? { around: q.ref } : {}),
-          ...(b.routing === 'done' || b.drawn ? {} : { copper: 'the router\'s copper is not routed for this placement: route first (pads, courtyards and keep-outs are shown)' }),
-          ...regionAscii(b, copperWithIds(d, b), area, layer, q.cell_mm ?? 0.1, (id) => d.nets[id]?.name ?? id),
+          ...(b.routing === 'done' || b.drawn ? {} : { copper: `the router's copper is not routed for this placement: route first (pads, courtyards and keep-outs are ${q.op === 'get_region_svg' ? 'drawn' : 'shown'})` }),
+          ...(q.op === 'get_region_ascii'
+            ? regionAscii(b, copperWithIds(d, b), area, q.layer ?? 'F.Cu', q.cell_mm ?? 0.1, name)
+            : regionSvg(b, copperWithIds(d, b), area, q.layer, name)),
         };
       }
       case 'get_net_quality': {

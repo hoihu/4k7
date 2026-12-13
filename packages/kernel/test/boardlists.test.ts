@@ -38,7 +38,7 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 ];
 
 /** The query ops Kernel.query reads on one board (its `onBoard` test). */
-const BOARD_QUERIES = ['get_block', 'get_board', 'get_changes', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'suggest_moves', 'try_placements'];
+const BOARD_QUERIES = ['get_block', 'get_board', 'get_changes', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'get_region_svg', 'suggest_moves', 'try_placements'];
 
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather
@@ -60,6 +60,7 @@ const QUERY_ARGS: Record<string, Record<string, unknown>> = {
   get_fab_profiles: {},
   get_neighbourhood: { x_mm: 5, y_mm: 5 },
   get_region_ascii: { rect: { x_mm: 0, y_mm: 0, width_mm: 2, height_mm: 2 } },
+  get_region_svg: { rect: { x_mm: 0, y_mm: 0, width_mm: 2, height_mm: 2 } },
   get_net_quality: {},
   suggest_moves: {},
   try_placements: { candidates: [{ parts: [{ ref: 'X9', x_mm: 10, y_mm: 10 }] }], explore: false },
@@ -75,6 +76,7 @@ const ON_SECOND_BOARD: Record<string, Record<string, unknown>> = {
   get_fab_profiles: {},
   get_neighbourhood: { ref: 'R4', pad: '1' },
   get_region_ascii: { ref: 'R4.1' },
+  get_region_svg: { ref: 'R4.1' },
   get_net_quality: { nets: ['LED_A'] },
   suggest_moves: { parts: ['R4'] },
   try_placements: { candidates: [{ parts: [{ ref: 'J3', x_mm: 5, y_mm: 5 }] }], explore: false },

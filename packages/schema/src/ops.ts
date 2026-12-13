@@ -1358,6 +1358,14 @@ export const QueryOp = z.discriminatedUnion('op', [
     cell_mm: z.number().min(0.05).max(1).optional().describe('get_region_ascii: the cell size (mm, default 0.1, at least 0.05); coarser by itself where the region would need more than 120 × 60 cells'),
   }).describe('An occupancy raster of a small board region on one copper layer, as text: one character per cell (letters: copper of a net, listed in legend; lower case: that net\'s pour; o: via or hole; X: two nets overlapping; #: keep-out; +: courtyard; .: free; space: off the board), with the x of every 10th column on top and each row\'s y in front (mm, y down), and the vias in it by id. For quick "is there room for a track or via here?" questions; get_neighbourhood gives exact distances. Give the region as rect, or ref (a part or pad) with r_mm. Drawn and router copper alike'),
   z.object({
+    op: z.literal('get_region_svg'),
+    board: boardRef,
+    rect: rectMm.optional().describe('get_region_svg: the region (mm), at most 10 × 10 mm'),
+    ref: componentRef.optional().describe('get_region_svg: instead of rect, the square round this part\'s centre or pad ("U1", "C3.1"), r_mm each way'),
+    r_mm: z.number().positive().max(5).optional().describe('get_region_svg: with ref, how far the square reaches each way from it (mm, default 1.5, at most 5)'),
+    layer: copperLayer.optional().describe('get_region_svg: only this copper layer (default: every copper layer of the board, the top drawn last); vias and through-hole pads are on every layer, courtyards those of the parts on the sides shown'),
+  }).describe('A small board region as a vector SVG text, exact where get_region_ascii is coarse: viewBox = the region in board mm (y down), clipped to it. Tracks are polylines (stroke-width = the track\'s width, stroke-linecap round or butt as its ends, data-caps), vias circles (data-drill), pads rect, circle or rounded rect, each with data-id (tracks, vias) or data-ref ("C3.1"; courtyards "C3"), data-net and data-layer; pours, dashed courtyards and keep-outs, and the board outline where it runs through. A comment names each net\'s colour. At most 400 elements, then a note. Give the region as rect, or ref (a part or pad) with r_mm. Drawn and router copper alike'),
+  z.object({
     op: z.literal('get_net_quality'),
     board: boardRef,
     nets: z.array(netName).optional().describe('get_net_quality: only these nets (default: every signal net with copper on the board, supplies and plane nets left out)'),
