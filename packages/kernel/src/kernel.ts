@@ -1217,8 +1217,10 @@ export class Kernel {
           params: Object.keys(p.params),
         }));
       case 'get_part': {
-        const p = cardOf(d, q.id);
-        return p ?? queryError(`No part ${q.id}`, 'PART_UNKNOWN', searchParts(q.id).slice(0, 5).map((x) => x.id));
+        // the schema's refine holds one of them present
+        const id = (q.id ?? q.ref ?? q.text)!;
+        const p = cardOf(d, id);
+        return p ?? queryError(`No part ${id}`, 'PART_UNKNOWN', searchParts(id).slice(0, 5).map((x) => x.id));
       }
       // the app answers these with the board's facts and the guide; the kernel alone knows the design's part
       case 'get_enclosure':

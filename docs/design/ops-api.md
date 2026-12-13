@@ -54,7 +54,7 @@ transaction; query ops in the QueryOp union, read-only). The field-level docs li
 ### Library
 
 - `search_parts`: search the library by function, MPN or category.
-- `get_part`: one part card.
+- `get_part`: one part card, by the part id in id (as `search_parts` returns it); ref or text are taken as the id too (not part, which is get_enclosure's), and without any of them the error says get_part needs id.
 - `set_symbol`: how a part's symbol is drawn (one symbol or units, and which pin goes where).
 - `set_footprint`: a part's footprint from its datasheet (pads, body, height); applies to every component of that part.
 - `edit_pads`: change some pads of a part's explicit footprint (by number, every pad with it, or by index), only the fields given (x, y, w, h, shape, drill or slot as the pad has it); every other pad, the body, height and mating stay, and the result is checked as `set_footprint` checks it. Applies to every component of that part, on every board.

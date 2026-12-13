@@ -1448,7 +1448,15 @@ export const QueryOp = z.discriminatedUnion('op', [
     op: z.literal('search_parts'),
     text: z.string().describe('Search text: function, MPN, category ("buck", "capacitor", "555")'),
   }),
-  z.object({ op: z.literal('get_part'), id: z.string() }),
+  // the keys agents reach for (ref, text) are taken as the id too; not part, whose merged schema property
+  // must keep get_enclosure's enum. See docs/design/ops-api.md
+  z.object({
+    op: z.literal('get_part'),
+    id: z.string().min(1).optional().describe('get_part: the part id, e.g. "generic:L", as search_parts returns it'),
+    ref: z.string().min(1).optional().describe('get_part: the same as id'),
+    text: z.string().min(1).optional().describe('get_part: the same as id'),
+  }).refine((q) => (q.id ?? q.ref ?? q.text) !== undefined, { path: ['id'], message: 'get_part needs the part id in id, e.g. {op: "get_part", id: "generic:L"}, as search_parts returns it' })
+    .describe('One part card from the library: its pins, params and where it comes from. The part id in id'),
   z.object({ op: z.literal('list_blocks'), project: z.string().min(1).describe('Another project in the projects folder, by its id (the file name without .twd.json)') }).describe('The functional blocks of another stored project, to reuse a proven one (a USB-C input, a charger, a buck): per block its number, title and text (describe), its parts (ref, part id, params), its internal nets and its boundary nets (those that leave the block: to parts outside it, off the board, or a supply or ground), each with the block\'s pins on it. Read-only; it changes neither project'),
   z.object({
     op: z.literal('get_enclosure'),
