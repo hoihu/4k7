@@ -4,8 +4,8 @@
  * missing pin number or an impossible ball name is reported back to the AI (and the user)
  * instead of silently becoming a broken symbol.
  */
-import { PartDraft, padPins, type DatasheetPages, type IngestIssue, type PartCard, type PartRequirement } from '@4k7/schema';
-import { bgaRowName, footprintFor, toTopView } from './footprint.ts';
+import { PartDraft, padPins, type DatasheetPages, type IngestIssue, type LandPad, type PackageInfo, type PartCard, type PartRequirement } from '@4k7/schema';
+import { bgaRowName, footprintFor, toTopView, type Footprint } from './footprint.ts';
 import { planSymbolLayout } from './symbolgen.ts';
 
 export interface IngestResult {
@@ -86,6 +86,8 @@ export function draftToCard(input: unknown): IngestResult {
     const padNums = new Set(fp.footprint.pads.flatMap((p) => padPins(p)).map((n) => n.toUpperCase()));
     const noPad = draft.pins.filter((p) => !padNums.has(p.number.toUpperCase()));
     if (noPad.length) err(`Pins without a pad in the generated ${pkg.name} footprint: ${noPad.slice(0, 10).map((p) => p.number).join(', ')}.`);
+    const misfit = landMisfit(pkg, fp.footprint);
+    if (misfit) warn(misfit);
   }
 
   /* ---- card ---- */
@@ -130,6 +132,30 @@ export function draftToCard(input: unknown): IngestResult {
   return { card: issues.some((i) => i.severity === 'error') ? null : card, issues };
 }
 
+/**
+ * Why a two-pad SMD land does not fit the body it is for, or null: its pads end to end should be
+ * about the body's length (up to 2.5 mm more), a pad across about its width. A land pattern table's
+ * letters read the wrong way round (the gap taken for a pad) fails one of them (hoihu/4k7#449).
+ */
+function landMisfit(pkg: PackageInfo, fp: Footprint): string | null {
+  const [a, b] = fp.pads;
+  if (fp.pads.length !== 2 || !a || !b || a.drill || b.drill || !pkg.body_mm || pkg.body_shape === 'round') return null;
+  if (!pkg.land_mm && !pkg.pads?.length) return null;
+  const onX = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y);
+  const [length, width] = onX ? [fp.body.w, fp.body.h] : [fp.body.h, fp.body.w];
+  const along = (p: typeof a) => (onX ? p.w : p.h);
+  const across = Math.min(onX ? a.h : a.w, onX ? b.h : b.w);
+  const centres = Math.abs(onX ? a.x - b.x : a.y - b.y);
+  const span = r2(centres + (along(a) + along(b)) / 2);
+  const gap = r2(centres - (along(a) + along(b)) / 2);
+  const fits = span >= 0.7 * length && span <= length + 2.5 && across >= 0.5 * width && across <= 1.5 * width + 0.5;
+  if (fits) return null;
+  const size = `${r2(along(a))} × ${r2(onX ? a.h : a.w)} mm`;
+  return `The land does not fit the ${r2(length)} × ${r2(width)} mm body: pads ${size} (along × across), ${gap} mm apart, ${span} mm end to end; end to end they are usually about the body's length (up to 2.5 mm more), across about its width. Check which value of the recommended land pattern is the gap between the pads and which is a pad's size along and across the line through both (land_mm), by what each dimension line in the drawing measures, not by its letter.`;
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
 /** The reference designator letters of a category (the rest: U). */
 const REF_PREFIX: Partial<Record<PartDraft['category'], string>> = { connector: 'J', transistor: 'Q', crystal: 'Y', inductor: 'L', diode: 'D', led: 'D' };
 
@@ -169,16 +195,28 @@ export interface Disagreement {
   b: string;
 }
 
-const PKG_FIELDS = ['pads_view', 'family', 'pins', 'pitch_mm', 'body_mm', 'span_mm', 'lead_length_mm', 'lead_width_mm', 'exposed_pad_mm', 'grid', 'ball_mm'] as const;
+const PKG_FIELDS = ['pads_view', 'family', 'pins', 'pitch_mm', 'body_mm', 'span_mm', 'lead_length_mm', 'lead_width_mm', 'exposed_pad_mm', 'land_mm', 'pads', 'grid', 'ball_mm'] as const;
 
 const normName = (s: string) => s.toUpperCase().replace(/[\s_]/g, '');
 /** Main name without the suffixes datasheets add for extra functions: "PH0-OSC_IN" → "PH0", "PA13(JTMS)" → "PA13". */
 const pinBase = (s: string) => normName(s.split(/[-/( ]/)[0]!);
-const show = (v: unknown) => (v === undefined ? '—' : Array.isArray(v) ? v.join(' × ') : typeof v === 'object' && v ? Object.values(v).join(' × ') : String(v));
+const show = (v: unknown): string =>
+  v === undefined
+    ? '—'
+    : Array.isArray(v)
+      ? v.every((x) => x && typeof x === 'object')
+        ? (v as LandPad[]).map((p) => `${p.number}: ${p.w} × ${p.h ?? p.w} at ${p.x}, ${p.y}`).join('; ')
+        : v.join(' × ')
+      : typeof v === 'object' && v
+        ? Object.entries(v).map(([k, x]) => (k === 'gap' || k === 'along' || k === 'across' ? `${k} ${x}` : String(x))).join(' × ')
+        : String(v);
 const sameValue = (x: unknown, y: unknown): boolean => {
-  if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 0.02 + 0.005 * Math.max(x, y);
+  if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 0.02 + 0.005 * Math.max(Math.abs(x), Math.abs(y));
   if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((v, i) => sameValue(v, y[i]));
-  if (x && y && typeof x === 'object' && typeof y === 'object') return JSON.stringify(x) === JSON.stringify(y);
+  if (x && y && typeof x === 'object' && typeof y === 'object') {
+    const [a, b] = [x as Record<string, unknown>, y as Record<string, unknown>];
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => sameValue(a[k], b[k]));
+  }
   return x === y;
 };
 

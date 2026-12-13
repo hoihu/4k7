@@ -379,9 +379,27 @@ function moduleFp(pkg: PackageInfo): Footprint {
   };
 }
 
-/** Two-terminal chip (resistor, capacitor, moulded inductor): pads along x, pin 1 left. */
+/**
+ * Two-terminal chip (resistor, capacitor, moulded inductor): pads along x, pin 1 left; the
+ * datasheet's recommended land (land_mm) where given, else pads sized from the body.
+ */
 function chip(pkg: PackageInfo): Footprint {
   const [l, w] = pkg.body_mm!;
+  if (pkg.land_mm) {
+    const { gap, along, across } = pkg.land_mm;
+    const cx = r3((gap + along) / 2);
+    const [len, h] = [r3(along), r3(across)];
+    return {
+      pads: [
+        { number: '1', x: -cx, y: 0, w: len, h, shape: 'rect' },
+        { number: '2', x: cx, y: 0, w: len, h, shape: 'rect' },
+      ],
+      body: { w: l, h: w },
+      courtyard: { w: r3(Math.max(l, gap + 2 * along) + 2 * COURTYARD * 0.5), h: r3(Math.max(h, w) + 2 * COURTYARD * 0.5) },
+      pin1: { x: r3(-Math.max(l / 2, cx + along / 2) - 0.25), y: 0 },
+      notes: [],
+    };
+  }
   const t = pkg.lead_length_mm ?? Math.min(0.5, l * 0.2);
   const toe = Math.min(0.35, 0.1 + l * 0.08);
   const outer = l / 2 + toe;
