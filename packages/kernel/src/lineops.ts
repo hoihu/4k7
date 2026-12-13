@@ -164,7 +164,7 @@ export function setImpedance(d: Design, op: Extract<EditOp, { op: 'set_impedance
   d.board = b;
   const name = netName(d);
   const how = pair
-    ? `The router takes the width but routes the two nets apart: draw the pair yourself with draw_pair (drawn copper) to keep the gap.`
+    ? `The router and the route helper (route, route block) lay the two nets together at the gap where they can, and say where they cannot: then draw the pair yourself with draw_pair (drawn copper).`
     : 'The router and draw_track take the width.';
   const ground = v.style === 'coplanar'
     ? ` The ground pour on its layer keeps ${v.layers[0]!.side} mm from it: pour ground round it on its layer (set_plane) and stitch that to the plane below with a via fence along it (add_vias fence).`

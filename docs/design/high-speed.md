@@ -95,7 +95,8 @@ lines that matter most, or where the router gives up, take the copper yourself (
 drawn; keep: true takes over what the router laid), draw these lines first, then let route find
 the rest: the helper routes round your lines and keeps its tracks and vias off the plane under them.
 
-- **Pairs**: route nets with both nets of the pair gives a coupled pair when it can (above);
+- **Pairs**: route (no nets, or nets with both of the pair) and route block (a block that has
+  both ends of the pair) give a coupled pair when they can (above);
   draw_pair from the two pads at one end to the two at the other, positive first, with the
   centre line's corners in via. Start the centre line straight out between the two pads, across the
   line joining them, and leave room at both ends for the tracks to come together at 45° (a few times
