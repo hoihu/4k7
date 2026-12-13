@@ -831,6 +831,14 @@ pad's long side with a sub-jog step on the pad ends in one 45° or square piece 
 the buck FB no longer steps 0.01 mm onto R2's pad; on twoBoards() the GND drop from U1.7 had its via
 0.03 mm off the pad's line. A step stays only where the two ends admit no track without a short
 piece (pad centres 0.07 mm off one line), and `DRAW.JOG` names it.
+Last, the route op tidies what it laid as `edit_copper align_to_pad` and `straighten` would
+(`tidyDrops` in copperops.ts, issue #462), for the helper's new copper only: a new via whose tracks
+are all new and end at its centre, with a track from a pad, moves across onto that pad's axis or a
+45° line from its centre where that is within the via's radius and adds no clearance finding; then
+each new track with a piece shorter than its width is straightened where clear, kept only where it
+adds no piece off 45° and leaves its pad-anchored ends at the pad centres. With a GND plane on B.Cu
+the buck's U1.7 drop had its via at 17.6, 10.3 (the pin at y 10.27, a 0.08 mm piece) and C2.2's a
+0.1 mm piece below a 45° one; both now run in one piece.
 
 **Nets that look bad, named** (`laidNetsText` in copperops.ts, issue #405). The effect ends with the
 nets the helper laid now (not those with a plane, whose vias are drops) that have 2 or more vias laid

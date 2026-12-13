@@ -778,7 +778,7 @@ function padUnder(board: BoardView, t: DrawnTrack, i: number): { pad: BoardPad; 
  * other copper or the edge stays, named with what is in the way. Returns what it said, and the
  * tracks that went along.
  */
-function alignToPad(board: BoardView, dc: DrawnCopper, vias: DrawnVia[]): { said: string[]; along: string[] } {
+function alignToPad(board: BoardView, dc: DrawnCopper, vias: DrawnVia[], diagonal = false): { said: string[]; along: string[] } {
   const own = (t: Track) => dc.tracks.find((x) => x.id === idOf(t));
   let view: BoardView = { ...board, tracks: board.tracks.map((t) => (own(t) ? { ...t, ...own(t)!, pts: own(t)!.pts.slice() } : t)), vias: board.vias.map((v) => dc.vias.find((x) => x.id === idOf(v)) ?? v) };
   const hard = (b: BoardView, focus: Set<string>) => [...copperDrc(b, focus), ...edgeDrc(b, true, focus)].filter((x) => x.severity === 'error' && RELAY_HARD.has(x.code));
@@ -796,13 +796,16 @@ function alignToPad(board: BoardView, dc: DrawnCopper, vias: DrawnVia[]): { said
       continue;
     }
     const [ox, oy] = [v.x - drop.pad.x, v.y - drop.pad.y];
-    const off = Math.min(Math.abs(ox), Math.abs(oy));
+    // the moves across onto an axis (with diagonal, onto a 45° line too): the shortest
+    const sx = (a: number) => (a < 0 ? -1 : 1);
+    const moves: [number, number][] = [[-ox, 0], [0, -oy], ...(diagonal ? ([[sx(ox) * Math.abs(oy) - ox, 0], [0, sx(oy) * Math.abs(ox) - oy]] as [number, number][]) : [])];
+    const [dx, dy] = moves.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))[0]!;
+    const off = Math.hypot(dx, dy);
     if (off < 1e-3) continue;
     if (off > v.pad / 2) {
       said.push(`${v.id} stays: ${r3(off)} mm off ${drop.ref}'s axes, more than its radius`);
       continue;
     }
-    const [dx, dy] = Math.abs(ox) <= Math.abs(oy) ? [-ox, 0] : [0, -oy];
     const [nx, ny] = [r3(v.x + dx), r3(v.y + dy)];
     const pts = new Map<string, number[]>();
     for (const { t, i } of ends) {
@@ -1399,6 +1402,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     ids.push(via.id);
   }
   d.board = b;
+  tidyDrops(d, dc, new Set(ids));
   const open = res.open;
   // what waits for a part not placed yet (park) is no failure of the helper's
   const inScopeNets = new Set(scoped);
@@ -1530,6 +1534,36 @@ function mergeJogs(pts: number[], width: number, clear: (pts: number[]) => strin
   }
   return pts;
 }
+
+/**
+ * The helper's own new copper tidied as edit_copper align_to_pad and straighten would (issue #462):
+ * a via it laid at a grid point just off the axis (or a 45° line) of the pad its drop starts from (an
+ * off-grid pad) moves across onto it where that keeps clearance, and its new tracks with a piece shorter
+ * than their width are straightened where clear. Only the copper in `laid` is touched.
+ */
+function tidyDrops(d: Design, dc: DrawnCopper, laid: Set<string>): void {
+  // (a via whose tracks all end at its centre and are all laid now: no other copper goes along)
+  const near = (v: DrawnVia) => dc.tracks.flatMap((t) => (t.netId === v.netId ? [0, t.pts.length / 2 - 1].filter((i) => onVia(v, t.pts[2 * i]!, t.pts[2 * i + 1]!)).map((i) => ({ t, i })) : []));
+  const vias = dc.vias.filter((v) => laid.has(v.id) && near(v).every(({ t, i }) => laid.has(t.id) && Math.hypot(t.pts[2 * i]! - v.x, t.pts[2 * i + 1]! - v.y) < 1e-3));
+  if (vias.length) alignToPad(placedOf(d), dc, vias, true);
+  const board = placedOf(d);
+  const all: Existing = { parts: board.parts, tracks: board.tracks.map((t) => dc.tracks.find((x) => x.id === idOf(t)) ?? t), vias: board.vias.map((v) => dc.vias.find((x) => x.id === idOf(v)) ?? v) };
+  for (const t of dc.tracks) {
+    if (!laid.has(t.id) || t.fill || !jogOf(t.pts, t.width)) continue;
+    const r = straighten(board, t, clearOf(board, all, t));
+    // (not a jog traded for a long piece off 45°, as DRAW.ANGLE counts them; an end anchored on a
+    // pad stays at its centre, so it does not slide)
+    const slid = (i: number) => r.pts.at(i) !== t.pts.at(i);
+    if (r.pts === t.pts || simplify(r.pts).length < 4 || offAngle(r.pts) || (t.from && (slid(0) || slid(1))) || (t.to && (slid(-1) || slid(-2)))) continue;
+    t.pts = r.pts;
+  }
+}
+
+const offAngle = (pts: number[]) =>
+  segmentsOf(pts).some(([ax, ay, bx, by]) => {
+    const a = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+    return Math.hypot(bx - ax, by - ay) > 0.25 && Math.abs(a / 45 - Math.round(a / 45)) * 45 > 0.5;
+  });
 
 /** The helper's tracks with their jogs merged (mergeJogs; DRAW.JOG, docs/design/layout.md). */
 function withoutJogs(board: BoardView, res: RouteHelperResult): RouteHelperResult['tracks'] {
