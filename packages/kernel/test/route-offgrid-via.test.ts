@@ -35,19 +35,19 @@ const check = (b: BoardView) => {
 };
 
 describe('router: a drop onto an off-grid via of its net', () => {
-  it('C3.2 drops onto a GND via placed 0.03 mm off the grid beside it: one via there, routed again too', () => {
-    for (const [dx, dy] of [[-1.03, -0.03], [-0.97, -0.03], [0.97, -0.03], [1.03, -0.03]] as const) {
-      const k = buck();
-      ok(k, [{ op: 'set_board', layers: 4, via_drill_mm: 0.3, via_pad_mm: 0.5 }, { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' }]);
-      const c3 = k.board().parts.find((p) => p.refdes === 'C3')!.pads.find((q) => q.number === '2')!;
-      ok(k, [{ op: 'add_vias', kind: 'points', net: 'GND', at: [{ x_mm: +(c3.x + dx).toFixed(3), y_mm: +(c3.y + dy).toFixed(3) }] }]);
-      check(route(k, undefined));
-      check(route(k, undefined, true));
-      // a small move of another part: the kept copper and the new drops together
-      const r3 = k.board().parts.find((p) => p.refdes === 'R3')!;
-      ok(k, [{ op: 'place', ref: 'R3', x_mm: r3.x + 0.5, y_mm: r3.y }]);
-      check(route(k, undefined));
-    }
+  // One case per offset (each routes the board three times), so each stays well inside the default
+  // test timeout on a loaded CI runner instead of four sharing it.
+  it.each([[-1.03, -0.03], [-0.97, -0.03], [0.97, -0.03], [1.03, -0.03]] as const)('C3.2 drops onto a GND via placed at (%s, %s) mm from it, 0.03 mm off the grid: one via there, routed again too', (dx, dy) => {
+    const k = buck();
+    ok(k, [{ op: 'set_board', layers: 4, via_drill_mm: 0.3, via_pad_mm: 0.5 }, { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' }]);
+    const c3 = k.board().parts.find((p) => p.refdes === 'C3')!.pads.find((q) => q.number === '2')!;
+    ok(k, [{ op: 'add_vias', kind: 'points', net: 'GND', at: [{ x_mm: +(c3.x + dx).toFixed(3), y_mm: +(c3.y + dy).toFixed(3) }] }]);
+    check(route(k, undefined));
+    check(route(k, undefined, true));
+    // a small move of another part: the kept copper and the new drops together
+    const r3 = k.board().parts.find((p) => p.refdes === 'R3')!;
+    ok(k, [{ op: 'place', ref: 'R3', x_mm: r3.x + 0.5, y_mm: r3.y }]);
+    check(route(k, undefined));
   });
 
   it('holds on each board of a design of two (the LED board\'s GND drop)', () => {
