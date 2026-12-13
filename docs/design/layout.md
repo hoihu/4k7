@@ -742,6 +742,13 @@ keep-outs) and meets every piece of its net the old one met. On the buck, FB bet
 that only a slid corner or a moved via takes out (a drop whose via is 0.01 mm off the pad's line)
 stays, and `DRAW.JOG` names it.
 
+**Nets that look bad, named** (`laidNetsText` in copperops.ts, issue #405). The effect ends with the
+nets the helper laid now (not those with a plane, whose vias are drops) that have 2 or more vias laid
+now, or a detour of 1.5× and 2 mm or more: all the net's drawn track length over its pads' shortest
+tree (the ratsnest's lines). Worst first (vias, then detour), 8 at most and "and N more", e.g.
+`PD_SDA (3 layer changes, detour 1.8×)`; nothing when none. It says what was laid, it changes
+nothing. Router copper is routed by the board view after the op, so its effect has no such list.
+
 **Checked at once.** What `draw_track`, `draw_pair`, `draw_via`, `edit_copper` and `tune_length` laid, and what a move dragged
 along, is checked when the transaction is applied (`annotateChecks`: the copper DRC, edge, fab
 limits and the soft checks, focused on those ids, on the placement as it is; pours fill round the

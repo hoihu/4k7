@@ -11,7 +11,7 @@
  */
 import type { ImportSources } from './importops.ts';
 import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
-import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedOf, routerCopperIds, softened, storedPlacement } from './board.ts';
+import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedOf, ratsnest, routerCopperIds, softened, storedPlacement } from './board.ts';
 import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
@@ -1207,14 +1207,57 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   const how = res.stopped ? (res.passes ? `, stopped by the user after ${res.passes} pass${res.passes === 1 ? '' : 'es'}: the best found by then` : ', stopped by the user before its first pass ended') : res.timedOut ? ', stopped at its time budget' : '';
   // the widths the helper chose for a current (so a wide track is no surprise)
   const wide = [...new Set(res.tracks.map((t) => t.netId))].flatMap((n) => (forCurrent[n] ? [`${netName(d, n)} ${forCurrent[n]} mm wide for its ${d.nets[n]!.attrs.maxCurrent} A`] : []));
+  const netText = laidReport(d, board, dc, new Set(ids));
   return done({
     op: op.op,
     effect:
       `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
       (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
-      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}`,
+      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}${netText}`,
     ids: ['board', ...ids],
   }, open.length);
+}
+
+/** Nets named in a route's effect at most (the rest as "and N more"). */
+const NETS_SHOWN = 8;
+
+/** One net the helper laid, as its effect names it: its layer changes and its detour. */
+export interface LaidNet {
+  name: string;
+  /** Vias the helper laid on it now (a net with a plane is left out: its vias are drops). */
+  vias: number;
+  /** All its drawn track length over its pads' shortest tree (the ratsnest), 1 = straight. */
+  detour: number;
+  /** That track length less the tree's, mm. */
+  extraMm: number;
+}
+
+/**
+ * The nets the helper laid that look bad (docs/design/layout.md §9): 2 or more layer changes, or a
+ * detour of 1.5× and at least 2 mm, worst first, the first NETS_SHOWN named. Empty when none.
+ */
+export function laidNetsText(nets: LaidNet[]): string {
+  const bad = nets.filter((n) => n.vias >= 2 || (n.detour >= 1.5 && n.extraMm >= 2)).sort((a, b) => b.vias - a.vias || b.detour - a.detour || natCmp(a.name, b.name));
+  if (!bad.length) return '';
+  const one = (n: LaidNet) => `${n.name} (${[n.vias ? `${n.vias} layer change${n.vias === 1 ? '' : 's'}` : '', `detour ${n.detour.toFixed(1)}×`].filter(Boolean).join(', ')})`;
+  const more = bad.length - NETS_SHOWN;
+  return `; laid with layer changes or a detour, worth a look (get_copper): ${bad.slice(0, NETS_SHOWN).map(one).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** laidNetsText of the nets the helper laid now (`laid`: the ids of its new tracks and vias). */
+function laidReport(d: Design, board: BoardView, dc: DrawnCopper, laid: Set<string>): string {
+  const planes = new Set(board.planes.map((pl) => pl.netId));
+  const nets = new Set([...dc.tracks, ...dc.vias].filter((x) => laid.has(x.id) && !planes.has(x.netId)).map((x) => x.netId));
+  if (!nets.size) return '';
+  const span = new Map<string, number>();
+  for (const l of ratsnest(board.parts.filter((p) => !p.parked))) if (nets.has(l.netId)) span.set(l.netId, (span.get(l.netId) ?? 0) + Math.hypot(l.x2 - l.x1, l.y2 - l.y1));
+  return laidNetsText(
+    [...nets].map((n) => {
+      const len = dc.tracks.filter((t) => t.netId === n).reduce((s, t) => s + polyLength(t.pts), 0);
+      const tree = span.get(n) ?? 0;
+      return { name: netName(d, n), vias: dc.vias.filter((v) => v.netId === n && laid.has(v.id)).length, detour: tree > 0 ? len / tree : 1, extraMm: len - tree };
+    }),
+  );
 }
 
 /**
