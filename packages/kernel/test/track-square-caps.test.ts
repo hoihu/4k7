@@ -23,16 +23,16 @@ const clearance = (b: BoardView) => b.diagnostics.filter((x) => x.code === 'DRC.
 describe('trackPieces: a square end as a piece of its own', () => {
   it('leaves a round track whole', () => {
     const t = { pts: [0, 0, 4, 0, 4, 4], width: 1 };
-    expect(trackPieces(t)).toEqual({ round: t.pts, butt: [] });
-    expect(trackPieces({ ...t, caps: ['round', 'round'] })).toEqual({ round: t.pts, butt: [] });
+    expect(trackPieces(t)).toEqual({ round: t.pts, butt: [], poly: [] });
+    expect(trackPieces({ ...t, caps: ['round', 'round'] })).toEqual({ round: t.pts, butt: [], poly: [] });
   });
 
   it('cuts the last half width off square at a square end, the rest round', () => {
-    expect(trackPieces({ pts: [0, 0, 4, 0, 4, 4], width: 1, caps: ['square', 'round'] })).toEqual({ round: [0.5, 0, 4, 0, 4, 4], butt: [[0, 0, 0.5, 0]] });
-    expect(trackPieces({ pts: [0, 0, 4, 0], width: 1, caps: ['square', 'square'] })).toEqual({ round: [0.5, 0, 3.5, 0], butt: [[0, 0, 0.5, 0], [4, 0, 3.5, 0]] });
+    expect(trackPieces({ pts: [0, 0, 4, 0, 4, 4], width: 1, caps: ['square', 'round'] })).toEqual({ round: [0.5, 0, 4, 0, 4, 4], butt: [[0, 0, 0.5, 0]], poly: [] });
+    expect(trackPieces({ pts: [0, 0, 4, 0], width: 1, caps: ['square', 'square'] })).toEqual({ round: [0.5, 0, 3.5, 0], butt: [[0, 0, 0.5, 0], [4, 0, 3.5, 0]], poly: [] });
     // one piece no longer than the width: one square piece; two short ones: a dot at the corner
-    expect(trackPieces({ pts: [0, 0, 0.8, 0], width: 1, caps: ['square', 'square'] })).toEqual({ round: [], butt: [[0, 0, 0.8, 0]] });
-    expect(trackPieces({ pts: [0, 0, 0.3, 0, 0.3, 0.3], width: 1, caps: ['square', 'square'] })).toEqual({ round: [0.3, 0, 0.3, 0], butt: [[0, 0, 0.3, 0], [0.3, 0.3, 0.3, 0]] });
+    expect(trackPieces({ pts: [0, 0, 0.8, 0], width: 1, caps: ['square', 'square'] })).toEqual({ round: [], butt: [[0, 0, 0.8, 0]], poly: [] });
+    expect(trackPieces({ pts: [0, 0, 0.3, 0, 0.3, 0.3], width: 1, caps: ['square', 'square'] })).toEqual({ round: [0.3, 0, 0.3, 0], butt: [[0, 0, 0.3, 0], [0.3, 0.3, 0.3, 0]], poly: [] });
   });
 });
 
