@@ -1305,6 +1305,17 @@ export const QueryOp = z.discriminatedUnion('op', [
     rect: rectMm.optional().describe('Only copper with a point inside this rectangle (mm)'),
   }).describe('Drawn copper: every track (id, net, layer, width, points in mm, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
   z.object({
+    op: z.literal('get_neighbourhood'),
+    board: boardRef,
+    ref: componentRef.optional().describe('get_neighbourhood: the centre is this part\'s pad (with pad; or ref "U1.3")'),
+    pad: z.string().min(1).optional().describe('get_neighbourhood: the pad of ref (number or pin name)'),
+    id: z.string().min(1).optional().describe('get_neighbourhood: the centre is this track or via, by its id (get_copper)'),
+    x_mm: z.number().optional().describe('get_neighbourhood: the centre is this point (with y_mm)'),
+    y_mm: z.number().optional(),
+    layer: copperLayer.optional().describe('get_neighbourhood: only what is on this copper layer (vias and through-hole pads are on all; F.Cu/B.Cu: the courtyards of that side\'s parts)'),
+    r_mm: z.number().positive().max(10).optional().describe('get_neighbourhood: how far to look, edge to edge (mm, default 3, at most 10)'),
+  }).describe('What is next to a pad, track, via or point on the board, as text instead of a picture: every pad, track, via, pour, courtyard, keep-out and hole within r_mm, nearest first, each with its kind, id or ref.pad, net, layer, dir (the board direction from the centre, y down: N is up on screen towards y−, E is x+; "here" where it covers the centre) and dist_mm (edge to edge, 0 where it touches or overlaps); at most 40, then "and N more". The centre itself and its own part\'s courtyard are left out. Give the centre as ref + pad, id, or x_mm + y_mm. Drawn and router copper alike'),
+  z.object({
     op: z.literal('get_board'),
     board: boardRef,
     project: z.string().min(1).optional().describe('Another project in the projects folder, by its id (as for list_blocks): its board as stored, read-only; board then names one of its boards (default its first). Copper only where its stored copper is current'),
