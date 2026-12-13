@@ -91,8 +91,9 @@ export function regionSvg(
     for (let i = 0; i + 1 < pts.length; i += 2) pairs.push(`${n(pts[i]!)},${n(pts[i + 1]!)}`);
     const c = colour(t.netId);
     const attrs = `data-id="${esc(id)}"${net(t.netId)} data-layer="${t.layer}"`;
-    let svg = `<polyline class="track" ${attrs} data-caps="${c0},${c1}" points="${pairs.join(' ')}" fill="none" stroke="${c}" stroke-width="${n(t.width)}" stroke-linecap="${cap}" stroke-linejoin="round"/>`;
-    if (cap === 'butt') {
+    // a filled polygon (draw_polygon): its area
+    let svg = t.fill ? `<polygon class="polygon" ${attrs} points="${pairs.slice(0, -1).join(' ')}" fill="${c}"/>` : `<polyline class="track" ${attrs} data-caps="${c0},${c1}" points="${pairs.join(' ')}" fill="none" stroke="${c}" stroke-width="${n(t.width)}" stroke-linecap="${cap}" stroke-linejoin="round"/>`;
+    if (cap === 'butt' && !t.fill) {
       const ends: [number, number][] = [];
       if (c0 === 'round') ends.push([pts[0]!, pts[1]!]);
       if (c1 === 'round') ends.push([pts.at(-2)!, pts.at(-1)!]);

@@ -39,6 +39,38 @@ export function segmentsOf(pts: number[]): Seg[] {
   return out;
 }
 
+/**
+ * A simple polygon (flat x, y list, either winding; a closing repeat of the first point is
+ * dropped) cut into triangles, each a flat list of 3 corners (ear clipping). For a filled polygon
+ * of copper (Track.fill) as convex pieces.
+ */
+export function triangles(pts: number[]): number[][] {
+  const v: [number, number][] = [];
+  for (let i = 0; i + 1 < pts.length; i += 2) v.push([pts[i]!, pts[i + 1]!]);
+  if (v.length > 3 && v[0]![0] === v.at(-1)![0] && v[0]![1] === v.at(-1)![1]) v.pop();
+  let area = 0;
+  for (let i = 0; i < v.length; i++) area += v[i]![0] * v[(i + 1) % v.length]![1] - v[(i + 1) % v.length]![0] * v[i]![1];
+  if (area < 0) v.reverse();
+  const cross = (a: [number, number], b: [number, number], c: [number, number]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const out: number[][] = [];
+  for (let guard = 0; v.length > 3 && guard < 10000; guard++) {
+    let cut = false;
+    for (let i = 0; i < v.length; i++) {
+      const [a, b, c] = [v[(i + v.length - 1) % v.length]!, v[i]!, v[(i + 1) % v.length]!];
+      if (cross(a, b, c) <= 1e-12) continue;
+      // an ear: no other corner inside (or on) the triangle
+      if (v.some((p) => p !== a && p !== b && p !== c && cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0)) continue;
+      out.push([...a, ...b, ...c]);
+      v.splice(i, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) v.splice(v.findIndex((_, i) => Math.abs(cross(v[(i + v.length - 1) % v.length]!, v[i]!, v[(i + 1) % v.length]!)) <= 1e-12), 1);
+  }
+  if (v.length === 3) out.push(v.flat());
+  return out;
+}
+
 /** A flat polyline, back to front. */
 export function reversePts(pts: number[]): number[] {
   const out: number[] = [];
@@ -183,7 +215,7 @@ export function trimOverlaps<T extends Track>(tracks: T[], from: number): T[] {
  */
 export function squareSteps(others: (Track & { id?: string })[], t: Track): string[] {
   const near = (x: number, y: number, u: Track, i: number) => Math.hypot(u.pts[i]! - x, u.pts[i + 1]! - y) < 1e-6;
-  const endsAt = (x: number, y: number) => others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.pts.length < 4 ? [] : [0, u.pts.length - 2].filter((i) => near(x, y, u, i)).map((i) => ({ u, end: i === 0 ? 0 : 1 }))));
+  const endsAt = (x: number, y: number) => others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.fill || u.pts.length < 4 ? [] : [0, u.pts.length - 2].filter((i) => near(x, y, u, i)).map((i) => ({ u, end: i === 0 ? 0 : 1 }))));
   const square = (u: Track, end: number) => {
     const caps: [TrackCap, TrackCap] = [...(u.caps ?? ['round', 'round'])];
     caps[end] = 'square';
@@ -222,10 +254,12 @@ export function taperSteps(others: (Track & { id?: string })[], t: Track & { id?
     if (rest.length) u.taper = rest;
     else delete u.taper;
   };
+  // (a filled polygon, Track.fill, has no ends: it neither tapers nor is tapered to)
+  if (t.fill) return done;
   ([0, 1] as const).forEach((end) => {
     const i = end === 0 ? 0 : t.pts.length - 2;
     const [x, y] = [t.pts[i]!, t.pts[i + 1]!];
-    const at = [{ u: t, end }, ...others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.pts.length < 4 ? [] : ([0, 1] as const).filter((e) => near(x, y, u, e === 0 ? 0 : u.pts.length - 2)).map((e) => ({ u, end: e }))))];
+    const at = [{ u: t, end }, ...others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.fill || u.pts.length < 4 ? [] : ([0, 1] as const).filter((e) => near(x, y, u, e === 0 ? 0 : u.pts.length - 2)).map((e) => ({ u, end: e }))))];
     if (at.length < 2) return;
     if (mm <= 0) {
       for (const a of at) if (a.u.taper?.some((x) => x.end === a.end)) set(a.u, a.end, undefined);

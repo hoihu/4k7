@@ -4,8 +4,8 @@
  */
 import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
-import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist, underBody } from './geom.ts';
-import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
+import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
+import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
 export type Shape =
   | { kind: 'seg'; ax: number; ay: number; bx: number; by: number; r: number }
@@ -92,8 +92,10 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
         items.push({ net: t.netId, layer: t.layer, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
       }
     }
-    // a square end (Track.caps) as the four-cornered piece it is, a taper (Track.taper) as its trapezoid, unless it lies wholly on a pad of its net
-    for (const pts of [...butt.map((sq) => buttCorners(sq, t.width)), ...poly]) {
+    // a square end (Track.caps) as the four-cornered piece it is, a taper (Track.taper) as its trapezoid, a filled
+    // polygon (Track.fill) as the triangles it is cut into (copper of another net inside it is a short too),
+    // unless it lies wholly on a pad of its net
+    for (const pts of [...butt.map((sq) => buttCorners(sq, t.width)), ...poly, ...(t.fill ? triangles(t.pts) : [])]) {
       const xs = pts.filter((_, i) => i % 2 === 0);
       const ys = pts.filter((_, i) => i % 2 === 1);
       const bb: CopperItem['bb'] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -811,6 +813,15 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
   for (const t of b.drawn?.tracks ?? []) {
     const id = t.id;
     if (focus && !focus.has(id)) continue;
+    // a filled polygon (draw_polygon) has no ends, corners or width to judge: only whether it touches copper of its net
+    if (t.fill) {
+      const joins =
+        pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && fillTakesPad(t, pad)) ||
+        b.vias.some((v) => v.netId === t.netId && fillTakesDisc(t, v.x, v.y, v.pad / 2)) ||
+        b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && fillTakesTrack(t, o));
+      if (!joins) out.push({ code: 'DRAW.DANGLING', severity: 'warning', message: `Polygon ${id} (${name(t.netId)}, ${t.layer}) touches no copper of its net.`, at: { x: t.pts[0]!, y: t.pts[1]! }, entities: [id] });
+      continue;
+    }
     const meets = (x: number, y: number) =>
       pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= t.width / 2 + EPS) ||
       b.vias.some((v) => v.netId === t.netId && Math.hypot(v.x - x, v.y - y) <= (v.pad + t.width) / 2 + EPS) ||
@@ -1011,7 +1022,9 @@ export function acidDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     return n;
   };
   const all: { t: Track; a: [number, number]; b: [number, number] }[] = [];
+  // (a filled polygon, draw_polygon, fills its own corners: no wedge there, and none where a track meets its edge)
   for (const t of b.tracks) {
+    if (t.fill) continue;
     for (const [ax, ay, bx, by] of segmentsOf(t.pts)) {
       if (Math.hypot(bx - ax, by - ay) < 1e-6) continue;
       all.push({ t, a: [ax, ay], b: [bx, by] });
@@ -1021,7 +1034,7 @@ export function acidDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
   }
   // a track ending on the side of another of its net: that one's two directions leave from there
   for (const t of b.tracks) {
-    if (t.pts.length < 4) continue;
+    if (t.pts.length < 4 || t.fill) continue;
     for (const [x, y] of [[t.pts[0]!, t.pts[1]!], [t.pts.at(-2)!, t.pts.at(-1)!]] as const) {
       for (const o of all) {
         if (o.t === t || o.t.netId !== t.netId || o.t.layer !== t.layer) continue;
@@ -1086,7 +1099,7 @@ export function neckDrc(b: BoardView, widthOf: (netId: string, layer: CopperLaye
   const pads = b.parts.flatMap((p) => p.pads.map((pad) => ({ ref: `${p.refdes}.${pad.number}`, pad })));
   for (const t of b.tracks) {
     const want = widthOf(t.netId, t.layer);
-    if (t.width >= want - 0.005 || t.pts.length < 4) continue;
+    if (t.width >= want - 0.005 || t.pts.length < 4 || t.fill) continue;
     const id = idOf(t);
     if (focus && !(id && focus.has(id))) continue;
     const len = segmentsOf(t.pts).reduce((s, [ax, ay, bx, by]) => s + Math.hypot(bx - ax, by - ay), 0);

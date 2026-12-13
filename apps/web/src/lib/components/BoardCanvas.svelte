@@ -463,10 +463,15 @@
           {#each tracksOn(layer) as t, i (i)}
             <!-- a square end (Track.caps) as its own square-ended piece, as the Gerbers draw it -->
             {@const pc = trackPieces(t)}
-            {#each [pc.round, ...pc.butt] as pts, j (j)}
-              {#if pts.length >= 4}<path d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />{/if}
-            {/each}
-            {#each pc.poly as c, j (j)}<path class="taper" d={polyPath(c)} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm, tapered · {layer}" class:hot={lit.has(t.netId)} />{/each}
+            {#if t.fill}
+              <!-- a filled polygon (draw_polygon): its area -->
+              <path class="poly" d={polyPath(t.pts)} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}polygon · {layer}" class:hot={lit.has(t.netId)} />
+            {:else}
+              {#each [pc.round, ...pc.butt] as pts, j (j)}
+                {#if pts.length >= 4}<path d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />{/if}
+              {/each}
+              {#each pc.poly as c, j (j)}<path class="poly" d={polyPath(c)} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm, tapered · {layer}" class:hot={lit.has(t.netId)} />{/each}
+            {/if}
           {/each}
         </g>
       {/if}
@@ -712,15 +717,15 @@
   .bcu > path { stroke: #3f7fd6; }
   .in1 > path { stroke: #c9a13d; }
   .in2 > path { stroke: #8e5cd6; }
-  /* a track's tapered end (Track.taper): a filled trapezoid in its layer's colour */
-  .layer > path.taper { stroke: none; }
-  .fcu > path.taper { fill: #c9463d; }
-  .bcu > path.taper { fill: #3f7fd6; }
-  .in1 > path.taper { fill: #c9a13d; }
-  .in2 > path.taper { fill: #8e5cd6; }
-  .layer > path.taper.hot { fill: #fff27a; stroke: none; }
   .layer.dim > path:not(.zone) { opacity: 0.7; }
   .layer > path.hot { stroke: #fff27a; }
+  /* a filled polygon (Track.fill) or a track's tapered end (Track.taper): filled in its layer's colour */
+  .layer > path.poly { stroke: none; }
+  .fcu > path.poly { fill: #c9463d; }
+  .bcu > path.poly { fill: #3f7fd6; }
+  .in1 > path.poly { fill: #c9a13d; }
+  .in2 > path.poly { fill: #8e5cd6; }
+  .layer > path.poly.hot { fill: #fff27a; stroke: none; }
   /* the selected net: a glow under its tracks and vias, a ring round its pads */
   .selnet { pointer-events: none; }
   .selnet path { fill: none; stroke: #fff27a; stroke-opacity: 0.38; stroke-linecap: round; stroke-linejoin: round; }

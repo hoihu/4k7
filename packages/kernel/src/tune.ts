@@ -123,14 +123,16 @@ export function tuneLength(d: Design, op: Extract<EditOp, { op: 'tune_length' }>
   const named = op.track ? dc.tracks.find((t) => t.id === op.track!.toLowerCase()) : undefined;
   if (op.track && !named) reject({ code: 'REF_UNKNOWN', message: `No drawn track ${op.track}.`, candidates: dc.tracks.map((t) => t.id).slice(0, 40) });
   if (!op.track && !op.net) reject({ code: 'INVALID_OP', message: 'tune_length needs the track (its id) or the net to lengthen.' });
+  if (named?.fill) reject({ code: 'INVALID_OP', message: `${named.id} is a filled polygon: a meander goes in a track.` });
   const netId = named ? named.netId : netByName(op.net!);
   if (named && op.net && netByName(op.net) !== netId) reject({ code: 'NET_MISMATCH', message: `${named.id} is on ${name(named.netId)}, not on ${op.net}.` });
-  const mine = dc.tracks.filter((t) => t.netId === netId);
+  // (a filled polygon is no length of the net's to tune)
+  const mine = dc.tracks.filter((t) => t.netId === netId && !t.fill);
   if (!mine.length) reject({ code: 'INVALID_OP', message: `${name(netId)} has no drawn track to put a meander in. Draw its copper first (draw_track, draw_pair).` });
   const view: ImpedanceView | undefined = board.impedance?.find((v) => v.nets.includes(netId));
 
   // the length to reach
-  const lengthOf = (id: string) => dc.tracks.filter((t) => t.netId === id).reduce((s, t) => s + trackLength(t), 0);
+  const lengthOf = (id: string) => dc.tracks.filter((t) => t.netId === id && !t.fill).reduce((s, t) => s + trackLength(t), 0);
   const have = lengthOf(netId);
   const open = (ids: string[]) => ids.filter((id) => board.unrouted.some((u) => u.netId === id));
   let target: number;

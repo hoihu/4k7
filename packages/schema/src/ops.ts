@@ -988,7 +988,15 @@ export const DrawRectOp = z.object({
   to: z.union([z.string().min(2), mmPoint]).describe('The opposite corner [x, y] mm, or a pad ("C1.1"): the rectangle spans both, e.g. from a connector\'s pad to a bulk cap\'s'),
   net: netName.optional().describe('Default: the net of a pad given (required when both are points)'),
   layer: copperLayer.optional().describe('Default F.Cu, or the layer of an SMD pad given'),
-}).describe('Drawn copper: a filled rectangle of copper (sides along x and y) on one net and layer, e.g. a short wide trunk from a connector\'s supply pads to a bulk cap, where a track would leave round blobs. It is a track as wide as the short side, cut square at both ends, so it is checked, joined, erased (erase_copper by its id t…) and exported like any track: it joins the copper of its net it overlaps (pads, tracks, vias) and is a short against any other. The effect gives its id. Not for a diagonal or a polygon; for a whole area of a net use set_plane.');
+}).describe('Drawn copper: a filled rectangle of copper (sides along x and y) on one net and layer, e.g. a short wide trunk from a connector\'s supply pads to a bulk cap, where a track would leave round blobs. It is a track as wide as the short side, cut square at both ends, so it is checked, joined, erased (erase_copper by its id t…) and exported like any track: it joins the copper of its net it overlaps (pads, tracks, vias) and is a short against any other. The effect gives its id. For a diagonal or another shape use draw_polygon; for a whole area of a net use set_plane.');
+
+export const DrawPolygonOp = z.object({
+  op: z.literal('draw_polygon'),
+  board: boardRef,
+  points: z.array(mmPoint).min(3).describe('The corners [x, y] mm in order round the outline (closed by itself: do not repeat the first), e.g. an L from a connector\'s supply pads along to its bulk cap. Its edges must not cross each other'),
+  net: netName.describe('The net the copper is on'),
+  layer: copperLayer.optional().describe('Default F.Cu'),
+}).describe('Drawn copper: a filled polygon of copper on one net and layer (any angles, at least 3 corners, no edges crossing), where a rectangle (draw_rect) does not fit the shape: a supply trunk round a corner, a wide area under a part\'s power pads. It joins the copper of its net it overlaps (pads, tracks, vias, a pad wholly inside it too) and is a short against any other; it is checked, erased (erase_copper by its id t…) and moved (edit_copper move) like a track and goes into the Gerbers and KiCad as the polygon. Not anchored to pads: it stays where it is drawn when a part moves. For a whole area of a net that fills round other copper use set_plane.');
 
 export const DrawPairOp = z.object({
   op: z.literal('draw_pair'),
@@ -1245,6 +1253,7 @@ export const EditOp = z.discriminatedUnion('op', [
   SetCopperModeOp,
   DrawTrackOp,
   DrawRectOp,
+  DrawPolygonOp,
   DrawPairOp,
   DrawViaOp,
   EditCopperOp,
@@ -1338,7 +1347,7 @@ export const QueryOp = z.discriminatedUnion('op', [
     board: boardRef,
     nets: z.array(netName).optional().describe('Only these nets'),
     rect: rectMm.optional().describe('Only copper with a point inside this rectangle (mm)'),
-  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, caps where an end is square, rect [x0, y0, x1, y1] for a rectangle draw_rect drew, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
+  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, caps where an end is square, rect [x0, y0, x1, y1] for a rectangle draw_rect drew, polygon (its corners) for one draw_polygon drew, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
   z.object({
     op: z.literal('get_neighbourhood'),
     board: boardRef,

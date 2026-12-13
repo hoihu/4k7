@@ -6,7 +6,7 @@
  * that leaves hanging (a via joined to nothing, a stub to where a pad was). What stays is kept by
  * the router as it lies (RouteInput.keep), which then routes only the connections left open.
  */
-import { cutoutDistance, insideBoard, padCapsule, roundPadDist, type BoardPad, type CopperLayer, type Track, type Via } from '@4k7/schema';
+import { cutoutDistance, insideBoard, insidePolygon, padCapsule, roundPadDist, type BoardPad, type CopperLayer, type Track, type Via } from '@4k7/schema';
 import { besideOwnPad, BULK_CAP_STUB, segDist, segmentsOf, segSegDist } from './geom.ts';
 import type { RouteInput } from './router.ts';
 import { trackInKeepout, viaInKeepout } from './keepgeo.ts';
@@ -52,6 +52,21 @@ export function padSegDist(p: BoardPad, ax: number, ay: number, bx: number, by: 
   if (padPointDist(p, ax, ay) === 0 || padPointDist(p, bx, by) === 0) return 0;
   const [x0, y0, x1, y1] = [p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2];
   return Math.min(segSegDist(ax, ay, bx, by, x0, y0, x1, y0), segSegDist(ax, ay, bx, by, x1, y0, x1, y1), segSegDist(ax, ay, bx, by, x1, y1, x0, y1), segSegDist(ax, ay, bx, by, x0, y1, x0, y0));
+}
+
+/**
+ * A filled polygon (Track.fill) and other copper: whether a pad, a disc of radius r at (x, y) (a
+ * via), or a track reaches into it, on its outline or inside it. See docs/design/layout.md (drawn copper).
+ */
+export function fillTakesPad(t: Pick<Track, 'pts'>, p: BoardPad): boolean {
+  return insidePolygon(t.pts, p.x, p.y) > 0 || segmentsOf(t.pts).some(([ax, ay, bx, by]) => padSegDist(p, ax, ay, bx, by) <= EPS);
+}
+export function fillTakesDisc(t: Pick<Track, 'pts'>, x: number, y: number, r: number): boolean {
+  return insidePolygon(t.pts, x, y) >= -r - EPS;
+}
+export function fillTakesTrack(t: Pick<Track, 'pts' | 'width'>, o: Pick<Track, 'pts' | 'width' | 'fill'>): boolean {
+  if (fillTakesDisc(t, o.pts[0]!, o.pts[1]!, o.width / 2) || (o.fill && fillTakesDisc(o, t.pts[0]!, t.pts[1]!, t.width / 2))) return true;
+  return segmentsOf(t.pts).some(([ax, ay, bx, by]) => segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= (t.width + o.width) / 2 + EPS));
 }
 
 /** Each piece (segment) of a track: x0, y0, x1, y1. */
@@ -225,17 +240,17 @@ export function keptCopper(input: RouteInput, before: { tracks: Track[]; vias: V
       const segs = segmentsOf(t.pts);
       padIdx.forEach((pi, k) => {
         const p = pads[pi]!;
-        if (onLayer(p, t.layer) && segs.some(([ax, ay, bx, by]) => padSegDist(p, ax, ay, bx, by) <= t.width / 2)) join(k, P + ti);
+        if (onLayer(p, t.layer) && (t.fill ? fillTakesPad(t, p) : segs.some(([ax, ay, bx, by]) => padSegDist(p, ax, ay, bx, by) <= t.width / 2))) join(k, P + ti);
       });
       for (let tj = ti + 1; tj < T; tj++) {
         const o = ts[tj]!;
         const [a, b] = [boxes[ti]!, boxes[tj]!];
         if (o.layer !== t.layer || a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]) continue;
         const gap = (t.width + o.width) / 2;
-        if (segs.some(([ax, ay, bx, by]) => segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= gap))) join(P + ti, P + tj);
+        if (t.fill || o.fill ? fillTakesTrack(t.fill ? t : o, t.fill ? o : t) : segs.some(([ax, ay, bx, by]) => segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= gap))) join(P + ti, P + tj);
       }
       allVias.forEach((v, vi) => {
-        if (segs.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2)) join(P + ti, P + T + vi);
+        if (t.fill ? fillTakesDisc(t, v.x, v.y, v.pad / 2) : segs.some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2)) join(P + ti, P + T + vi);
       });
     });
     allVias.forEach((v, vi) => padIdx.forEach((pi, k) => padPointDist(pads[pi]!, v.x, v.y) <= v.pad / 2 && join(k, P + T + vi)));

@@ -5,7 +5,7 @@
 import { type Design, type EditOp, type OpResult } from '@4k7/schema';
 import { park, placeAt } from './blocklayout.ts';
 import { addCutout, addGraphic, addHole, addVias, arrange, attach, editGraphic, padFacing, place, proposePlacement, refineStep, routeStep, setBoard, setFabProfile, setOutline, setPanel, setPlane, setPlaneStyle } from './boardops.ts';
-import { drawPair, drawRect, drawTrack, drawVia, editCopper, eraseCopper, lockCopper, unlockCopper, type OpContext, routeDrawn, setCopperMode } from './copperops.ts';
+import { drawPair, drawPolygon, drawRect, drawTrack, drawVia, editCopper, eraseCopper, lockCopper, unlockCopper, type OpContext, routeDrawn, setCopperMode } from './copperops.ts';
 import { boardCopy, nextId, reject } from './doc.ts';
 import { eraseOp, labelOp, moveSupplyOp, textOp, wireOp } from './drawops.ts';
 import { setEnclosureBrief, setEnclosureGraphic, setEnclosureScript } from './enclosureops.ts';
@@ -30,7 +30,7 @@ import { addBoard, assignBoard, boardFor, boardList, boardsNow, commitFocus, foc
  */
 export const BOARD_OPS: ReadonlySet<EditOp['op']> = new Set([
   'set_board', 'set_stackup', 'set_impedance', 'remove_impedance', 'place', 'place_at', 'park', 'arrange', 'attach', 'add_test_points', 'propose_placement', 'refine_placement',
-  'route', 'set_copper_mode', 'draw_track', 'draw_rect', 'draw_pair', 'draw_via', 'edit_copper', 'tune_length', 'erase_copper', 'lock_copper', 'unlock_copper',
+  'route', 'set_copper_mode', 'draw_track', 'draw_rect', 'draw_polygon', 'draw_pair', 'draw_via', 'edit_copper', 'tune_length', 'erase_copper', 'lock_copper', 'unlock_copper',
   'set_plane', 'set_plane_style', 'add_hole', 'remove_hole', 'add_vias', 'remove_vias', 'add_cutout', 'remove_cutout', 'add_keepout', 'edit_keepout',
   'remove_keepout', 'add_graphic', 'edit_graphic', 'remove_graphic', 'set_outline', 'set_panel',
 ]);
@@ -265,6 +265,8 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return drawTrack(d, op);
     case 'draw_rect':
       return drawRect(d, op);
+    case 'draw_polygon':
+      return drawPolygon(d, op);
     case 'draw_via':
       return drawVia(d, op);
     case 'edit_copper':

@@ -172,8 +172,14 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
   const tracks: SList[] = [];
   for (const t of b.tracks) {
     const k = next(`track/${net(t.netId)}/${t.layer}`);
-    const { round, butt, poly } = trackPieces(t);
     const at = (x: number, y: number): SList[] => [['xy', shift(x), shift(y)]];
+    // a filled polygon (draw_polygon): a filled polygon on the net, as a square end is
+    if (t.fill) {
+      const c = t.pts.slice(0, -2);
+      tracks.push(['gr_poly', ['pts', ...Array.from({ length: c.length / 2 }, (_, j) => at(c[2 * j]!, c[2 * j + 1]!)).flat()], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/polygon`)]]);
+      continue;
+    }
+    const { round, butt, poly } = trackPieces(t);
     for (let j = 0; j + 3 < round.length; j += 2) {
       const [x0, y0, x1, y1] = [round[j]!, round[j + 1]!, round[j + 2]!, round[j + 3]!];
       if (Math.hypot(x1 - x0, y1 - y0) < 1e-9) {

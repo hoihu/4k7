@@ -160,6 +160,7 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
   With *block* (drawn copper) it routes one functional block on its own: the open connections between its parts and its pads' drops onto their planes, nothing that leaves it (layout-blocks.md).
 - `set_copper_mode`: who lays the copper: the router, or you (drawn mode).
 - `draw_track`: draw one track of one net on one layer; with router copper, lay one connection pad to pad through given points, laid first on every route, at its width all along (necked only into a smaller end pad), straight between points on one line, meeting another connection of its net at a shared point in a T; `exact: true` lays it exactly as given (layout.md §5.8.1).
+- `draw_polygon`: a filled polygon of copper on one net and layer (its corners in order; edges that cross are refused), kept as a drawn track marked filled (layout.md, the ops).
 - `draw_rect`: a filled rectangle of copper on one net and layer (two corners, or two pads: the box of both), laid as a track as wide as its short side, square at both ends (layout.md, the ops).
 - `draw_pair`: draw a differential pair along a centre line.
 - `draw_via`: a through via of one net at a spot.

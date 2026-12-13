@@ -1063,6 +1063,12 @@ export interface Track {
    * See docs/design/layout.md (drawn copper).
    */
   taper?: TrackTaper[];
+  /**
+   * A filled polygon of copper (draw_polygon): `pts` is its outline, closed (the last point is the
+   * first), the copper is the area inside it, `width` 0. Checked, joined and exported as the area
+   * it is. See docs/design/layout.md (drawn copper).
+   */
+  fill?: true;
 }
 
 export type TrackCap = 'round' | 'square';
@@ -1083,7 +1089,9 @@ export interface TrackTaper {
  * piece of the track square-ended, a disc at each corner and at each round end; `poly`, convex
  * polygons x0, y0, x1, y1, …: its tapered ends (Track.taper). See docs/design/layout.md.
  */
-export function trackPieces(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper'>): { round: number[]; butt: number[][]; poly: number[][] } {
+export function trackPieces(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper' | 'fill'>): { round: number[]; butt: number[][]; poly: number[][] } {
+  // (a filled polygon: its outline, 0 wide; what draws or checks its area takes Track.fill)
+  if (t.fill) return { round: t.pts, butt: [], poly: [] };
   if (!t.taper?.length) return { ...capPieces(t), poly: [] };
   // a tapered end: the track ends square where the taper begins, the taper a trapezoid (convex) on to the end point
   let pts = [...t.pts];
@@ -1874,7 +1882,7 @@ function boardFacts(b: BoardView, routed: boolean, drc?: DrcFilter) {
         }
       : {}),
     missing_footprints: b.missing,
-    ...(b.drawn ? { copper_note: 'Drawn copper: you lay every track and via (draw_track, draw_rect, draw_pair, draw_via, edit_copper, tune_length, erase_copper; route nets / from, to as a helper). Planes and pours still fill round your copper. Parts move only when moved on purpose; a part moved takes the copper by it along (its pads\' tracks as far as they stay by it, and the vias they end on), the piece beyond stretches: look at the spot after a move.' } : {}),
+    ...(b.drawn ? { copper_note: 'Drawn copper: you lay every track and via (draw_track, draw_rect, draw_polygon, draw_pair, draw_via, edit_copper, tune_length, erase_copper; route nets / from, to as a helper). Planes and pours still fill round your copper. Parts move only when moved on purpose; a part moved takes the copper by it along (its pads\' tracks as far as they stay by it, and the vias they end on), the piece beyond stretches: look at the spot after a move.' } : {}),
     note: 'Workflow: decide the main parts\' places and rotations (try_placements compares arrangements, propose_placement parts applies one; the placer puts the small parts round them), then fine-tune (place = a choice for a part, which stays where you put it when other parts move (relative to a parent only if you attached it to one), rot turns it; lock: true pins it exactly; set_board for the size; placement_measures say how the arrangement routes: shorter, fewer crossing ratsnest lines are better), then route as the last step, to 100 %. Later changes keep the placement and move only what they must; routing then shows as out of date until route runs again. Keep parts together with constrain near, put a part on the bottom side with constrain layer (value "bottom"; SMD parts on opposite sides may overlap), choose planes with set_plane (inner layers are dedicated planes, outer layers get a pour).',
   };
 }

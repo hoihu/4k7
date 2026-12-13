@@ -375,7 +375,8 @@ function netTracks(b: BoardView, netId: string, riseC: number, copperUm: Partial
   const zones = b.zones.filter((z) => z.netId === netId);
   const pads = b.parts.flatMap((p) => p.pads.filter((q) => q.netId === netId).map((q) => ({ ref: `${p.refdes}.${q.number}`, pad: q })));
   b.tracks.forEach((t, index) => {
-    if (t.netId !== netId || t.pts.length < 4) return;
+    // (a filled polygon, draw_polygon: its capacity is not worked out yet, so it is not judged)
+    if (t.netId !== netId || t.pts.length < 4 || t.fill) return;
     const segs = segmentsOf(t.pts);
     const length = segs.reduce((s, [ax, ay, bx, by]) => s + Math.hypot(bx - ax, by - ay), 0);
     // (short: what of it runs off the net's pads, where the pad carries the current with it)
@@ -506,8 +507,9 @@ function netCopper(b: BoardView, netId: string) {
   const items: Item[] = [];
   const add = (it: Item) => (items.push(it), items.length - 1);
   const contacts: Contact[] = [];
-  const tracks = b.tracks.filter((t) => t.netId === netId);
-  const trackIndex = b.tracks.flatMap((t, i) => (t.netId === netId ? [i] : []));
+  // (a filled polygon is left out of the current's paths, as netTracks leaves it unjudged)
+  const tracks = b.tracks.filter((t) => t.netId === netId && !t.fill);
+  const trackIndex = b.tracks.flatMap((t, i) => (t.netId === netId && !t.fill ? [i] : []));
   const trackItem = tracks.map((t, i) => {
     const xs = t.pts.filter((_, k) => k % 2 === 0);
     const ys = t.pts.filter((_, k) => k % 2 === 1);
