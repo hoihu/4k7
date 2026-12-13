@@ -8,7 +8,7 @@ import { LandPad, Mating, PadsView } from './ingest.ts';
 import { ENCLOSURE_PARTS, EnclosureBrief } from './enclosure.ts';
 import { PAPER_IDS, type PaperId } from './results.ts';
 import { E_SERIES } from './units.ts';
-import { SPEC_MEASURES } from './model.ts';
+import { SPEC_MEASURES, USER_RULE_KINDS } from './model.ts';
 import type { PartCategory } from './part.ts';
 
 /* ---------------------------------- refs ---------------------------------- */
@@ -297,6 +297,24 @@ export const RemoveSpecOp = z.object({
   id: z.string(),
   quote: z.string().optional().describe("The user's words that drop it; required from you for an item of the user's"),
 }).describe('Remove a spec item, and the waivers that name it');
+
+export const SetRuleOp = z.object({
+  op: z.literal('set_rule'),
+  id: z.string().optional().describe('An existing rule to replace; without it a new rule'),
+  kind: z
+    .enum(USER_RULE_KINDS)
+    .describe('min_vias_per_pad: each pad of the parts that drops onto its net\'s plane has at least count vias of its own (in the pad, or at the end of a short track from it; a pad in its own pour is left out). track_entry_long_axis: every track that ends on a pad of the parts comes in through one of the pad\'s short ends, along its long axis (round and square pads are left out)'),
+  refs: z.array(z.string().min(1)).min(1).optional().describe('The parts it holds, by refdes ("C3") or prefix ("C": C1, C2, …); without it every part'),
+  min_capacitance: z.string().optional().describe('Only capacitors of at least this capacitance, e.g. "10uF"'),
+  net: netName.optional().describe("Only the parts' pads on this net"),
+  count: z.number().int().min(1).max(20).optional().describe('min_vias_per_pad: the vias each pad needs (required for that kind)'),
+  quote: z.string().optional().describe("The user's words it comes from"),
+}).describe('A layout rule of the user\'s, checked with the DRC on every board after every edit: each pad or track that breaks it is a RULE.<KIND> warning naming the rule and the part (waivable). Set one when the user states a rule for the layout ("caps of 10 µF and more: 3 vias per pad"); the design summary lists them');
+
+export const RemoveRuleOp = z.object({
+  op: z.literal('remove_rule'),
+  id: z.string().describe('The rule\'s id (set_rule\'s effect, the design summary\'s rules)'),
+}).describe('Remove a layout rule of the user\'s; its RULE.* findings go with it');
 
 /**
  * A reviewer run's findings for one scope (docs/design/reviewers.md §3). The findings are checked in
@@ -1191,6 +1209,8 @@ export const EditOp = z.discriminatedUnion('op', [
   RemoveWaiverOp,
   SpecifyOp,
   RemoveSpecOp,
+  SetRuleOp,
+  RemoveRuleOp,
   RecordReviewOp,
   SetSymbolOp,
   SetFootprintOp,

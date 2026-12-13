@@ -642,6 +642,8 @@ export interface DesignSummary {
   description?: { blocks: number; undescribed: string[] };
   /** Present when generic passives are held to standard-value series (set_value_series). */
   valueSeries?: ValueSeries;
+  /** Present when the design has layout rules of the user's (set_rule): each by id, in words. */
+  rules?: { id: string; rule: string }[];
   /** The board's stack-up in effect (what calc impedance works on by default). One board only: several give theirs in boards. */
   stackup?: Pick<Stackup, 'name' | 'copper' | 'dielectric' | 'mask'>;
   /** The board's allowed heating (set_board current_rise_c, °C) when not the default 10 (what calc track_current works at). One board only, as stackup. */

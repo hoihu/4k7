@@ -927,7 +927,7 @@ than 90° on the one before, an out-and-back zigzag), `DRAW.REDUNDANT_VIA` (a dr
 another via of its net within 3 mm already joins: on every layer what it touches reaches that hole without it, and a pour it
 lies in holds the hole too, unbroken between them; add_vias' vias aside, and of two that make each other redundant the one drawn
 later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
-net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, silkscreen.
+net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, the user's rules (`RULE.*`, §19), silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:
 pads, tracks, vias and pours of two nets, a pad on no net counting as a net of its own) are also in
@@ -1711,3 +1711,25 @@ pin row, the crossing question); a whole-board run that starts from `park`; whet
 guide; the router's negotiated passes are not used on this path, so `route` without `block` could
 become the simple helper for good; the stage card was looked at in a browser with a test server
 (card, frame and header), the notes typed during a run not yet in a live chat.
+
+## 19. The user's own rules (set_rule, 2026-12-13)
+
+A rule the user states for the layout ("caps of 10 µF and more: 3 vias per pad", "tracks enter pads
+along the long axis") is stored on the design (`Design.rules`, by id `rule_…`; `set_rule`, `remove_rule`)
+and held with the DRC on every board after every edit (`userRuleDrc`, `packages/kernel/src/userrules.ts`).
+Each rule has a kind and a filter of parts: `refs` (a refdes, or a prefix: `C` holds C1, C2, …),
+`min_capacitance` (capacitors of at least that value) and `net` (only the parts' pads on that net, stored
+by id); no filter holds every part. Two kinds:
+
+- `min_vias_per_pad` (`count`): each held pad that drops onto its net's plane reaches it through at least
+  `count` vias of its own, counted as `DRC.BULK_CAP_VIAS` counts them (`padDrop`: in the pad, or at the end of
+  a track of up to 3 mm from it). A pad in its own pour, or with no plane of its net under it, is left out.
+  `RULE.MIN_VIAS_PER_PAD`, one per pad, entities the part.
+- `track_entry_long_axis`: every track that ends on a held rect pad with a long axis (sides differing by
+  0.05 mm or more) comes in through one of its short ends: the edge its centre line crosses into the pad
+  (as `padOverhang` finds it). `RULE.TRACK_ENTRY_LONG_AXIS`, one per track end, entities the track (drawn
+  copper) and the part; on drawn copper the check of `draw_track` and `edit_copper` names it too.
+
+Both are warnings, waivable like any soft check, and per board (a rule holds the parts of each board's
+focus). The design summary lists the rules in words. Left for later: a detour ratio per net (the numbers of
+`get_net_quality`), per-board rules, rules on the schematic.

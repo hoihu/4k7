@@ -14,7 +14,7 @@ import { cardOf, natCmp } from './doc.ts';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
 
 /** The checks of a board, which find something only on its copper: unknown until it is routed for its placement. */
-const BOARD_FAMILIES = new Set(['DRC', 'IMP', 'DRAW', 'PLANE']);
+const BOARD_FAMILIES = new Set(['DRC', 'IMP', 'DRAW', 'PLANE', 'RULE']);
 export const boardCode = (code: string) => BOARD_FAMILIES.has(checkFamily(code));
 
 /** A finding as a check verifier reads it. */
