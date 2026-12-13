@@ -3,7 +3,7 @@
  * cannot guarantee by themselves because it comes from parts, holes, per-net widths or the board
  * size. Placement checks need no routing; copper checks (tracks, vias) run with the route.
  */
-import { fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN } from '@4k7/schema';
+import { buttCorners, fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN, trackPieces } from '@4k7/schema';
 import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, ZoneShape } from '@4k7/schema';
 import { copperName, padGap, padShape, shapeGap, type Shape } from './drc.ts';
 import { natCmp } from './doc.ts';
@@ -426,9 +426,18 @@ export function holeCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[
   }
   for (const t of b.tracks) {
     const r = t.width / 2;
-    for (let i = 0; i + 3 < t.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
-      put(t.layer, { net: t.netId, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}) });
+    const id = idOf(t) ? { id: idOf(t) } : {};
+    // a square end (Track.caps) as the four-cornered piece it is (trackPieces), as copperDrc has it
+    const { round, butt } = trackPieces(t);
+    for (let i = 0; i + 3 < round.length; i += 2) {
+      const [ax, ay, bx, by] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
+      put(t.layer, { net: t.netId, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...id });
+    }
+    for (const sq of butt) {
+      const pts = buttCorners(sq, t.width);
+      const xs = pts.filter((_, i) => i % 2 === 0);
+      const ys = pts.filter((_, i) => i % 2 === 1);
+      put(t.layer, { net: t.netId, shape: { kind: 'poly', pts }, bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], what: copperName(b, 'track', t), ...id });
     }
   }
   for (const v of b.vias) {

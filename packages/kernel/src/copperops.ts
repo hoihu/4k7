@@ -753,10 +753,10 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   const tracks = dc.tracks.filter((t) => ids.includes(t.id));
   const vias = dc.vias.filter((v) => ids.includes(v.id));
   // (with move, bend bends what the move stretches, the tracks at a moved via too)
-  const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined;
+  const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined || op.cap !== undefined;
   const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined || !!op.align_to_pad;
-  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, drill_mm, size_mm, fill or align_to_pad.' });
-  if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm and layer change tracks; ids names only vias.' });
+  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, cap, drill_mm, size_mm, fill or align_to_pad.' });
+  if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm, layer and cap change tracks; ids names only vias.' });
   if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm, fill and align_to_pad change vias; ids names only tracks.' });
   // (via [] takes many tracks: each straight from end to end; issue #413)
   if (op.via?.length && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time; via [] (each straight from end to end) and bend take many.' });
@@ -824,6 +824,14 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   if (op.layer) {
     for (const t of tracks) t.layer = op.layer;
     did.push(`on ${op.layer}`);
+  }
+  // (both ends, as draw_track cap: round is no caps at all, as a track drawn round has)
+  if (op.cap) {
+    for (const t of tracks) {
+      if (op.cap === 'square') t.caps = ['square', 'square'];
+      else delete t.caps;
+    }
+    did.push(`${op.cap} ends`);
   }
   if (op.fill) {
     for (const v of vias) {

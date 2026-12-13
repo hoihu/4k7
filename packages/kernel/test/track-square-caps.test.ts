@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { trackPieces, type BoardView } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
+import { idOf } from '../src/geom.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
 // A track's square end (Track.caps): where a wide track meets a thinner one it is cut off square at the
@@ -97,6 +98,66 @@ describe('draw_track: a width change is a square step', () => {
     // the files read back are the same board: nothing new found in them
     const files = checkBoardFiles(b);
     expect(files?.holeCopper ?? []).toEqual([]);
+  });
+});
+
+describe('edit_copper cap: a drawn track\'s ends square or round in place', () => {
+  const edge = (b: BoardView) => b.diagnostics.filter((x) => x.code === 'DRC.EDGE_CLEARANCE');
+
+  it('squares both ends of the tracks named, round takes them back; the copper, the Gerber and the edge check follow', async () => {
+    const k = buck();
+    // a 1 mm SS track ending 0.8 mm from the board's left edge (min 0.5): its round end would reach 0.3 mm from it
+    ok(k, ...drawn(), { op: 'draw_track', net: 'SS', from: [0.8, 2], to: [4, 2], width_mm: 1, cap: 'round' });
+    expect(edge(k.board()).map((d) => d.entities)).toEqual([['t1']]);
+    const r = ok(k, { op: 'edit_copper', ids: ['t1'], cap: 'square' });
+    expect(r.results[0]!.effect).toMatch(/^edited t1: square ends/);
+    let b = k.board();
+    expect(b.tracks.map((t) => t.caps)).toEqual([['square', 'square']]);
+    expect(trackPieces(b.tracks[0]!).butt).toEqual([[0.8, 2, 1.3, 2], [4, 2, 3.5, 2]]);
+    expect(await copper(b)).toMatch(/G36\*\nX800000Y/);
+    // square, the copper stops at x = 0.8: clear of the edge
+    expect(edge(b)).toEqual([]);
+    // the same again changes nothing
+    ok(k, { op: 'edit_copper', ids: ['t1'], cap: 'square' });
+    expect(k.board().tracks.map((t) => t.caps)).toEqual([['square', 'square']]);
+    // round: both ends round again, as drawn
+    ok(k, { op: 'edit_copper', ids: ['t1'], cap: 'round' });
+    b = k.board();
+    expect(b.tracks.map((t) => t.caps)).toEqual([undefined]);
+    expect(await copper(b)).not.toContain('G36');
+    expect(edge(b).map((d) => d.entities)).toEqual([['t1']]);
+  });
+
+  it('undoes, keeps the clearance to a square end, and refuses what it cannot be', () => {
+    const k = buck();
+    ok(k, ...drawn(), { op: 'draw_track', net: 'SS', from: [2, 2], to: [6, 2], width_mm: 1 }, { op: 'draw_via', net: 'FB', at: [6.55, 2] });
+    const hole = (b: BoardView) => b.diagnostics.filter((x) => x.code === 'DRC.HOLE_COPPER');
+    expect(clearance(k.board()).map((d) => d.code)).toEqual(['DRC.SHORT']);
+    // the via's hole (0.3 mm) 0.4 mm past the square end, inside the round one
+    expect(hole(k.board())).toHaveLength(1);
+    k.accept();
+    ok(k, { op: 'edit_copper', ids: ['t1'], cap: 'square' });
+    k.accept();
+    expect(clearance(k.board())).toEqual([]);
+    expect(hole(k.board())).toEqual([]);
+    k.undo();
+    expect(clearance(k.board()).map((d) => d.code)).toEqual(['DRC.SHORT']);
+    expect(k.board().tracks[0]!.caps).toBeUndefined();
+    const bad = k.transact({ summary: 'x', ops: [{ op: 'edit_copper', ids: ['t1'], cap: 'flat' }] as never });
+    expect(bad.rejection?.code).toBe('INVALID_OP');
+    expect(k.transact({ summary: 'x', ops: [{ op: 'edit_copper', ids: [idOf(k.board().vias[0]!)!], cap: 'square' }] }).rejection?.code).toBe('INVALID_OP');
+  });
+
+  it('holds per board on twoBoards: the LED board\'s track squared, the main board untouched', () => {
+    const k = twoBoards();
+    const led = resolveBoard(k.draftDesign(), 'LED board').id;
+    ok(k, ...drawn('LED board'), { op: 'draw_track', net: 'LED_A', from: [6, 2], to: [9, 2], width_mm: 0.8, board: 'LED board' });
+    const id = idOf(k.board({}, led).tracks[0]!)!;
+    ok(k, { op: 'edit_copper', ids: [id], cap: 'square', board: 'LED board' });
+    const b = k.board({}, led);
+    expect(b.tracks.map((t) => t.caps)).toEqual([['square', 'square']]);
+    expect(clearance(b)).toEqual([]);
+    expect(k.board().tracks.some((t) => t.caps)).toBe(false);
   });
 });
 
