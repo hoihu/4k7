@@ -1403,6 +1403,9 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   }
   d.board = b;
   tidyDrops(d, dc, new Set(ids));
+  const hops = dropHops(d, dc, new Set(ids));
+  if (hops.ids.length) ids.splice(0, ids.length, ...ids.filter((i) => !hops.ids.includes(i)));
+  const hopText = hops.layers.length ? `; ${hops.layers.length} layer hop${hops.layers.length === 1 ? '' : 's'} laid on ${[...new Set(hops.layers)].join('/')} instead (${hops.ids.length} vias fewer)` : '';
   const open = res.open;
   // what waits for a part not placed yet (park) is no failure of the helper's
   const inScopeNets = new Set(scoped);
@@ -1427,7 +1430,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     effect:
       `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
       (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
-      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}${laneWords}${netText}`,
+      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${hopText}${lineText.length ? `; ${lineText.join('; ')}` : ''}${laneWords}${netText}`,
     ids: ['board', ...ids],
   }, open.length);
 }
@@ -1557,6 +1560,51 @@ function tidyDrops(d: Design, dc: DrawnCopper, laid: Set<string>): void {
     if (r.pts === t.pts || simplify(r.pts).length < 4 || offAngle(r.pts) || (t.from && (slid(0) || slid(1))) || (t.to && (slid(-1) || slid(-2)))) continue;
     t.pts = r.pts;
   }
+}
+
+/** The longest piece between two vias the helper lays on the layer of the tracks either side instead (dropHops), mm. */
+const HOP_MAX_MM = 10;
+
+/**
+ * The helper's needless layer hops taken out (issue #456, docs/design/layout.md §9): where a
+ * track of its own on one layer ends on a via of its own, a piece up to HOP_MAX_MM on another layer
+ * runs to a second such via and a track goes on from there on the first layer, the piece is laid on
+ * that layer instead and both vias go, where it keeps clear there (as clearOf). Only copper in
+ * `laid`; never a placed, thermal or plane net's via, nor a net with an impedance rule. The ids of
+ * the vias dropped, and the layer of each hop's piece now (a pair at a time).
+ */
+function dropHops(d: Design, dc: DrawnCopper, laid: Set<string>): { ids: string[]; layers: string[] } {
+  const board = placedOf(d);
+  const skip = new Set([...board.planes.map((pl) => pl.netId), ...(board.impedance ?? []).flatMap((v) => v.nets)]);
+  const ends = (t: DrawnTrack, v: DrawnVia) => [0, t.pts.length - 2].filter((i) => Math.hypot(t.pts[i]! - v.x, t.pts[i + 1]! - v.y) < 1e-3);
+  // the tracks of its net that reach a via: two, each laid now and ending at its centre; no pad there
+  const at = (v: DrawnVia) => {
+    const ts = dc.tracks.filter((t) => t.netId === v.netId && segmentsOf(t.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2));
+    const onPad = board.parts.some((p) => p.pads.some((q) => q.netId === v.netId && padPointDist(q, v.x, v.y) <= v.pad / 2));
+    return !onPad && ts.length === 2 && ts.every((t) => laid.has(t.id) && !t.fill && ends(t, v).length === 1) ? ts : null;
+  };
+  const mine = dc.vias.filter((v) => laid.has(v.id) && v.by === 'helper' && !v.group && !v.inPad && !v.laid && !v.locked && !skip.has(v.netId));
+  const dropped: string[] = [];
+  const layers: string[] = [];
+  for (const v of mine) {
+    if (dropped.includes(v.id)) continue;
+    const ts = at(v);
+    for (const piece of ts ?? []) {
+      const side = ts!.find((t) => t !== piece)!;
+      const w = mine.find((u) => u !== v && !dropped.includes(u.id) && u.netId === v.netId && ends(piece, u).length === 1);
+      const other = w && at(w)?.find((t) => t !== piece);
+      if (!w || !other || !at(w)!.includes(piece) || side.layer === piece.layer || other.layer !== side.layer || polyLength(piece.pts) > HOP_MAX_MM) continue;
+      const moved = { ...piece, layer: side.layer };
+      const all: Existing = { parts: board.parts, tracks: dc.tracks.map((t) => (t === piece ? moved : t)), vias: dc.vias.filter((u) => u !== v && u !== w) };
+      if (clearOf(board, all, moved)(moved.pts)) continue;
+      piece.layer = side.layer;
+      dc.vias = dc.vias.filter((u) => u !== v && u !== w);
+      dropped.push(v.id, w.id);
+      layers.push(side.layer);
+      break;
+    }
+  }
+  return { ids: dropped, layers };
 }
 
 const offAngle = (pts: number[]) =>
