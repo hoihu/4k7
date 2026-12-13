@@ -135,6 +135,17 @@ pours last). What changed:
 - **Neck-down.** A power net is drawn wide, narrowed only in a short neck into a pad too small for
   it (§5.7); a wide track that finds no way is tried again at the signal width. A width the user set
   for a net (`set_net track_mm`) is a requirement and never necked down to the signal width.
+- **No vias in a pad ring** (issue #405, point 2). A part has a pad ring (QFN, QFP, BGA) where two
+  or more pad centres lie on at least three edges of the box round its pad centres, away from the
+  box's corners (an SOIC's end pins sit at the corners: two sides only). A via whose centre lies in
+  the box round such a part's pad copper (the ring and the body inside it) costs `RING_VIA_COST`
+  (10 mm of track) on top of the style's via, in the fine and the coarse search (`ringParts`,
+  `ringCost`, routesearch.ts), so a signal leaves the ring outward and goes round; one that cannot
+  (closed in on its layer) still gets its via there. Not charged: the nets of pads inside the ring
+  (an exposed pad, a BGA's inner balls), a via the net has there already, and drops onto planes
+  and stitching vias (no via steps of a search). Both copper modes route through the same search.
+  Pads turned off 90° steps are not recognised as a ring. Not yet: routing a bus as parallel
+  lanes (#405 point 1).
 - **Square ends at a width change** (issue #381, first piece). A track's ends are round unless
   `Track.caps` says `square`: cut off square at the end point, so a wide track meeting a thinner one
   is a clean step, not a round bubble round the thinner one. `trackPieces` (schema) splits such a

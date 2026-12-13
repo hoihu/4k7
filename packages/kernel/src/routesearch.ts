@@ -2,9 +2,36 @@
  * One pass of the router, its searches (router.ts): A* on the fine grid, within a corridor found on
  * a coarse one.
  */
-import { keepoutDistance } from '@4k7/schema';
+import { type BoardPart, keepoutDistance } from '@4k7/schema';
 import { Heap } from './heap.ts';
-import { CLIP_COST, COARSE, G, LAYER_COST, NECK_COST, now, type PassGrid, type Style, TURN_COST } from './routegrid.ts';
+import { CLIP_COST, COARSE, G, LAYER_COST, NECK_COST, now, type PassGrid, RING_VIA_COST, type Style, TURN_COST } from './routegrid.ts';
+
+/**
+ * Parts with a pad ring (QFN, QFP, BGA): pads on at least three sides. A side counts where two or
+ * more pad centres lie on that edge of the box round all pad centres, away from its corners (an
+ * SO-8's end pins sit at the box's corners: its top and bottom edges do not count). Each comes
+ * with its outline (the box round its pads' copper: the ring and the body inside it) and the pads
+ * inside the ring (an exposed pad, a BGA's inner balls). See docs/design/layout.md §5.
+ */
+export function ringParts(parts: BoardPart[]) {
+  const out: { box: [number, number, number, number]; inner: BoardPart['pads'] }[] = [];
+  const tol = 0.05;
+  for (const part of parts) {
+    const ps = part.pads;
+    if (ps.length < 8) continue;
+    const xs = ps.map((p) => p.x);
+    const ys = ps.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const near = (a: number, b: number) => Math.abs(a - b) <= tol;
+    const mid = (v: number, a: number, b: number) => v > a + tol && v < b - tol;
+    const side = (on: (p: (typeof ps)[number]) => boolean) => ps.filter(on).length >= 2;
+    const sides = [side((p) => near(p.y, y0) && mid(p.x, x0, x1)), side((p) => near(p.y, y1) && mid(p.x, x0, x1)), side((p) => near(p.x, x0) && mid(p.y, y0, y1)), side((p) => near(p.x, x1) && mid(p.y, y0, y1))].filter(Boolean).length;
+    if (sides < 3) continue;
+    const box: [number, number, number, number] = [Math.min(...ps.map((p) => p.x - p.w / 2)), Math.min(...ps.map((p) => p.y - p.h / 2)), Math.max(...ps.map((p) => p.x + p.w / 2)), Math.max(...ps.map((p) => p.y + p.h / 2))];
+    out.push({ box, inner: ps.filter((p) => mid(p.x, x0, x1) && mid(p.y, y0, y1)) });
+  }
+  return out;
+}
 
 export function passSearch(grid: PassGrid) {
   const { input, pads, deadline, history, style, rules, layers, layerIdx, netNum, W, H, N, L, widths, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, viaAt, viaNear, ownCopper, ownInset, toCentre, touch, offMiddle, splitCost, pays, clips, offCentre } = grid;
@@ -99,6 +126,29 @@ export function passSearch(grid: PassGrid) {
       for (let i = Math.max(0, Math.floor((x0 - reach) / G)); i <= Math.min(W - 1, Math.ceil((x1 + reach) / G)); i++) if (keepoutDistance(ko, i * G, j * G) < reach) viaBlocked[j * W + i] = 1;
     }
   }
+  /*
+   * Pad rings: a via whose centre lies in a ring part's outline costs RING_VIA_COST more (on top of
+   * the style's via), so a signal leaves the ring outward and goes round when it can, and still
+   * gets through where it cannot. Not for the nets of the pads inside the ring (an exposed pad, a
+   * BGA's inner balls: their vias belong there), nor for a via the net has there already. Drops
+   * onto planes and stitching vias are no via steps of a search: they are not affected.
+   */
+  const ringAt = new Int32Array(searching ? N : 0); // the ring (index + 1) a grid point lies in; 0 none
+  const ringFree: Set<number>[] = [];
+  if (searching && L > 1) {
+    ringParts(input.parts).forEach((rp, idx) => {
+      ringFree.push(new Set(rp.inner.flatMap((p) => (p.netId && netNum.has(p.netId) ? [netNum.get(p.netId)!] : []))));
+      const [x0, y0, x1, y1] = rp.box;
+      for (let j = Math.max(0, Math.ceil(y0 / G)); j <= Math.min(H - 1, Math.floor(y1 / G)); j++) {
+        for (let i = Math.max(0, Math.ceil(x0 / G)); i <= Math.min(W - 1, Math.floor(x1 / G)); i++) ringAt[j * W + i] = idx + 1;
+      }
+    });
+  }
+  /** What a via of the net at grid point i costs on top of the style's. */
+  const ringCost = (net: number, i: number) => {
+    const r = ringAt.length ? ringAt[i]! : 0;
+    return r === 0 || viaAt[i] === net || ringFree[r - 1]!.has(net) ? 0 : RING_VIA_COST;
+  };
   const viaFreeFor = (net: number) => (i: number) => {
     if (viaAt[i] === net) return true; // reuse an existing via of this net
     if (viaBlocked[i] || viaNear[i]) return false;
@@ -299,7 +349,7 @@ export function passSearch(grid: PassGrid) {
           const ns = l2 * N + i;
           // the track goes on from the via: it must fit there too (see wide)
           if (wide && !free(l2, i) && !isGoal(ns)) continue;
-          const nc = base + sty.via + hist[ns]!;
+          const nc = base + sty.via + ringCost(net, i) + hist[ns]!;
           if (nc < costOf(ns)) {
             seenAt[ns] = run;
             cost[ns] = nc;
@@ -382,22 +432,23 @@ export function passSearch(grid: PassGrid) {
       }
       return n;
     };
+    /** What a via in cell c costs: the style's, more where it fits only in a pad ring; Infinity where none fits. */
     const viaIn = (c: number) => {
       if (viaSeen[c] !== run) {
         viaSeen[c] = run;
-        viaFits[c] = 0;
+        viaFits[c] = 0; // 0 none, 1 fits, 2 fits only in a pad ring
         const x = c % CW;
         const y = (c - x) / CW;
-        for (let j = y * COARSE; j < Math.min(H, y * COARSE + COARSE) && !viaFits[c]; j++) {
+        for (let j = y * COARSE; j < Math.min(H, y * COARSE + COARSE) && viaFits[c] !== 1; j++) {
           for (let i = x * COARSE; i < Math.min(W, x * COARSE + COARSE); i++) {
             if (viaFree(j * W + i)) {
-              viaFits[c] = 1;
-              break;
+              viaFits[c] = ringCost(net, j * W + i) ? 2 : 1;
+              if (viaFits[c] === 1) break;
             }
           }
         }
       }
-      return viaFits[c] === 1;
+      return viaFits[c] === 0 ? Infinity : style.via + (viaFits[c] === 2 ? RING_VIA_COST : 0);
     };
     // (the distance to the box round the goal cells)
     const h = (c: number) => {
@@ -458,11 +509,13 @@ export function passSearch(grid: PassGrid) {
       if (L < 2) continue;
       let gain = false; // (a via only where it can make another layer cheaper)
       for (let l2 = 0; l2 < L && !gain; l2++) if (l2 !== l && (cseen[l2 * CN + c] !== run || ccost[s]! + style.via < ccost[l2 * CN + c]!)) gain = true;
-      if (!gain || !viaIn(c)) continue;
+      if (!gain) continue;
+      const vc = viaIn(c);
+      if (vc === Infinity) continue;
       for (let l2 = 0; l2 < L; l2++) {
         if (l2 === l) continue;
         const ns = l2 * CN + c;
-        const ncost = ccost[s]! + style.via;
+        const ncost = ccost[s]! + vc;
         if (cseen[ns] !== run || ncost < ccost[ns]!) {
           cseen[ns] = run;
           ccost[ns] = ncost;
