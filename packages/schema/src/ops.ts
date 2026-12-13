@@ -961,6 +961,15 @@ export const DrawTrackOp = z.object({
   exact: z.boolean().optional().describe('Router copper only: lay this connection exactly as given, from pad centre through the points to pad centre (any angle, off the grid), not a way the router finds between them; it narrows only into a pad too small for the width. Refused at route time (DRC.TRACK_NOT_LAID) where it does not keep the clearance. The rest is routed round it: no need for drawn copper to get one exact path'),
 }).describe('Drawn copper: draw one track (a polyline) of one net on one layer, as given: nothing else is moved or rerouted. A layer change needs a via (draw_via) where two tracks meet. The effect gives the track\'s id (t…) and checks it at once, when the whole transaction is applied: other copper too close (errors) and loose ends or pieces off 45° (warnings); get_board says which connections are still open. Router copper (the default mode): lay one connection yourself, pad to pad, where you know how it should go and the router does not (a switching loop tight, a high-current path short and wide, a sensitive trace round the side away from the noise): give only the points where the way matters. The route step lays it first, before anything else, through those points, and never rips it up; the rest is routed round it, and the points move with the end pad they are nearer. If it finds no way (a point too close to other copper, no room for a via) it is not laid: get_board laid_tracks and DRC.TRACK_NOT_LAID say why and where, naming what is in the way (a pad, a track or via of a net, a keep-out, the edge) and the clearance it needs, and the router routes that connection its own way. The same two pads again replace it; erase_copper takes it away.');
 
+export const DrawRectOp = z.object({
+  op: z.literal('draw_rect'),
+  board: boardRef,
+  from: z.union([z.string().min(2), mmPoint]).describe('One corner [x, y] mm, or a pad ("J1.A4"): the rectangle then takes in the whole pad'),
+  to: z.union([z.string().min(2), mmPoint]).describe('The opposite corner [x, y] mm, or a pad ("C1.1"): the rectangle spans both, e.g. from a connector\'s pad to a bulk cap\'s'),
+  net: netName.optional().describe('Default: the net of a pad given (required when both are points)'),
+  layer: copperLayer.optional().describe('Default F.Cu, or the layer of an SMD pad given'),
+}).describe('Drawn copper: a filled rectangle of copper (sides along x and y) on one net and layer, e.g. a short wide trunk from a connector\'s supply pads to a bulk cap, where a track would leave round blobs. It is a track as wide as the short side, cut square at both ends, so it is checked, joined, erased (erase_copper by its id t…) and exported like any track: it joins the copper of its net it overlaps (pads, tracks, vias) and is a short against any other. The effect gives its id. Not for a diagonal or a polygon; for a whole area of a net use set_plane.');
+
 export const DrawPairOp = z.object({
   op: z.literal('draw_pair'),
   board: boardRef,
@@ -1210,6 +1219,7 @@ export const EditOp = z.discriminatedUnion('op', [
   RouteOp,
   SetCopperModeOp,
   DrawTrackOp,
+  DrawRectOp,
   DrawPairOp,
   DrawViaOp,
   EditCopperOp,
@@ -1303,7 +1313,7 @@ export const QueryOp = z.discriminatedUnion('op', [
     board: boardRef,
     nets: z.array(netName).optional().describe('Only these nets'),
     rect: rectMm.optional().describe('Only copper with a point inside this rectangle (mm)'),
-  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
+  }).describe('Drawn copper: every track (id, net, layer, width, points in mm, caps where an end is square, rect [x0, y0, x1, y1] for a rectangle draw_rect drew, the pads its ends lie on) and via (id, net, at, drill, size), to edit or erase by id. The router\'s copper: listed read-only the same way (an add_vias group\'s vias by group), by the ids set_copper_mode drawn keep: true would give them (edit it only after taking it over), at most 100 tracks and 100 vias (more: narrow with nets or rect), total counts the board\'s'),
   z.object({
     op: z.literal('get_neighbourhood'),
     board: boardRef,
