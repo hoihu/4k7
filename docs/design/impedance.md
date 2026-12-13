@@ -136,7 +136,10 @@ net's length and vias and a pair's skew; `get_net` gives the rule of a net.
   in from each pad, a 90° corner of the line cut into two 45° ones), and where the line changes
   layer the pair changes together: a via for each track side by side across the line (a via pitch
   apart; the line must run straight through the via, and the via slides along it to make room for
-  the jogs). The tracks and vias are then checked exactly against all other copper and the edge; if
+  the jogs, or on past a turn the search made at it). Where the line the search found reaches a
+  virtual pad at an angle and a track's jog would cut its partner's pad (two pins side by side on an
+  IC's edge), the search runs once more to virtual pads set out square from the pads (away from the
+  part they are on), and the line goes on straight in between them. The tracks and vias are then checked exactly against all other copper and the edge; if
   anything fails (no way for the fat track, a short piece at a pad, copper in the way, a turn at a
   via, pads that do not pair up two to four each) the pair is routed as two nets after all, and why
   is recorded: `RouteResult.lines` → the route helper's effect ("USB_DP/USB_DN routed apart, open
@@ -145,8 +148,9 @@ net's length and vias and a pair's skew; `get_net` gives the rule of a net.
   band above). If it leaves another net's connection open (the blockage names the pair's net), the
   lines are routed once more with everything else and the better of the two is kept; the line's
   entry says so. Single lines (one net) are routed before the rest the same way, so the plane under
-  them stays whole. Not in an incremental route that keeps copper (`keep`), not for one connection
-  (`route from, to`), and not for suggest_moves' trials.
+  them stays whole. `route block` couples a pair all of whose pads are in the block (single lines
+  go with the rest there). Not in an incremental route that keeps copper (`keep`), not for one
+  connection (`route from, to`), and not for suggest_moves' trials.
 - **tune_length** (`tune.ts`): adds length to a drawn track with a meander, until its net reaches
   `target_mm`, or `match` (the longest of the nets named; for a pair member, its partner), within
   `tolerance_mm` (default 0.1 mm, or the pair's max skew if smaller). The meander is a row of square
