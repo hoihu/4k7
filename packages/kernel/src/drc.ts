@@ -4,7 +4,7 @@
  */
 import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
-import { idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist } from './geom.ts';
+import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist, underBody } from './geom.ts';
 import { padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
 
 export type Shape =
@@ -130,8 +130,9 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
         const cy = part.courtyard;
         const r = v.pad / 2 - 1e-6;
         // (a via placed on purpose, e.g. a drop beside a capacitor's pad, may stand in the
-        // courtyard's margin: only not under the body, between the pads)
-        const inSmall = part.pads.length <= 3 && (v.group ? underBody(part, v.x, v.y, r) : v.x > cy.x - r && v.x < cy.x + cy.w + r && v.y > cy.y - r && v.y < cy.y + cy.h + r);
+        // courtyard's margin: only not under the body, between the pads; so may the route helper's
+        // drop right beside a pad of its net, as it lays a bulk cap's)
+        const inSmall = part.pads.length <= 3 && (v.group ? underBody(part, v.x, v.y, r) : v.x > cy.x - r && v.x < cy.x + cy.w + r && v.y > cy.y - r && v.y < cy.y + cy.h + r && !besideOwnPad(part, v.x, v.y, r, v.netId, BULK_CAP_STUB));
         if (inPad || inSmall) {
           const id = idOf(v);
           viaIssues.push({ code: 'DRC.VIA_IN_PAD', severity: 'error', message: `Via ${id ? `${id} ` : ''}(${b.netNames[v.netId] ?? v.netId}) inside the land pattern of ${part.refdes}; vias in pads are off for this board.`, at: { x: v.x, y: v.y }, entities: [part.refdes, ...(id ? [id] : [])] });
@@ -515,12 +516,7 @@ export function planeGapDrc(b: BoardView): Diagnostic[] {
   return out;
 }
 
-/** Whether a via of radius r at (x, y) reaches into the box round a part's pads (under its body). */
-export function underBody(part: Pick<BoardPart, 'pads'>, x: number, y: number, r: number): boolean {
-  const xs = part.pads.flatMap((p) => [p.x - p.w / 2, p.x + p.w / 2]);
-  const ys = part.pads.flatMap((p) => [p.y - p.h / 2, p.y + p.h / 2]);
-  return x > Math.min(...xs) - r && x < Math.max(...xs) + r && y > Math.min(...ys) - r && y < Math.max(...ys) + r;
-}
+export { underBody } from './geom.ts';
 
 type Pad = BoardView['parts'][number]['pads'][number];
 
@@ -609,8 +605,7 @@ export interface BulkCap {
   want: number;
 }
 
-/** A drop via further than this off the pad's edge (mm) is on a stub DRC.BULK_CAP_VIAS names. */
-export const BULK_CAP_STUB = 1;
+export { BULK_CAP_STUB } from './geom.ts';
 
 /** A bulk cap's pad that drops onto a plane: its own vias and the nearest one's stub (mm off the pad's edge). */
 export interface BulkCapPad {
