@@ -124,4 +124,34 @@ describe('draw_polygon', () => {
     expect(b.diagnostics.filter((x) => ['DRC.SHORT', 'DRC.CLEARANCE'].includes(x.code))).toEqual([]);
     expect(k.board().drawn).toBeUndefined();
   });
+  // issue #451: a filled polygon has no width (stored 0 wide); the fab's narrowest track is not its rule
+  describe('against a fab profile', () => {
+    const issueL = [[3.3, 7.3], [12, 7.3], [12, 11.55], [7.4, 11.55], [7.4, 8.4], [3.3, 8.4]];
+    const withCollinear = [[3.3, 7.3], [8, 7.3], [12, 7.3], [12, 11.55], [7.4, 11.55], [7.4, 8.4], [3.3, 8.4]];
+    const fabCodes = (b: BoardView) => b.diagnostics.filter((x) => x.code === 'DRC.FAB_TRACK');
+    for (const [name, pts] of [['the L', issueL], ['the L with a collinear corner', withCollinear]] as const) {
+      it(`${name} checks clear of DRC.FAB_TRACK, at once and on the board`, () => {
+        const k = vbus();
+        ok(k, { op: 'set_fab_profile', preset: 'jlcpcb' });
+        const r = ok(k, { op: 'draw_polygon', points: pts, net: 'VBUS' });
+        expect(r.results[0]!.effect).not.toMatch(/FAB_TRACK/);
+        expect(fabCodes(k.board())).toEqual([]);
+      });
+    }
+    it('a drawn track below the fab minimum is still flagged', () => {
+      const k = vbus();
+      ok(k, { op: 'set_fab_profile', preset: 'jlcpcb' });
+      const r = ok(k, { op: 'draw_track', net: 'VBUS', from: [5, 8.73], to: [12, 8.73], width_mm: 0.05 });
+      expect(r.results[0]!.effect).toMatch(/DRC\.FAB_TRACK/);
+      expect(fabCodes(k.board()).length).toBeGreaterThan(0);
+    });
+    it('the L on the second board of twoBoards checks clear', () => {
+      const k = twoBoards();
+      const led = resolveBoard(k.draftDesign(), 'LED board').id;
+      ok(k, { op: 'set_fab_profile', preset: 'jlcpcb', board: 'LED board' }, { op: 'set_copper_mode', mode: 'drawn', keep: false, board: 'LED board' });
+      const r = ok(k, { op: 'draw_polygon', points: [[6, 1.5], [9.5, 1.5], [9.5, 3.5], [8.4, 3.5], [8.4, 2.6], [6, 2.6]], net: 'LED_A', board: 'LED board' });
+      expect(r.results[0]!.effect).not.toMatch(/FAB_TRACK/);
+      expect(fabCodes(k.board({}, led))).toEqual([]);
+    });
+  });
 });
