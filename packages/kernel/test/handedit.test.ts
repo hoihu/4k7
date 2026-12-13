@@ -70,7 +70,9 @@ describe('a symbol dragged by the user', () => {
     expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
     expect(r.results[0]!.effect).toMatch(/2 wires drawn again/); // both ends were wired by the layout
     const s = sheetOf(k);
-    expect(centre(s, 'R1')).toEqual({ x: c.x + 400, y: c.y + 700 });
+    // the layout left it 50 mil off the grid: it lands with its pin ends on it
+    expect(centre(s, 'R1')).toEqual({ x: c.x + 450, y: c.y + 700 });
+    expect(sym(s, 'R1').pins.every((p) => p.x % 100 === 0 && p.y % 100 === 0)).toBe(true);
     expect(sym(s, 'R1').by).toBe('user');
     // R1.2 is wired to U1.IN1 again, from the new place
     expect(wireAt(s, pin(s, 'R1', '2')).length).toBeGreaterThan(0);

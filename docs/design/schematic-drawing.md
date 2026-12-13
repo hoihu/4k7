@@ -37,8 +37,10 @@ constraints on a connector and the layout ignored every one (a connector column 
 order, a constraint was read backwards, the row wrapped). The user's decision: the agent has the
 authority to say where components go; the editor wires them up. So, as for the board (`place`):
 
-- **`place_symbol`** pins a part's symbol centre on a page (mils from the paper's top-left, snapped
-  to the 100-mil grid). An IC or connector takes the small parts at its pins with it, still wired;
+- **`place_symbol`** pins a part's symbol centre on a page (mils from the paper's top-left), at
+  the nearest spot where its pin ends land on the 100-mil grid: the result is snapped, not the move,
+  so a part the layout left off the grid (a capacitor at …60) comes onto it when it is moved (a
+  turn or flip where it stands leaves it there). An IC or connector takes the small parts at its pins with it, still wired;
   a two-pin part placed on its own stands apart, wired to its neighbours where that draws cleanly
   and connected by labels where not (§2c). The layout flows every part nobody placed around the placed ones.
 - **`get_schematic`** tells the agent each page's paper and where every symbol stands, so it can
