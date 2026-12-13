@@ -874,7 +874,8 @@ export const REDUNDANT_VIA_MM = 3;
  * DRAW.REDUNDANT_VIA: a drawn via that joins nothing a plated hole of its net nearby does not
  * already join. A through-hole pad (or another via) of the net within REDUNDANT_VIA_MM, and on every
  * layer: each track, pad and via the via touches reaches that hole on the same layer without it
- * (through copper of the net that lies within REDUNDANT_VIA_MM of the via), and a pour or plane it
+ * (through copper of the net that lies within REDUNDANT_VIA_MM of the via; the via's own tracks
+ * count however far they run, so a track leaving the window is never skipped), and a pour or plane it
  * lies in holds the hole too, with pour all along the line between them. Removing it then changes no
  * connectivity. Vias placed with add_vias (stitching, thermal, current) are meant and left alone; of
  * two vias that make each other redundant only the one drawn later is named. Conservative: what it
@@ -915,7 +916,9 @@ function redundantViaDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     const near = (x: number, y: number) => Math.hypot(x - v.x, y - v.y) <= R + EPS;
     const self: Node = { k: 'via', v };
     const nodes: Node[] = [
-      ...b.tracks.filter((t) => t.netId === v.netId && segs(t).every(([ax, ay, bx, by]) => near(ax, ay) && near(bx, by))).map((t) => ({ k: 'track' as const, t })),
+      // (the via's own tracks count however far they run: one leaving the window must still be
+      // reached from the hole, or a layer hop's second via looked as if it joined nothing; #463)
+      ...b.tracks.filter((t) => t.netId === v.netId && (segs(t).every(([ax, ay, bx, by]) => near(ax, ay) && near(bx, by)) || touch(self, { k: 'track', t }))).map((t) => ({ k: 'track' as const, t })),
       ...pads.filter((p) => p.pad.netId === v.netId && near(p.pad.x, p.pad.y)),
       ...b.vias.filter((o) => o !== v && o.netId === v.netId && !gone.has(o) && near(o.x, o.y)).map((o) => ({ k: 'via' as const, v: o })),
     ];
