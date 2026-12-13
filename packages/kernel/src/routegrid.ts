@@ -32,6 +32,7 @@ export const NECK_COST = 2; // a step where the track narrows to a neck (routese
 export const NECK_MIN = 5; // shortest stretch at the full width between two necks, in grid steps
 export const RING_VIA_COST = 100; // a signal via inside an IC's pad ring (routesearch.ts ringParts), in grid steps
 export const SPLIT_COST = 8; // per step on the band along a split plane's edge (signal nets), in grid steps
+export const LANE_GAIN = 0.5; // per step on the band at lane pitch beside the previous lane (route together), in grid steps
 export const SPLIT_BAND = 0.3; // the band: this far either side of the gap, mm
 export const COARSE = 5; // coarse routing grid, in grid steps (0.5 mm)
 export const CORRIDOR = 4; // coarse cells either side of the coarse way (2 mm)
@@ -728,6 +729,34 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
       }
     }
   }
+  /*
+   * Lanes (route together, RouteInput.lane): the cells on its layer at the lane pitch from the
+   * previous lane's centre line (half of both widths plus the clearance, give or take a grid step)
+   * cost the net that follows less, so it runs beside that lane, not wherever it likes.
+   * See docs/design/layout.md §9.
+   */
+  const laneNet = input.lane && searching ? (netNum.get(input.lane.netId) ?? -1) : -1;
+  const laneCost = laneNet >= 0 ? new Float32Array(L * N) : null;
+  // (the coarse cells with such a cell, for the coarse way: else its corridor may not reach the lane)
+  const laneCoarse = laneNet >= 0 ? new Uint8Array(L * CN) : null;
+  if (laneCost) {
+    const own = input.lane!.width;
+    for (const t of input.lane!.tracks) {
+      const l = layerIdx.get(t.layer);
+      if (l === undefined) continue;
+      const pitch = (t.width + own) / 2 + rules.clearance;
+      for (const [ax, ay, bx, by] of segmentsOf(t.pts)) {
+        const dist = segDist(ax, ay, bx, by);
+        for (let j = Math.max(0, Math.floor((Math.min(ay, by) - pitch - G) / G) - 1); j <= Math.min(H - 1, Math.ceil((Math.max(ay, by) + pitch + G) / G) + 1); j++) {
+          for (let i = Math.max(0, Math.floor((Math.min(ax, bx) - pitch - G) / G) - 1); i <= Math.min(W - 1, Math.ceil((Math.max(ax, bx) + pitch + G) / G) + 1); i++) {
+            if (Math.abs(dist(i * G, j * G) - pitch) > G * 1.01) continue;
+            laneCost[l * N + j * W + i] = -LANE_GAIN;
+            laneCoarse![l * CN + coarseOf(j * W + i)] = 1;
+          }
+        }
+      }
+    }
+  }
   /** Nets that pay for crossing a split: signals (supplies and ground are DC, drawn wide). */
   let signalNums: Set<number> | null = null;
   const pays = (net: number) => (signalNums ??= new Set([...netNum].filter(([id]) => !input.powerNets.has(id)).map(([, n]) => n))).has(net);
@@ -837,7 +866,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     }
   }
 
-  return { input, pads, order, deadline, planeOnly, early, history, style, kept, progress, rules, layers, W, H, N, L, layerIdx, netNum, numOf, padNet, widths, trackClass, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, stampSeg, viaAt, viaNear, VIA_SPACING, stampVia, copperCells, addVia, cornerR, shaped, inside, fixedMap, keptTracks, keptVias, padCells, escapes, ownCopper, ownInset, toCentre, escapeOf, touch, offMiddle, gaps, splitCost, pays, clips, offCentre, find, groupCells, union, tracks, vias, failed, solidPads };
+  return { input, pads, order, deadline, planeOnly, early, history, style, kept, progress, rules, layers, W, H, N, L, layerIdx, netNum, numOf, padNet, widths, trackClass, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, stampSeg, viaAt, viaNear, VIA_SPACING, stampVia, copperCells, addVia, cornerR, shaped, inside, fixedMap, keptTracks, keptVias, padCells, escapes, ownCopper, ownInset, toCentre, escapeOf, touch, offMiddle, gaps, splitCost, laneNet, laneCost, laneCoarse, pays, clips, offCentre, find, groupCells, union, tracks, vias, failed, solidPads };
 }
 
 export type PassGrid = ReturnType<typeof passGrid>;

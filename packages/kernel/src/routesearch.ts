@@ -5,7 +5,7 @@
 import { type BoardPart, keepoutDistance } from '@4k7/schema';
 import { Heap } from './heap.ts';
 import { besideOwnPad, BULK_CAP_STUB, underBody } from './geom.ts';
-import { CLIP_COST, COARSE, G, LAYER_COST, NECK_COST, now, type PassGrid, RING_VIA_COST, type Style, TURN_COST } from './routegrid.ts';
+import { CLIP_COST, COARSE, G, LANE_GAIN, LAYER_COST, NECK_COST, now, type PassGrid, RING_VIA_COST, type Style, TURN_COST } from './routegrid.ts';
 
 /**
  * Parts with a pad ring (QFN, QFP, BGA): pads on at least three sides. A side counts where two or
@@ -35,7 +35,7 @@ export function ringParts(parts: BoardPart[]) {
 }
 
 export function passSearch(grid: PassGrid) {
-  const { input, pads, deadline, history, style, rules, layers, layerIdx, netNum, W, H, N, L, widths, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, viaAt, viaNear, ownCopper, ownInset, toCentre, touch, offMiddle, splitCost, pays, clips, offCentre } = grid;
+  const { input, pads, deadline, history, style, rules, layers, layerIdx, netNum, W, H, N, L, widths, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, viaAt, viaNear, ownCopper, ownInset, toCentre, touch, offMiddle, splitCost, laneNet, laneCost, laneCoarse, pays, clips, offCentre } = grid;
   /** Where searches stop (with a pour, the signals stop a little earlier), and the searches so far. */
   const clock = { until: deadline, searches: 0 };
   // A* buffers
@@ -210,6 +210,8 @@ export function passSearch(grid: PassGrid) {
     const wide = widths[k]! > rules.viaPad;
     const costOf = (st: number) => (seenAt[st] === run ? cost[st]! : Infinity);
     const split = splitCost && pays(net) ? splitCost : null;
+    // (the net that follows a lane: cheaper beside it, see passGrid)
+    const lane = laneCost && net === laneNet && !steady ? laneCost : null;
     const heap = new Heap();
     const [bx0, by0, bx1, by1] = 'x0' in target ? [target.x0, target.y0, target.x1, target.y1] : [target.x / G, target.y / G, target.x / G, target.y / G];
     const h = (s: number) => {
@@ -344,7 +346,7 @@ export function passSearch(grid: PassGrid) {
         // diagonal steps: both orthogonal neighbours must be clear too (no corner cutting)
         if (dx !== 0 && dy !== 0 && (!ok(y * W + nx) || !ok(ny * W + x))) continue;
         const off = kind === 1 ? dy !== 0 : kind === 2 ? dx !== 0 : false;
-        const nc = base + STEP[d]! + (nr !== 0 && !wideOk(ni) ? NECK_COST : 0) + (prefL >= 0 && l !== prefL ? LAYER_COST : 0) + (dir >= 0 && dir !== d ? TURN_COST : 0) + (off ? sty.offAxis : 0) + (tch !== null && tch[ns] !== 0 && clips(net, k, l, ni, dx, dy) ? CLIP_COST : 0) + offMiddle[ns]! + (split !== null ? split[ns]! : 0) + hist[ns]!;
+        const nc = base + STEP[d]! + (nr !== 0 && !wideOk(ni) ? NECK_COST : 0) + (prefL >= 0 && l !== prefL ? LAYER_COST : 0) + (dir >= 0 && dir !== d ? TURN_COST : 0) + (off ? sty.offAxis : 0) + (tch !== null && tch[ns] !== 0 && clips(net, k, l, ni, dx, dy) ? CLIP_COST : 0) + offMiddle[ns]! + (split !== null ? split[ns]! : 0) + (lane !== null ? lane[ns]! : 0) + hist[ns]!;
         if (nc < costOf(ns)) {
           seenAt[ns] = run;
           cost[ns] = nc;
@@ -401,6 +403,8 @@ export function passSearch(grid: PassGrid) {
   const viaFits = new Uint8Array(CN);
   let coarseNo = 0;
   const corridor = (net: number, k: number, starts: number[], goals: number[], goalStamp: number): number[] | null => {
+    // (the net that follows a lane: cheaper in the coarse cells beside it, as in search)
+    const lane = laneCoarse && net === laneNet ? laneCoarse : null;
     const run = ++coarseNo;
     for (const st of starts) if (goal[st] !== goalStamp) goal[st] = -goalStamp;
     const mk = maps[k]!;
@@ -503,12 +507,13 @@ export function passSearch(grid: PassGrid) {
         if (nx < 0 || ny < 0 || nx >= CW || ny >= CH) continue;
         const ncell = ny * CW + nx;
         const ns = l * CN + ncell;
-        // (a step costs at least COARSE: no use counting lanes into a cell already that cheap)
-        if (cseen[ns] === run && ccost[ns]! <= ccost[s]! + COARSE) continue;
+        // (a step costs at least COARSE, less beside a lane: no use counting lanes into a cell already that cheap)
+        const beside = lane !== null && lane[ns] === 1;
+        if (cseen[ns] === run && ccost[ns]! <= ccost[s]! + COARSE * (beside ? 1 - LANE_GAIN : 1)) continue;
         const n = dx && dy ? Math.max(Math.min(lanes(l, x, y, dx, 0), lanes(l, nx, y, 0, dy)), Math.min(lanes(l, x, y, 0, dy), lanes(l, x, ny, dx, 0))) : lanes(l, x, y, dx, dy);
         if (!n) continue;
         const off = kind === 1 ? dy !== 0 : kind === 2 ? dx !== 0 : false;
-        const ncost = ccost[s]! + COARSE * (STEP[d]! * (2 - n / COARSE) + (off ? style.offAxis : 0));
+        const ncost = ccost[s]! + COARSE * (STEP[d]! * (2 - n / COARSE - (beside ? LANE_GAIN : 0)) + (off ? style.offAxis : 0));
         if (cseen[ns] !== run || ncost < ccost[ns]!) {
           cseen[ns] = run;
           ccost[ns] = ncost;

@@ -150,7 +150,9 @@ For each block:
    would fix, `findings` and `overlapping` are empty, and the picture shows nothing you would not
    hand over.
 7. **Join it to the blocks already done:** `route` with `nets` (the nets that leave it; pads of
-   blocks not placed yet stay open) or `from`/`to` for one connection. If a connection between two
+   blocks not placed yet stay open) or `from`/`to` for one connection. A bus between two parts
+   (I2C, SPI, QSPI, SWD): `route` with its `nets` and `together: true` lays them as parallel lanes
+   in pin order on one layer; the effect names pin orders that disagree (swap pins to untangle them). If a connection between two
    blocks runs badly, the fix is usually in how one of them stands: turn the block's main part so
    the pins face their partner, or move the block. Do that now; it only gets dearer later.
 

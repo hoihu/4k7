@@ -172,6 +172,12 @@ export interface RouteInput {
    * (LAYER_COST in routegrid.ts). Not for the connections the agent laid.
    */
   netLayers?: Record<string, CopperLayer>;
+  /**
+   * A lane to follow (route together, copperops.ts): steps of net `netId` (laid `width` wide) at the
+   * lane pitch beside these tracks, on their layer, cost less (LANE_GAIN in routegrid.ts), so it
+   * runs beside the lane laid before it. See docs/design/layout.md §9.
+   */
+  lane?: { netId: string; width: number; tracks: Track[] };
   /** A free-form outline (closed polygon): no copper outside it or within the edge clearance. */
   shape?: number[];
 }
