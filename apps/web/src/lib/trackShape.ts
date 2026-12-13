@@ -13,3 +13,13 @@ export function trackShape(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper' | '
   const { round, butt, poly } = trackPieces(t);
   return { lines: round.length >= 4 ? [round] : [], polys: [...butt.map((s) => buttCorners(s, t.width)), ...poly] };
 }
+
+/**
+ * A glow round a track's true copper (trackShape), `grow` mm wider than it: lines `w` wide with
+ * round ends, polygons filled and outlined `w` wide (half outside). The selected net's glow and
+ * the agent's focus draw this, so a square end, a taper or a polygon glows as its shape.
+ */
+export function glowShape(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper' | 'fill'>, grow: number): { lines: { pts: number[]; w: number }[]; polys: { pts: number[]; w: number }[] } {
+  const { lines, polys } = trackShape(t);
+  return { lines: lines.map((pts) => ({ pts, w: t.width + grow })), polys: polys.map((pts) => ({ pts, w: grow })) };
+}

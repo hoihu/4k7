@@ -159,13 +159,15 @@ pours last). What changed:
   end on its layer, `squareSteps`). `edit_copper cap` sets both ends of drawn
   tracks in place (`square`, or `round`: no caps). The edge check (`edgeDrc`: the square end's
   outline) and the hole check (`holeCopperDrc`: its four-cornered piece) measure a square end as it
-  is. Not yet: the route helper's track meeting the end of a thinner one drawn by hand (it joins
-  copper along a track or by a via, rarely end to end), tapers, copper
-  polygons (`draw_rect`, `draw_polygon`). A pour's cut round another net's track takes its true
+  is, and so does the join to pads (`trackTakesPad`, keep.ts: the round part within half the width,
+  a square end or a taper as its shape, so a `draw_rect` ending short of a pad does not join it).
+  Not yet: the route helper's track meeting the end of a thinner one drawn by hand (it joins
+  copper along a track or by a via, rarely end to end). A pour's cut round another net's track takes its true
   copper (`trackCuts`, routepours.ts: the round pieces a stroke, a square end, a taper's trapezoid
   and a polygon each the shape itself and a band of the clearance round its outline), so the pour
   comes as near a square end as the clearance allows, not round where the copper is not; the selected
-  net's glow and the current heat map draw the same shapes (`trackShape`, apps/web).
+  net's glow, the agent's focus glow and the current heat map draw the same shapes (`trackShape`,
+  `glowShape`, apps/web).
 - **Tapers at a width change** (issue #381). `Track.taper` (`{ end, mm, to }` per end) narrows a
   track over its last `mm` along its end piece from its width to `to`: `trackPieces` gives the
   trapezoid as a convex polygon (`poly`) and the track itself ends square where it begins; the
@@ -716,24 +718,30 @@ reversed, shorting them (issue #370).
   anchored to the pads (it stays where it is drawn when a part moves). `drawnDrc` takes such a track
   (one straight piece, square at both ends) as a shape: no `DRAW.DANGLING` where it overlaps copper
   of its net anywhere, no `DRC.PAD_OVERHANG` (it is drawn as meant); `get_copper` gives its `rect`.
-  The current and glow overlays and a pour's cut round it draw it square. Not yet: diagonal
-  rectangles (`draw_polygon` draws those), tapers; the join to pads and the edge, hole and pour checks take its ends as round (a pad of its net
-  within half its short side beyond an end counts as joined).
+  The current and glow overlays, a pour's cut round it, the join to pads and the edge and hole
+  checks take its ends square (a pad 0.2 mm beyond an end is not joined). Not yet: diagonal
+  rectangles (`draw_polygon` draws those), tapers.
 - `draw_polygon { points, net, layer? }` (issue #381): a filled polygon of copper, any angles, its
   corners in order (at least 3, no edges that cross or touch, refused with `INVALID_OP`). It is a
   drawn track with `fill` (`Track.fill`): `pts` its outline closed, width 0, so ids, `erase_copper`,
-  `edit_copper` (move and layer only), keep-outs and the route helper (which keeps clear of its
-  outline) take it as a track. Its area counts where a track's width would: the join to pads, vias
+  `edit_copper` (move and layer only), keep-outs and the route helper take it as a track (the
+  helper keeps clear of its outline; a track of another net cannot get inside without crossing
+  it, and a via inside it would be a layer change for nothing, so the inside needs no mark). Its area counts where a track's width would: the join to pads, vias
   and tracks of its net it overlaps (one wholly inside too; `fillTakes*`, keep.ts), the clearance
   check (`copperDrc`: its triangles, so copper of another net inside it is a short), the edge check
   (its outline). `drawnDrc` only warns `DRAW.DANGLING` when it touches no copper of its net; the
-  neck, acid-trap, fab-width and current checks leave it out (its current capacity is not worked
-  out). The Gerbers draw it as a region, KiCad as a filled `gr_poly` on its net (as a square end),
+  neck, acid-trap and fab-width checks leave it out. The current check (`polygonCurrent`,
+  current.ts) judges it as a track as wide as its narrowest section between the copper of its net
+  it touches: the widest disc that gets inside it from each of those to the others (on a grid of
+  at most 40000 cells, so a little narrower, never wider), for the net's whole current (it is not
+  in the split); `get_current_map` lists it as `kind: polygon`, the fix is to draw it again wider
+  (no `edit_copper width_mm`). Touching fewer than two, nothing flows through it and it is not judged. The Gerbers draw it as a region, KiCad as a filled `gr_poly` on its net (as a square end),
   the view and get_region_svg as the filled polygon; `get_copper` gives its `polygon`. Not anchored
   to pads: a part moving leaves it where it is. It has no ends, so `taper_mm` neither tapers it nor
   tapers a track to it (`taperSteps` skips it; `edit_copper taper_mm` on it is refused). The 3D
   view draws it as a slab of its outline, the selected net's glow round its outline, and a pour of
-  another net is cut by its area and the clearance round it. Not yet: the current map through it.
+  another net is cut by its area and the clearance round it. Not yet: the split of the current
+  through it (the load split and IR drop take the net's other copper only).
 - `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad?, straighten? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it

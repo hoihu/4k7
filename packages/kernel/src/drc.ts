@@ -5,7 +5,7 @@
 import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
 import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
-import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, viaHoleInPad } from './keep.ts';
+import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, trackTakesPad, viaHoleInPad } from './keep.ts';
 
 export type Shape =
   | { kind: 'seg'; ax: number; ay: number; bx: number; by: number; r: number }
@@ -835,7 +835,7 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     const [ax, ay, bx, by] = [t.pts[0]!, t.pts[1]!, t.pts.at(-2)!, t.pts.at(-1)!];
     const rect = t.pts.length === 4 && t.caps?.[0] === 'square' && t.caps[1] === 'square';
     const overlaps = () =>
-      pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && padSegDist(pad, ax, ay, bx, by) <= t.width / 2 + EPS) ||
+      pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && trackTakesPad(t, pad)) ||
       b.vias.some((v) => v.netId === t.netId && segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2 + EPS) ||
       b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= (o.width + t.width) / 2 + EPS));
     const met = rect && overlaps() ? [true, true] : ends.map(([x, y]) => meets(x, y));

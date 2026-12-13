@@ -6,7 +6,7 @@
  * that leaves hanging (a via joined to nothing, a stub to where a pad was). What stays is kept by
  * the router as it lies (RouteInput.keep), which then routes only the connections left open.
  */
-import { cutoutDistance, insideBoard, insidePolygon, padCapsule, roundPadDist, type BoardPad, type CopperLayer, type Track, type Via } from '@4k7/schema';
+import { buttCorners, cutoutDistance, insideBoard, insidePolygon, padCapsule, trackPieces, roundPadDist, type BoardPad, type CopperLayer, type Track, type Via } from '@4k7/schema';
 import { besideOwnPad, BULK_CAP_STUB, segDist, segmentsOf, segSegDist } from './geom.ts';
 import type { RouteInput } from './router.ts';
 import { trackInKeepout, viaInKeepout } from './keepgeo.ts';
@@ -67,6 +67,17 @@ export function fillTakesDisc(t: Pick<Track, 'pts'>, x: number, y: number, r: nu
 export function fillTakesTrack(t: Pick<Track, 'pts' | 'width'>, o: Pick<Track, 'pts' | 'width' | 'fill'>): boolean {
   if (fillTakesDisc(t, o.pts[0]!, o.pts[1]!, o.width / 2) || (o.fill && fillTakesDisc(o, t.pts[0]!, t.pts[1]!, t.width / 2))) return true;
   return segmentsOf(t.pts).some(([ax, ay, bx, by]) => segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= (t.width + o.width) / 2 + EPS));
+}
+
+/**
+ * Whether a track's copper reaches a pad: its round part within half its width, a square end
+ * (Track.caps, a draw_rect's ends) or a taper as the four-cornered shape it is, not as a round end
+ * half the width beyond the end point. See docs/design/layout.md (drawn copper).
+ */
+export function trackTakesPad(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper'>, p: BoardPad): boolean {
+  const { round, butt, poly } = trackPieces(t);
+  if (segmentsOf(round.length === 2 ? [...round, ...round] : round).some(([ax, ay, bx, by]) => padSegDist(p, ax, ay, bx, by) <= t.width / 2)) return true;
+  return [...butt.map((sq) => buttCorners(sq, t.width)), ...poly].some((c) => fillTakesPad({ pts: [...c, c[0]!, c[1]!] }, p));
 }
 
 /** Each piece (segment) of a track: x0, y0, x1, y1. */
@@ -240,7 +251,7 @@ export function keptCopper(input: RouteInput, before: { tracks: Track[]; vias: V
       const segs = segmentsOf(t.pts);
       padIdx.forEach((pi, k) => {
         const p = pads[pi]!;
-        if (onLayer(p, t.layer) && (t.fill ? fillTakesPad(t, p) : segs.some(([ax, ay, bx, by]) => padSegDist(p, ax, ay, bx, by) <= t.width / 2))) join(k, P + ti);
+        if (onLayer(p, t.layer) && (t.fill ? fillTakesPad(t, p) : trackTakesPad(t, p))) join(k, P + ti);
       });
       for (let tj = ti + 1; tj < T; tj++) {
         const o = ts[tj]!;

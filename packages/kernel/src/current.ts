@@ -5,13 +5,13 @@
  * the net's copper graph). A power net without max_current is unknown, never fine. See
  * docs/design/layout.md §14.
  */
-import { COPPER_ORDER, IR_BUDGET, padPins, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor } from '@4k7/schema';
+import { COPPER_ORDER, insidePolygon, IR_BUDGET, padPins, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor } from '@4k7/schema';
 import type { BoardPad, BoardPart, BoardRules, BoardView, CopperLayer, CurrentBasis, CurrentJoint, CurrentStatus, CurrentTrack, CurrentView, CurrentVias, Design, Diagnostic, DropPiece, IrDrop, EditOp, NetLoad, QueryOp, Track } from '@4k7/schema';
 import { cardOf, isGroundNet, isPowerNet } from './doc.ts';
 import { offPads } from './drc.ts';
 import { powerSources } from './power.ts';
 import { idOf, pointSegDist, r3, segmentsOf, segSegDist } from './geom.ts';
-import { padPointDist, padSegDist } from './keep.ts';
+import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist } from './keep.ts';
 
 /** Via plating assumed for a via's barrel (µm, IPC-6012 class 3). */
 export const VIA_PLATING_UM = 25;
@@ -174,6 +174,8 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
     const heaviest = runs.length ? runs.reduce((w, r) => (r.split.placed > w.split.placed + 1e-9 ? r : w)) : undefined;
     const tracks = netTracks(b, n.id, riseC, copperUm, (ti) => {
       const k = cu.trackIndex.indexOf(ti);
+      // (a filled polygon is not in the split: the whole net's current is its bound)
+      if (k < 0) return { amps, basis: 'bound' };
       return split ? worstShare((r) => share(r, r.split.trackAmps[k]!, r.split.trackDrop[k])) : { amps, basis: 'bound' };
     });
     const vias: CurrentVias[] = [];
@@ -375,8 +377,12 @@ function netTracks(b: BoardView, netId: string, riseC: number, copperUm: Partial
   const zones = b.zones.filter((z) => z.netId === netId);
   const pads = b.parts.flatMap((p) => p.pads.filter((q) => q.netId === netId).map((q) => ({ ref: `${p.refdes}.${q.number}`, pad: q })));
   b.tracks.forEach((t, index) => {
-    // (a filled polygon, draw_polygon: its capacity is not worked out yet, so it is not judged)
-    if (t.netId !== netId || t.pts.length < 4 || t.fill) return;
+    if (t.netId !== netId || t.pts.length < 4) return;
+    if (t.fill) {
+      const p = polygonCurrent(b, t, index, pads.map((x) => x.pad), riseC, copperUm, shareOf(index));
+      if (p) out.push(p);
+      return;
+    }
     const segs = segmentsOf(t.pts);
     const length = segs.reduce((s, [ax, ay, bx, by]) => s + Math.hypot(bx - ax, by - ay), 0);
     // (short: what of it runs off the net's pads, where the pad carries the current with it)
@@ -415,6 +421,90 @@ function netTracks(b: BoardView, netId: string, riseC: number, copperUm: Partial
     });
   });
   return out;
+}
+
+/**
+ * A filled polygon (draw_polygon) judged as a track as wide as its narrowest section between the
+ * copper of its net it joins (pads, vias, tracks): the widest disc that travels inside it from each
+ * of them to the others (on a grid, so a little narrower, never wider). Its section is at least
+ * that disc's width wherever the current crosses it. Touching less than two, nothing flows
+ * through it. See docs/design/layout.md (draw_polygon).
+ */
+function polygonCurrent(b: BoardView, t: Track, index: number, pads: BoardPad[], riseC: number, copperUm: Partial<Record<CopperLayer, number>>, sh: Share): CurrentTrack | undefined {
+  const contacts: ((x: number, y: number) => number)[] = [
+    ...pads.filter((p) => (p.drill || p.layers.includes(t.layer)) && fillTakesPad(t, p)).map((p) => (x: number, y: number) => padPointDist(p, x, y)),
+    ...b.vias.filter((v) => v.netId === t.netId && fillTakesDisc(t, v.x, v.y, v.pad / 2)).map((v) => (x: number, y: number) => Math.hypot(x - v.x, y - v.y) - v.pad / 2),
+    ...b.tracks.filter((o) => o !== t && !o.fill && o.netId === t.netId && o.layer === t.layer && fillTakesTrack(t, o)).map((o) => (x: number, y: number) => Math.min(...segmentsOf(o.pts.length === 2 ? [...o.pts, ...o.pts] : o.pts).map(([ax, ay, bx, by]) => pointSegDist(x, y, ax, ay, bx, by))) - o.width / 2),
+  ];
+  if (contacts.length < 2) return undefined;
+  const xs = t.pts.filter((_, i) => i % 2 === 0);
+  const ys = t.pts.filter((_, i) => i % 2 === 1);
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const [bw, bh] = [Math.max(...xs) - x0, Math.max(...ys) - y0];
+  const h = Math.max(0.02, Math.sqrt((bw * bh) / 40000));
+  const [W, H] = [Math.max(1, Math.ceil(bw / h)), Math.max(1, Math.ceil(bh / h))];
+  const clr = new Float32Array(W * H);
+  const near = contacts.map(() => new Float32Array(W * H));
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      const [x, y] = [x0 + (i + 0.5) * h, y0 + (j + 0.5) * h];
+      const c = j * W + i;
+      clr[c] = insidePolygon(t.pts, x, y);
+      if (clr[c]! > 0) contacts.forEach((f, k) => (near[k]![c] = f(x, y)));
+    }
+  }
+  // whether a disc of radius r gets from every contact to every other: the cells it may stand on in
+  // pieces, each contact joined to the pieces it reaches (a disc there touching it)
+  const joined = (r: number): boolean => {
+    const label = new Int32Array(W * H).fill(-1);
+    let n = 0;
+    for (let s = 0; s < W * H; s++) {
+      if (label[s] !== -1 || clr[s]! < r || clr[s]! <= 0) continue;
+      const stack = [s];
+      label[s] = n;
+      while (stack.length) {
+        const c = stack.pop()!;
+        const [i, j] = [c % W, (c - (c % W)) / W];
+        for (const d of [i > 0 ? c - 1 : -1, i < W - 1 ? c + 1 : -1, j > 0 ? c - W : -1, j < H - 1 ? c + W : -1]) {
+          if (d >= 0 && label[d] === -1 && clr[d]! >= r && clr[d]! > 0) (label[d] = n), stack.push(d);
+        }
+      }
+      n++;
+    }
+    const parent = Array.from({ length: n + contacts.length }, (_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+    for (let c = 0; c < W * H; c++) if (label[c]! >= 0) near.forEach((d, k) => d[c]! <= Math.max(r, h) && (parent[find(n + k)] = find(label[c]!)));
+    return contacts.every((_, k) => find(n + k) === find(n));
+  };
+  let [lo, hi] = [0, Math.max(0, ...clr)];
+  if (!joined(lo)) return undefined;
+  for (let it = 0; it < 14 && hi - lo > h / 4; it++) {
+    const mid = (lo + hi) / 2;
+    if (joined(mid)) lo = mid;
+    else hi = mid;
+  }
+  const width = r2(Math.max(2 * lo, 0.01));
+  const cu = copperUm[t.layer] ?? 35;
+  const capacity = trackCurrentFor(width, cu, riseC);
+  const id = idOf(t);
+  return {
+    netId: t.netId,
+    index,
+    ...(id ? { id } : {}),
+    polygon: true,
+    layer: t.layer,
+    width,
+    length: r2(Math.max(bw, bh)),
+    copperUm: cu,
+    amps: sh.amps,
+    basis: sh.basis,
+    status: statusOf(sh, capacity),
+    capacity,
+    ratio: sh.amps / capacity,
+    rise: trackRiseFor(sh.amps, width, cu),
+    needs: trackWidthFor(sh.amps, riseC, cu),
+    at: { x: r2(t.pts[0]!), y: r2(t.pts[1]!) },
+  };
 }
 
 /** Does the net's pour on the track's layer cover all of the track (points every 0.5 mm along it)? */
@@ -1009,6 +1099,7 @@ const fmt = (v: number) => `${Math.round(v * 100) / 100}`;
 /** The track's fix: its width (drawn copper), or the net's width (router copper). */
 export function trackFix(b: BoardView, t: CurrentTrack): EditOp[] {
   const net = b.netNames[t.netId] ?? t.netId;
+  if (t.polygon) return [];
   return t.id ? [{ op: 'edit_copper', ids: [t.id], width_mm: t.needs }] : [{ op: 'set_net', net, track_mm: t.needs }];
 }
 
@@ -1060,11 +1151,12 @@ export function currentDrc(b: BoardView, c: CurrentCheck): Diagnostic[] {
   // drawn copper: one edit per width needed; router copper: the net's width
   const widen = (name: string, bad: CurrentTrack[]) => {
     const drawn = bad.every((t) => t.id);
+    const edit = bad.filter((t) => !t.polygon);
     const hints: EditOp[] = drawn
-      ? [...new Set(bad.map((t) => t.needs))].map((w) => ({ op: 'edit_copper', ids: bad.filter((t) => t.needs === w).map((t) => t.id!), width_mm: w }))
+      ? [...new Set(edit.map((t) => t.needs))].map((w) => ({ op: 'edit_copper', ids: edit.filter((t) => t.needs === w).map((t) => t.id!), width_mm: w }))
       : [{ op: 'set_net', net: name, track_mm: Math.max(...bad.map((t) => t.needs)) }];
     const fix = drawn
-      ? `Widen them (edit_copper width_mm), or give the current a way round them.`
+      ? `Widen them (edit_copper width_mm${edit.length < bad.length ? '; a polygon: draw it again wider at its narrowest, its width given there' : ''}), or give the current a way round them.`
       : `Widen the net (set_net track_mm) and route again; where the router narrowed a track to get through, make room there and route again (do not lower the net's width).`;
     return { hints, fix };
   };
@@ -1212,7 +1304,7 @@ export function currentMapAnswer(d: Design, b: BoardView, q: Extract<QueryOp, { 
     ...c.tracks.filter(keep).map((t) => ({
       rank: rank(t),
       spot: {
-        kind: 'track',
+        kind: t.polygon ? 'polygon' : 'track',
         net: name(t.netId),
         layer: t.layer,
         ...(t.id ? { id: t.id } : {}),

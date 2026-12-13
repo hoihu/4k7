@@ -1241,6 +1241,8 @@ export interface CurrentTrack {
   index: number;
   /** Drawn copper: the track's id. */
   id?: string;
+  /** A filled polygon (Track.fill): `width` is its narrowest section between the copper it joins. */
+  polygon?: true;
   layer: CopperLayer;
   width: number;
   length: number;
