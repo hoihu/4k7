@@ -1001,11 +1001,12 @@ export const EditCopperOp = z.object({
   bend: bend.describe('With via: 45° corners put in between your points, as for draw_track. Alone (or with via []), on any number of tracks as they lie: each piece off 45° becomes a 45° and a straight piece (the way given first, the other where that one is not clear of other copper), the other corners stay; refused, naming what is in the way, where neither is clear'),
   width_mm: z.number().positive().optional().describe('Tracks: the new width'),
   layer: copperLayer.optional().describe('Tracks: move them to this layer (vias at their ends join the layers)'),
+  cap: z.enum(['round', 'square']).optional().describe('Tracks: how both their ends end, as draw_track cap. square: cut off square at the end point (a rectangular trunk, no round bubble past it); round: a half circle round it'),
   drill_mm: z.number().positive().optional().describe('Vias: the new drill'),
   size_mm: z.number().positive().optional().describe('Vias: the new pad diameter'),
   align_to_pad: z.boolean().optional().describe('Vias: put each drop via (a via with a track to a pad of its net) on that pad\'s axis, where it lies within its own radius of it: the via moves across onto the axis, the drop to it runs straight, the other tracks\' ends on it go along. A via that would come too near other copper or the edge stays where it is; the effect names it and what is in the way'),
   fill: z.enum(['filled-capped', 'open']).optional().describe('Vias: filled-capped fills and caps them (epoxy, POFV: a via in a pad then does not wick the solder; JLCPCB charges extra on 4 layers), open takes that away. Only when the user asks'),
-}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, via size and fill, drop vias onto their pads\' axes), keeping their ids, many at once, instead of erasing and drawing again. Checked at once like draw_track.');
+}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, square or round ends, via size and fill, drop vias onto their pads\' axes), keeping their ids, many at once, instead of erasing and drawing again. Checked at once like draw_track.');
 
 export const TuneLengthOp = z.object({
   op: z.literal('tune_length'),

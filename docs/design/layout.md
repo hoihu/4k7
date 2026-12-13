@@ -143,9 +143,11 @@ pours last). What changed:
   `copperDrc` (a four-cornered shape, its corners measured) all draw that same copper. Set by
   `draw_track` (`cap`; by default square at an end meeting the end of a thinner track of its net,
   and the wider one's end where a thinner one is drawn to it) and by the router on the wide piece of
-  a laid connection (§5.8) where it necks into a pad. Not yet: the router's own necks
-  (`routetracks.ts`), the route helper, `edit_copper`, tapers, copper polygons (rectangles: `draw_rect`); the other
-  checks (edge, hole, pours' cut round it) still take a square end as the round one (more copper, so
+  a laid connection (§5.8) where it necks into a pad. `edit_copper cap` sets both ends of drawn
+  tracks in place (`square`, or `round`: no caps). The edge check (`edgeDrc`: the square end's
+  outline) and the hole check (`holeCopperDrc`: its four-cornered piece) measure a square end as it
+  is. Not yet: the router's own necks (`routetracks.ts`), the route helper, tapers, copper
+  polygons (rectangles: `draw_rect`); a pour's cut round a track still takes a square end as the round one (more copper, so
   never a gap missed).
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out

@@ -429,10 +429,17 @@ export function edgeDrc(b: BoardView, straight = false, focus?: Set<string>): Di
   for (const t of b.tracks) {
     if (!inFocus(t)) continue;
     const what = copperName(b, 'track', t);
-    for (let i = 0; i + 3 < t.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!];
+    // along a line, every 0.05 mm, a disc of radius r
+    const along = (ax: number, ay: number, bx: number, by: number, r: number) => {
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.05));
-      for (let k = 0; k <= n; k++) report(what, ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n, t.width / 2, idOf(t));
+      for (let k = 0; k <= n; k++) report(what, ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n, r, idOf(t));
+    };
+    // a square end (Track.caps) as the square it is: its outline, not a round end past the point
+    const { round, butt } = trackPieces(t);
+    for (let i = 0; i + 3 < round.length; i += 2) along(round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!, t.width / 2);
+    for (const sq of butt) {
+      const c = buttCorners(sq, t.width);
+      for (let i = 0; i < c.length; i += 2) along(c[i]!, c[i + 1]!, c[(i + 2) % c.length]!, c[(i + 3) % c.length]!, 0);
     }
   }
   for (const v of b.vias) if (inFocus(v)) report(copperName(b, 'via', v), v.x, v.y, v.pad / 2, idOf(v));
