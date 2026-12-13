@@ -964,7 +964,8 @@ joined only where the track's other end meets a pad, via or track of the net), `
 short jog onto a pad aside), `DRAW.JOG` (a piece shorter than the track's width, at most 0.25 mm, that is
 not the whole track, as where an off-grid pad centre meets the grid; or a piece that turns back by more
 than 90° on the one before, an out-and-back zigzag), `DRAW.REDUNDANT_VIA` (a drawn via that joins nothing a plated hole or
-another via of its net within 3 mm already joins: on every layer what it touches reaches that hole without it, and a pour it
+another via of its net within 3 mm already joins: on every layer what it touches, also a track running on beyond the 3 mm, reaches that hole without it (so neither via of a
+layer hop between two pieces of one layer is named), and a pour it
 lies in holds the hole too, unbroken between them; add_vias' vias aside, and of two that make each other redundant the one drawn
 later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, the user's rules (`RULE.*`, §19), silkscreen.

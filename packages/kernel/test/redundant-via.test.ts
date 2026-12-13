@@ -76,4 +76,50 @@ describe('DRAW.REDUNDANT_VIA', () => {
     expect(redundant(b).map((x) => x.entities)).toEqual([[viaId(b, ...at)]]);
     expect(redundant(k.board()).length).toBe(0);
   });
+  // Issue #463: a hop F.Cu → via → B.Cu → via → F.Cu whose two F.Cu pieces run off beyond the
+  // 3 mm the check looks round a via: the F.Cu side was then not seen at all and the later via named.
+  const hop = () => [
+    // +3V3 on the buck: C2.1 (20.1, 12.9) down to via a, B.Cu to via b, F.Cu on to L1.2 (17.8, 3.6)
+    { op: 'draw_via', net: '+3V3', at: [20, 9] },
+    { op: 'draw_via', net: '+3V3', at: [20, 6.7] },
+    { op: 'draw_track', net: '+3V3', from: 'C2.1', to: [20, 9] },
+    { op: 'draw_track', net: '+3V3', layer: 'B.Cu', from: [20, 9], to: [20, 6.7] },
+    { op: 'draw_track', net: '+3V3', from: [20, 6.7], to: 'L1.2', via: [[20, 3.6]] },
+  ];
+
+  it('is silent for both vias of a layer hop between two F.Cu pieces joined only through it', () => {
+    const k = buck();
+    ok(k, [{ op: 'set_copper_mode', mode: 'drawn', keep: false }]);
+    ok(k, hop());
+    const b = k.board();
+    expect(b.tracks.filter((t) => b.netNames[t.netId] === '+3V3').length).toBeGreaterThanOrEqual(3);
+    expect(redundant(b)).toEqual([]);
+  });
+
+  it('still names a second via right beside one of a hop, joining the same F.Cu and B.Cu copper', () => {
+    const k = buck();
+    ok(k, [{ op: 'set_copper_mode', mode: 'drawn', keep: false }]);
+    ok(k, hop());
+    // (via at 20, 8.2 on the B.Cu piece of the hop, tied on F.Cu to via a)
+    ok(k, [{ op: 'draw_via', net: '+3V3', at: [20, 8.2] }, { op: 'draw_track', net: '+3V3', from: [20, 9], to: [20, 8.2] }]);
+    const b = k.board();
+    expect(redundant(b).map((x) => x.entities)).toEqual([[viaId(b, 20, 8.2)]]);
+  });
+
+  it('is silent for a layer hop on the second board of a design of two', () => {
+    const k = twoBoards();
+    const id = resolveBoard(k.draftDesign(), 'LED board').id;
+    ok(k, [{ op: 'set_copper_mode', board: 'LED board', mode: 'drawn', keep: false }]);
+    // LED_A: D2.2 (4.2, 11.23) on F.Cu to via b, B.Cu to via a, F.Cu round by x 9 on to R4.2 (6.5, 11.23)
+    ok(k, [
+      { op: 'draw_via', board: 'LED board', net: 'LED_A', at: [5.3, 13] },
+      { op: 'draw_via', board: 'LED board', net: 'LED_A', at: [7.6, 13] },
+      { op: 'draw_track', board: 'LED board', net: 'LED_A', from: 'D2.2', to: [5.3, 13] },
+      { op: 'draw_track', board: 'LED board', net: 'LED_A', layer: 'B.Cu', from: [5.3, 13], to: [7.6, 13] },
+      { op: 'draw_track', board: 'LED board', net: 'LED_A', from: [7.6, 13], to: 'R4.2', via: [[9, 13], [9, 9.6]] },
+    ]);
+    const b = k.board({}, id);
+    expect(b.tracks.filter((t) => b.netNames[t.netId] === 'LED_A').length).toBe(3);
+    expect(redundant(b)).toEqual([]);
+  });
 });
