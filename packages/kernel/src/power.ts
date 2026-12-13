@@ -79,8 +79,9 @@ export function switchNodes(d: Design): Set<string> {
  * resistor, which feeds a divider or a pull-up more often than a rail) from a net nearer the
  * supply. A rail the walk does not reach that an inductor feeds from a regulator's switch node
  * (SW → L → +5V) has that inductor as its source, also when the regulator's input is not traced
- * (its SW pin a plain output, the switch node without a voltage); the walk goes on from that
- * rail, never back into the switch node. One entry per part.
+ * (its SW pin a plain output, the switch node without a voltage), also when the walk reaches it
+ * another way too (two sources then); the walk goes on from that rail, never back into the switch
+ * node, and never into a ground net (a TVS to ground does not feed it). One entry per part.
  */
 export function powerSources(d: Design): Map<string, PowerSource[]> {
   const out = new Map<string, PowerSource[]>();
@@ -103,7 +104,11 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
     }
   }
   const edges = seriesEdges(d);
-  const series = (e: SeriesEdge) => e.category !== 'resistor' && !d.components[e.componentId]?.dnp;
+  const sw = switchNodes(d);
+  const ground = (net: string) => !!d.nets[net] && isGroundNet(d.nets[net]);
+  // a TVS or Zener to ground does not feed ground (nor the rails beyond it), an inductor from a
+  // rail does not feed its switch node
+  const series = (e: SeriesEdge) => e.category !== 'resistor' && !d.components[e.componentId]?.dnp && !ground(e.to) && !(e.category === 'inductor' && sw.has(e.to));
   const depth = powerWalk(d, seeds, edges, series);
   // the far pin of a series part whose other end is nearer the supply
   for (const [net, list] of edges) {
@@ -114,12 +119,13 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
       if (series(e) && there !== undefined && there < here) add(net, { componentId: e.componentId, why: 'series' }, e.pin);
     }
   }
-  // the rails fed by an inductor from a switch node that the walk did not reach
-  const sw = switchNodes(d);
+  // the rails fed by an inductor from a switch node, also those the walk reached another way (a
+  // second source then); the walk goes on from those it did not reach
   const fed = new Set<string>();
+  const fromSw = (e: SeriesEdge) => e.category === 'inductor' && sw.has(e.to) && !d.components[e.componentId]?.dnp;
   for (const [net, list] of edges) {
-    if (sw.has(net) || depth.has(net) || !d.nets[net] || isGroundNet(d.nets[net])) continue;
-    for (const e of list) if (e.category === 'inductor' && sw.has(e.to) && series(e)) (add(net, { componentId: e.componentId, why: 'series' }, e.pin), fed.add(net));
+    if (sw.has(net) || !d.nets[net] || ground(net)) continue;
+    for (const e of list) if (fromSw(e)) (add(net, { componentId: e.componentId, why: 'series' }, e.pin), depth.has(net) || fed.add(net));
   }
   if (fed.size) {
     const below = powerWalk(d, fed, edges, (e) => series(e) && !sw.has(e.to) && !depth.has(e.to));

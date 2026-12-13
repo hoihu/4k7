@@ -1430,7 +1430,10 @@ LX or PH, whatever its type) has that inductor as its source (2026-12-11, spiral
 is a plain output, so the walk from VBUS stopped at the buck, +5V had no source and fell back to
 `bound`, and every decoupling stub, divider and sense pin on it was "unverified" at 3 A); the walk
 goes on from the rail, never back into the switch node (a catch diode from SW to GND would make GND
-a "rail"). With exactly one
+a "rail"). The walk never enters a ground net either, and that inductor counts also where the walk
+reaches the rail another way (2026-12-13, #450: a TVS on the input and one on +4V5_LED joined both
+to GND, so the walk went VBUS → GND → +4V5_LED, the rail's TVS became its source and SW got the
+inductor; a real second feed, a diode from another supply, now gives two sources). With exactly one
 source (one part: its pads joined), the net's copper graph above becomes a resistor network: each
 track piece between the points where something meets it at w·t/(ρ·L) (ρ = 1.72e-8 Ω·m, t the
 layer's copper), each via's barrel (π · drill · 25 µm, the board's thickness long), pads and each
