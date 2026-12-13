@@ -630,17 +630,27 @@ export function bulkCapPads(b: BoardView, caps: ReadonlyMap<string, BulkCap>): B
     const cap = caps.get(part.refdes);
     if (!cap) continue;
     for (const pad of part.pads) {
-      const id = pad.netId;
-      const plane = id ? padPlane(b, pad, id) : undefined;
-      if (!id || !plane || padPoured(b, pad, id)) continue;
-      // (a big electrolytic's pad: its stubs start at its centre)
-      const stubs = [...padOwnVias(b, pad, id, 3 + Math.max(pad.w, pad.h) / 2).values()];
-      const stub = stubs.length ? Math.min(...stubs) : Infinity;
-      const asked = b.viaGroups.some((g) => g.kind === 'drop' && g.pad === `${part.refdes}.${pad.number}` && g.wanted >= cap.want);
-      out.push({ part, pad, cap, plane: plane.layer, vias: stubs.length, stub, short: !asked && (stubs.length < cap.want || stub > BULK_CAP_STUB) });
+      const drop = padDrop(b, part, pad, cap.want);
+      if (drop) out.push({ part, pad, cap, ...drop });
     }
   }
   return out;
+}
+
+/**
+ * How a pad drops onto its net's plane (none: no plane under it, or it lies in its own pour): its
+ * own vias, the nearest one's stub, and whether that is short of `want` vias or on a stub longer
+ * than BULK_CAP_STUB (an add_vias drop group asking for enough counts as given them).
+ */
+export function padDrop(b: BoardView, part: BoardView['parts'][number], pad: Pad, want: number): { plane: CopperLayer; vias: number; stub: number; short: boolean } | undefined {
+  const id = pad.netId;
+  const plane = id ? padPlane(b, pad, id) : undefined;
+  if (!id || !plane || padPoured(b, pad, id)) return undefined;
+  // (a big electrolytic's pad: its stubs start at its centre)
+  const stubs = [...padOwnVias(b, pad, id, 3 + Math.max(pad.w, pad.h) / 2).values()];
+  const stub = stubs.length ? Math.min(...stubs) : Infinity;
+  const asked = b.viaGroups.some((g) => g.kind === 'drop' && g.pad === `${part.refdes}.${pad.number}` && g.wanted >= want);
+  return { plane: plane.layer, vias: stubs.length, stub, short: !asked && (stubs.length < want || stub > BULK_CAP_STUB) };
 }
 
 /**

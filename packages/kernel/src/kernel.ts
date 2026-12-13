@@ -73,8 +73,8 @@ import { syncDrawing, viewOf } from './drawing.ts';
 import { keepForcedNets } from './netdraw.ts';
 import { blockAssignment } from './layout.ts';
 import { reviewDiagnostics, reviewScopesAnswer } from './review.ts';
-import { bulkCaps, copperKey, layoutBoard, placedOf, planePlan, routerCopperIds } from './board.ts';
-import { bulkCapPads, copperDrc } from './drc.ts';
+import { bulkCaps, copperKey, powerPads, layoutBoard, placedOf, planePlan, routerCopperIds } from './board.ts';
+import { bulkCapPads, copperDrc, padDrop } from './drc.ts';
 import { currentCheck, currentMapAnswer, currentRise, layerCopper } from './current.ts';
 import { powerTreeAnswer } from './powertree.ts';
 import { pinMapAnswer } from './pinmap.ts';
@@ -944,14 +944,24 @@ export class Kernel {
               .filter((x) => x.pad.netId === n.id)
               .map((x) => ({ pad: `${x.part.refdes}.${x.pad.number}`, cap: x.cap.value, vias: x.vias, ...(x.vias ? { stub_mm: Math.round(x.stub * 10) / 10 } : {}), for_a: x.cap.amps, wants: x.cap.want, ...(x.short ? { short: true } : {}) }))
           : [];
+        // the other pads its current flows through (inductors, regulators' in/out pins, connectors' supply pins): listed, not checked
+        const power = routedNow
+          ? powerPads(nd, routedNow).flatMap((x) => {
+              const part = routedNow.parts.find((p) => p.refdes === x.ref);
+              const pad = part?.pads.find((q) => q.number === x.pad);
+              const drop = part && pad?.netId === n.id ? padDrop(routedNow, part, pad, x.want) : undefined;
+              return drop ? [{ pad: `${x.ref}.${x.pad}`, part: x.kind, vias: drop.vias, ...(drop.vias ? { stub_mm: Math.round(drop.stub * 10) / 10 } : {}), for_a: x.amps, wants: x.want, ...(drop.short ? { short: true } : {}) }] : [];
+            })
+          : [];
         const vias = {
           plane_vias: {
             each_pad: 1,
             ...(asked.length ? { asked_for: asked } : {}),
             ...(bulk.length ? { bulk_caps: bulk } : {}),
+            ...(power.length ? { power_pads: power } : {}),
             per_via_a: Math.round(perVia * 10) / 10,
             ...(n.attrs.maxCurrent ? { for_max_current: viasForCurrent(n.attrs.maxCurrent, rules.viaDrill) } : {}),
-            note: 'Each pad drops onto its plane with one via of the router\'s. On the pads the current flows through (trace the path: where it comes in, the regulator or switch, the inductor, the bulk and output caps, where it goes out, and the ground return of each), place as many as that current needs yourself: add_vias kind drop (ref, pad, at: each via\'s centre, in a row right beside the pad on the side facing away from the part, half a via plus the clearance off its edge; each gets its own short stub to the pad), then look at them (get_board_image region round the pad). Not on pads no current to speak of flows through (a switch, an LED, a pull-up, an IC\'s logic pins).',
+            note: 'Each pad drops onto its plane with one via of the router\'s. On the pads the current flows through (trace the path: where it comes in, the regulator or switch, the inductor, the bulk and output caps, where it goes out, and the ground return of each), place as many as that current needs yourself (bulk_caps and power_pads list the pads on such a path with the count wanted; power_pads is not checked): add_vias kind drop (ref, pad, at: each via\'s centre, in a row right beside the pad on the side facing away from the part, half a via plus the clearance off its edge; each gets its own short stub to the pad), then look at them (get_board_image region round the pad). Not on pads no current to speak of flows through (a switch, an LED, a pull-up, an IC\'s logic pins).',
           },
         };
         // a line at a set impedance: its rule worked out for the board

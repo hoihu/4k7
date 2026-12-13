@@ -348,6 +348,48 @@ export function bulkCaps(d: Design, b: Pick<BoardView, 'parts' | 'rules'>): Map<
   return out;
 }
 
+/** A pad on a high-current path other than a bulk cap's, as get_net plane_vias.power_pads lists it. */
+export interface PowerPad {
+  ref: string;
+  pad: string;
+  /** What the part is: an inductor, a regulator (its power input or output pin), a connector (a supply pin). */
+  kind: 'inductor' | 'regulator' | 'connector';
+  /** The pad's net's max_current (A) and the vias that wants (viasForCurrent at the board's via drill). */
+  amps: number;
+  want: number;
+}
+
+/**
+ * The board's pads that carry a supply's current besides the bulk caps': an inductor's pads, a
+ * regulator's power input and output pins (an IC with a pwr_in and a pwr_out pin on rails that
+ * are not ground), a connector's pins on a power net; each where its own net has a max_current of
+ * 1 A or more. Only listed (get_net), not checked. See docs/design/layout.md.
+ */
+export function powerPads(d: Design, b: Pick<BoardView, 'parts' | 'rules'>): PowerPad[] {
+  const out: PowerPad[] = [];
+  for (const p of b.parts) {
+    const c = d.components[p.componentId];
+    const card = c && !c.dnp ? cardOf(d, c.part) : undefined;
+    if (!c || !card) continue;
+    const rail = (pin: string) => {
+      const n = c.pins[pin] ? d.nets[c.pins[pin]!] : undefined;
+      return n && !isGroundNet(n) ? n : undefined;
+    };
+    const power = card.pins.filter((x) => (x.type === 'pwr_in' || x.type === 'pwr_out') && rail(x.number));
+    const kind = card.category === 'inductor' ? 'inductor' : card.category === 'connector' ? 'connector' : card.category === 'ic' && power.some((x) => x.type === 'pwr_in') && power.some((x) => x.type === 'pwr_out') ? 'regulator' : undefined;
+    if (!kind) continue;
+    for (const pad of p.pads) {
+      const net = pad.netId ? d.nets[pad.netId] : undefined;
+      const amps = net?.attrs.maxCurrent ?? 0;
+      if (!net || amps < 1) continue;
+      if (kind === 'connector' && !isPowerNet(net)) continue;
+      if (kind === 'regulator' && !power.some((x) => padPins(pad).includes(x.number))) continue;
+      out.push({ ref: p.refdes, pad: pad.number, kind, amps, want: viasForCurrent(amps, b.rules.viaDrill) });
+    }
+  }
+  return out;
+}
+
 export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; route?: boolean; onProgress?: (p: RouteProgress) => void; onBest?: (c: StoredCopper) => void } = {}): BoardView {
   if (!b.parts.length || (b.routing !== 'done' && !opts.route)) return b;
   const { powerNets, planes, netWidths, trunks, key, basis, holeCopper } = routeSetup(d, b);
