@@ -105,14 +105,16 @@ export function geometryFindings(w: ManifoldToplevel, lib: BoardLib, facts: Encl
     }
   }
 
-  // the board rests on something under each hole (or anywhere under it when it has none)
-  if (facts.holes.length) {
-    const loose = facts.holes.filter((h) => !meets(all.intersect(Manifold.cylinder(0.25, h.d / 2 + 1.5, h.d / 2 + 1.5, 24).translate([h.x, h.y, -0.25]))));
+  // the board rests on something under each mounting hole (or anywhere under it when it has none);
+  // a hole under a part's body is that part's (a connector's locating peg), not one the board is held by
+  const mounting = facts.holes.filter((h) => !h.part);
+  if (mounting.length) {
+    const loose = mounting.filter((h) => !meets(all.intersect(Manifold.cylinder(0.25, h.d / 2 + 1.5, h.d / 2 + 1.5, 24).translate([h.x, h.y, -0.25]))));
     if (loose.length) {
       findings.push({
         code: 'ENC.LOOSE',
-        severity: loose.length === facts.holes.length ? 'error' : 'warning',
-        message: `The board rests on ${facts.holes.length - loose.length} of ${facts.holes.length} mounting holes: nothing reaches the underside (z = 0) under ${loose.map((h) => h.id).join(', ')}. A post under each (hole_posts) holds it.`,
+        severity: loose.length === mounting.length ? 'error' : 'warning',
+        message: `The board rests on ${mounting.length - loose.length} of ${mounting.length} mounting holes: nothing reaches the underside (z = 0) under ${loose.map((h) => h.id).join(', ')}. A post under each (hole_posts) holds it.`,
       });
     }
   } else if (!meets(all.intersect(lib.pcb_shape().extrude(0.25).translate([0, 0, -0.25])))) {

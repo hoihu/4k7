@@ -95,6 +95,44 @@ describe('rendering a script', () => {
     expect(bare.findings.find((x) => x.code === 'ENC.LOOSE')!.message).toContain('Nothing holds the board from below');
   });
 
+  it('leaves a connector\'s locating pegs out of the holes the board rests on (#468)', async () => {
+    // J1 pinned where it is, and two unplated peg holes under its body (as add_hole puts a USB-C receptacle's pegs)
+    const k = kernel();
+    const at = k.boardPlacement().parts.find((p) => p.refdes === 'J1')!;
+    expect(k.transact({ summary: 'pin J1', ops: [{ op: 'place', ref: 'J1', x_mm: at.x, y_mm: at.y, rot: at.rot, lock: true }] }).status).toBe('ok');
+    const j = k.boardPlacement().parts.find((p) => p.refdes === 'J1')!;
+    const r = k.transact({
+      summary: 'pegs',
+      ops: [
+        { op: 'add_hole', diameter_mm: 0.6, x_mm: j.body.x + 0.4, y_mm: j.body.y + 0.4 },
+        { op: 'add_hole', diameter_mm: 0.6, x_mm: j.body.x + j.body.w - 0.4, y_mm: j.body.y + j.body.h - 0.4 },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    const pegged = k.boardPlacement();
+    const holes = enclosureFacts(pegged).holes;
+    expect(holes.filter((h) => h.part).map((h) => [h.id, h.part])).toEqual([['MH5', 'J1'], ['MH6', 'J1']]);
+    expect(holes.filter((h) => !h.part).map((h) => h.id)).toEqual(['MH1', 'MH2', 'MH3', 'MH4']);
+    // posts under the four mounting holes hold the board: nothing about the pegs
+    const four = await render(pegged, script({ posts: "union(['MH1', 'MH2', 'MH3', 'MH4'].map((id) => translate([hole_info(id).x, hole_info(id).y, -standoff], cylinder(standoff, 3))))" }), BRIEF);
+    expect(four.findings.filter((f) => f.code === 'ENC.LOOSE')).toEqual([]);
+    const good = await render(pegged, script(), BRIEF);
+    expect(good.findings.filter((f) => f.code === 'ENC.LOOSE')).toEqual([]);
+    // and no post goes under a peg: the base is the same as without them
+    const plain = await render({ ...pegged, parts: pegged.parts.filter((p) => p.refdes !== 'MH5' && p.refdes !== 'MH6') }, script(), BRIEF);
+    expect(good.pieces[0]!.tris.length).toBe(plain.pieces[0]!.tris.length);
+    // only the pegs and no mounting holes: a tray under the board holds it
+    const onlyPegs = { ...pegged, parts: pegged.parts.filter((p) => !['MH1', 'MH2', 'MH3', 'MH4'].includes(p.refdes)) };
+    const tray = await render(onlyPegs, 'const pieces = [\'tray\'];\nfunction tray() { return translate([0, 0, -8], cube([pcb_size[0], pcb_size[1], 8])); }');
+    expect(tray.findings.filter((f) => f.code === 'ENC.LOOSE')).toEqual([]);
+    // a real mounting hole with nothing under it is still found
+    const some = await render(pegged, script({ posts: 'difference(hole_posts(-standoff), translate([hole_info(\'MH1\').x - 4, hole_info(\'MH1\').y - 4, -standoff - 1], cube([8, 8, standoff + 2])))' }), BRIEF);
+    const f = some.findings.find((x) => x.code === 'ENC.LOOSE')!;
+    expect(f.severity).toBe('warning');
+    expect(f.message).toContain('rests on 3 of 4 mounting holes');
+    expect(f.message).toContain('under MH1.');
+  });
+
   it('finds pieces that overlap, a box over the limit, and a wall nearly on a part', async () => {
     const overlap = await render(board, script({ lid: 'split_z - 1' }), BRIEF);
     expect(codes(overlap)).toEqual(['ENC.PIECES_OVERLAP']);
