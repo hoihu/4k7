@@ -848,6 +848,14 @@ each new track with a piece shorter than its width is straightened where clear, 
 adds no piece off 45° and leaves its pad-anchored ends at the pad centres. With a GND plane on B.Cu
 the buck's U1.7 drop had its via at 17.6, 10.3 (the pin at y 10.27, a 0.08 mm piece) and C2.2's a
 0.1 mm piece below a 45° one; both now run in one piece.
+Then it takes out a layer hop it did not need (`dropHops` in copperops.ts, issue #456): where a new
+track on one layer ends on a new via, a piece of 10 mm or less on another layer runs from it to a
+second new via, and a new track goes on from there on the first layer (each via met by just those two
+tracks, at its centre, on no pad), the piece is laid on the first layer instead and both vias go, if
+it keeps clear there of other nets' copper, the edge and the keep-outs. Never a placed or thermal
+via, a plane net's (its vias are drops), a net with an impedance rule, or copper the agent drew,
+laid or locked. The effect says so (`1 layer hop laid on F.Cu instead (2 vias fewer)`). A CC1 laid
+F.Cu → via → 2.5 mm B.Cu → via → F.Cu, crossing nothing on F.Cu, now stays on F.Cu.
 
 **Nets that look bad, named** (`laidNetsText` in copperops.ts, issue #405). The effect ends with the
 nets the helper laid now (not those with a plane, whose vias are drops) that have 2 or more vias laid
