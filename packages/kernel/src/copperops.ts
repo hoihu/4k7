@@ -23,6 +23,7 @@ import { firstClash, nearBox, type Existing } from './copperclear.ts';
 import { trackInKeepout } from './keepgeo.ts';
 import { keepoutDrc, rejectTrackInKeepout, rejectViaInKeepout } from './keepout.ts';
 import { route, type RouteProgress, type RouteResult } from './router.ts';
+import { lanePlan, laneRoute, laneText } from './lanes.ts';
 import { impedanceDrc, ruleWidth } from './lines.ts';
 
 /** How long the route helper may search, ms (the user would rather wait than get less). */
@@ -1205,6 +1206,13 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     what = op.nets ? only.nets.map((n) => netName(d, n)).join(', ') : 'every open connection';
   }
   let scoped = blockNets ?? only.nets ?? [only.pairs![0]![0].netId!];
+  // together: the nets as parallel lanes (lanes.ts; docs/design/layout.md §9)
+  let lanes: ReturnType<typeof lanePlan> | null = null;
+  if (op.together) {
+    if (!op.nets || op.nets.length < 2 || op.from || op.block || area) reject({ code: 'INVALID_OP', message: 'together routes a group of nets as lanes: give nets (two or more), without from, to, block, rect or parts.' });
+    lanes = lanePlan(board, scoped);
+    if (typeof lanes === 'string') reject({ code: 'INVALID_OP', message: `route together: ${lanes}; route them without together.` });
+  }
   const hooks = ctx.helper;
   let res = hooks?.results?.[ctx.index];
   // a fresh run the user stopped changes nothing (its best pass so far is no better than the copper it would take up)
@@ -1309,7 +1317,7 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
     });
     if (hooks?.onProgress) input.onProgress = (p) => hooks.onProgress!(ctx.index, p);
     if (hooks?.onBest) input.onBest = (r) => hooks.onBest!(ctx.index, helperResult(r));
-    res = helperResult(route(input));
+    res = lanes && typeof lanes !== 'string' ? laneRoute(input, lanes, helperResult, hooks?.onBest ? (r) => hooks.onBest!(ctx.index, r) : undefined) : helperResult(route(input));
     hooks?.onDone?.(ctx.index, res);
   }
   const ids: string[] = [];
@@ -1348,12 +1356,13 @@ function routeHelper(d: Design, op: Extract<EditOp, { op: 'route' }>, ctx: OpCon
   // the widths the helper chose for a current (so a wide track is no surprise)
   const wide = [...new Set(res.tracks.map((t) => t.netId))].flatMap((n) => (forCurrent[n] ? [`${netName(d, n)} ${forCurrent[n]} mm wide for its ${d.nets[n]!.attrs.maxCurrent} A`] : []));
   const netText = laidReport(d, board, dc, new Set(ids));
+  const laneWords = lanes && typeof lanes !== 'string' ? laneText(lanes, res, (n) => netName(d, n)) : '';
   return done({
     op: op.op,
     effect:
       `route helper (${what}${op.fresh ? `, fresh${where ? ` ${where}` : ''}: ${takenUp} of its own tracks and vias taken up first` : ''}): ` +
       (loose.length ? `${loose.length} loose piece(s) of its own taken up first (${idList(loose)}); ` : '') +
-      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}${netText}`,
+      `${ids.filter((i) => i.startsWith('t')).length} track(s) and ${ids.filter((i) => i.startsWith('v')).length} via(s) laid as drawn copper${ids.length ? ` (${ids[0]}–${ids.at(-1)})` : ''}${wide.length ? `, ${wide.join(', ')} (narrower only in a neck into a small pad, or where that width found no way)` : ''}${how}${openText}${waitText}${lineText.length ? `; ${lineText.join('; ')}` : ''}${laneWords}${netText}`,
     ids: ['board', ...ids],
   }, open.length);
 }

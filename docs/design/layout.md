@@ -793,6 +793,22 @@ tree (the ratsnest's lines). Worst first (vias, then detour), 8 at most and "and
 `PD_SDA (3 layer changes, detour 1.8×)`; nothing when none. It says what was laid, it changes
 nothing. Router copper is routed by the board view after the op, so its effect has no such list.
 
+**A bus as lanes** (`route nets: [...] together: true`; `lanes.ts`, issue #405). The nets' start part
+is the one with most of them on it (ties: by refdes), the end part the next; a net without a pad on
+both is routed on its own afterwards and named. The nets are ordered by their pins across the line
+from start to end at each part; the pairs the two orders swap are the crossings no one layer avoids,
+and orders that disagree are named (laid in the start's order). The layer is the outer one all their
+pads at both ends are on (top first). They are routed one after another, one router run each, from
+the edge whose net runs shortest (the inside of a turn), held to that layer (as `set_net layer`), each
+seeing the lanes before as drawn copper and following the last one (`RouteInput.lane`): steps on a
+band at the lane pitch (half of both widths plus the clearance, ± one grid step) beside it cost 0.5
+less (`LANE_GAIN`, in the fine search and the coarse way). The tracks are straightened as always, so
+the bias decides which side of something in the way a lane takes (the bus stays together), not its
+exact spacing. A net that finds no way so is routed on its own after the lanes; if that leaves a
+connection open, the whole group is routed as usual instead and the effect says so. The effect: `4
+nets as lanes on F.Cu from RN1 to RN2 (B0, B1, B2, B3), 0 crossings, vias 0/0/0/0`. Differential
+pairs are not planned here (see `draw_pair` and the impedance rules).
+
 **Checked at once.** What `draw_track`, `draw_pair`, `draw_via`, `edit_copper` and `tune_length` laid, and what a move dragged
 along, is checked when the transaction is applied (`annotateChecks`: the copper DRC, edge, fab
 limits and the soft checks, focused on those ids, on the placement as it is; pours fill round the

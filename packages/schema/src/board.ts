@@ -241,6 +241,8 @@ export interface RouteHelperResult {
   stopped?: boolean;
   /** The lines at a set impedance routed first, and whether a pair kept together. */
   lines?: RoutedLine[];
+  /** route together: nets of the group that could not follow as a lane, routed on their own (ids). */
+  fellBack?: string[];
 }
 
 /**
