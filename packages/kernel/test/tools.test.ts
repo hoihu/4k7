@@ -37,4 +37,19 @@ describe('tool schemas', () => {
     expect(q.required).toEqual(['op']);
     expect(Object.keys(q.properties).sort()).toEqual(['at', 'block', 'board', 'brief', 'candidates', 'category', 'cell_mm', 'code', 'constraint', 'drc', 'explore', 'format', 'id', 'include_ok', 'layer', 'limit', 'lines', 'max', 'net', 'nets', 'offset', 'op', 'pad', 'pads', 'part', 'parts', 'project', 'r_mm', 'radius_mm', 'rect', 'ref', 'rot', 'route', 'severity', 'side', 'since', 'text', 'texts', 'topic', 'value', 'worst', 'x_mm', 'y_mm']);
   });
+
+  it('says get_part takes the part id in id (issue 453)', () => {
+    const t = agentTools('app').find((x) => x.name === 'design_query')!;
+    const q = t.input_schema as { properties: Record<string, { description?: string; type?: string }> };
+    expect(q.properties.id?.description).toMatch(/get_part: the part id/);
+    expect(t.description).toMatch(/get_part \([^)]*\bid\b/);
+  });
+
+  it("keeps get_enclosure's enum on part, and ref and text as they were", () => {
+    const t = agentTools('app').find((x) => x.name === 'design_query')!;
+    const q = t.input_schema as { properties: Record<string, { type?: string; enum?: string[]; minLength?: number; description?: string }> };
+    expect(q.properties.part?.enum).toEqual(['brief', 'script', 'board_api', 'last_render']);
+    expect(q.properties.ref).toMatchObject({ type: 'string', minLength: 1, description: expect.stringMatching(/^Component reference: refdes/) });
+    expect(q.properties.text).toMatchObject({ type: 'string', description: expect.stringMatching(/^Substring of refdes/) });
+  });
 });
