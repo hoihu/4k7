@@ -134,7 +134,9 @@ For each block:
    `vias`. Inside a block a connection between two parts side by side should have a detour near 1
    and no via. For each net that is longer than it should be, or went through a via, ask what a
    person would do, and do it:
-   - turn the part round (a two-pin part by 180°, so the pad that connects faces its partner);
+   - turn the part round (a two-pin part by 180°, so the pad that connects faces its partner;
+     each part's `orientation.facing` in `get_block` says `faces: false` where it does not, and
+     `orientation.mark` which side a diode's cathode or an IC's pin 1 is on);
    - put it on the other side of the pin, or swap it with its neighbour;
    - move it half a millimetre so a track passes;
    - move a part of another net out of the way.

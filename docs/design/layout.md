@@ -1616,6 +1616,11 @@ hand", "the way a person would").
   away from U6.8, 2.1 mm; rot 0 turns it toward the pin" (`padFacing`, `boardops.ts`; the turn of 0/90/
   180/270 that brings the pad nearest, named only if it differs). Both pads on such nets, or neither:
   nothing. The part stays where it was put; only `place` says it, in both copper modes, on any board.
+- **Orientation facts** (issue #414): `get_component` (a placed part) and `get_block` (each placed part)
+  give `orientation`: `facing`, per signal pad of a two-pin part with a pin of its net within 15 mm, that
+  pin, `faces` (as `place` judges it above) and `angle_deg` between the centre→pad and centre→pin
+  directions; `mark`, for a part with a polarity (`polarityOf`, as the silkscreen mark), its pad and
+  the board direction of that pad from the centre (N/NE/E/… with y down). Left out when neither applies (`orientationOf`, `boardops.ts`).
 - **`park`** (drawn copper, added after the trial below on the user's word: a new layout starts with
   the parts off the board, where they are in nobody's way): every part that is not locked, or the parts
   named (`refs`), goes into rows below the outline, a block's parts together. Their placement choices
