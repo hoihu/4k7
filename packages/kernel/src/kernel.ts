@@ -53,6 +53,9 @@ import {
   type SpecItem,
   type SpecVerifier,
   type FocusHint,
+  type Track,
+  type Via,
+  padHasPin,
 } from '@4k7/schema';
 import { packageChoice, packageOf, packageOptions, searchParts } from '@4k7/parts';
 import { applyOp } from './apply.ts';
@@ -87,6 +90,7 @@ import { schematicChecks } from './schcheck.ts';
 import { tryPlacements } from './trial.ts';
 import { blockView } from './blocklayout.ts';
 import { suggestMoves } from './suggest.ts';
+import { neighbourhood, type Centre } from './neighbourhood.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
@@ -760,7 +764,7 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
     const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles';
     if (onBoard) {
@@ -1075,6 +1079,48 @@ export class Kernel {
             .filter((t) => (!nets || nets.has(t.netId)) && t.pts.some((v, i) => i % 2 === 0 && inRect(v, t.pts[i + 1]!)))
             .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
           vias: b.drawn.vias.filter((v) => (!nets || nets.has(v.netId)) && inRect(v.x, v.y)).map((v) => ({ id: v.id, net: name(v.netId), at: [v.x, v.y], drill: v.drill, size: v.pad, ...(v.fill ? { fill: v.fill } : {}), ...(v.by ? { by: v.by } : {}) })),
+        };
+      }
+      case 'get_neighbourhood': {
+        // the centre: a pad, a track or via by id, or a point (docs/design/ops-api.md)
+        const b = this.board({}, bid);
+        const name = (id: string) => d.nets[id]?.name ?? id;
+        const ids = b.drawn ? null : routerCopperIds(d, placedOf(d), b);
+        const copper = b.drawn
+          ? { tracks: b.drawn.tracks.map((t) => [t, t.id] as [Track, string]), vias: b.drawn.vias.map((v) => [v, v.id] as [Via, string | undefined]) }
+          : { tracks: ids!.tracks, vias: b.vias.map((v) => [v, new Map(ids!.vias).get(v)] as [Via, string | undefined]) };
+        let centre: Centre;
+        let at: Record<string, unknown>;
+        if (q.ref !== undefined) {
+          const [head, tail] = q.ref.includes('.') && q.pad === undefined ? [q.ref.slice(0, q.ref.indexOf('.')), q.ref.slice(q.ref.indexOf('.') + 1)] : [q.ref, q.pad];
+          const c = findComponent(d, head);
+          if (!c) return queryError(`No component ${head}`, 'REF_UNKNOWN', closest(head, Object.values(d.components).map((x) => x.refdes)));
+          const part = b.parts.find((p) => p.componentId === c.id);
+          if (!part) return queryError(`${c.refdes} is not on the board (no footprint)`, 'REF_UNKNOWN', []);
+          if (tail === undefined) return queryError(`Say which pad of ${c.refdes} with pad`, 'PIN_UNKNOWN', part.pads.map((p) => p.number));
+          const pad = part.pads.find((p) => padHasPin(p, tail)) ?? part.pads.find((p) => padHasPin(p, cardOf(d, c.part)?.pins.find((x) => x.name.toUpperCase() === tail.toUpperCase())?.number ?? ''));
+          if (!pad) return queryError(`${c.refdes} has no pad ${tail}`, 'PIN_UNKNOWN', closest(tail, part.pads.map((p) => p.number)));
+          centre = { kind: 'pad', part: part.refdes, pad };
+          at = { pad: `${part.refdes}.${pad.number}`, ...(pad.netId ? { net: name(pad.netId) } : {}), at: [pad.x, pad.y] };
+        } else if (q.id !== undefined) {
+          const t = copper.tracks.find(([, id]) => id === q.id);
+          const v = copper.vias.find(([, id]) => id === q.id);
+          if (t) centre = { kind: 'track', id: q.id, track: t[0] };
+          else if (v) centre = { kind: 'via', id: q.id, via: v[0] };
+          else return queryError(`No track or via ${q.id}`, 'REF_UNKNOWN', closest(q.id, [...copper.tracks.map(([, id]) => id), ...copper.vias.flatMap(([, id]) => (id ? [id] : []))]));
+          at = t ? { track: q.id, net: name(t[0].netId), layer: t[0].layer } : { via: q.id, net: name(v![0].netId), at: [v![0].x, v![0].y] };
+        } else if (q.x_mm !== undefined && q.y_mm !== undefined) {
+          centre = { kind: 'point', x: q.x_mm, y: q.y_mm };
+          at = { at: [q.x_mm, q.y_mm] };
+        } else return { error: 'get_neighbourhood needs a centre: ref and pad, id (a track or via), or x_mm and y_mm.' };
+        const r = q.r_mm ?? 3;
+        return {
+          ...(multiBoard(all) ? { board: boardList(all).find((x) => x.id === bid)?.name } : {}),
+          centre: at,
+          r_mm: r,
+          ...(q.layer ? { layer: q.layer } : {}),
+          ...(b.routing === 'done' ? {} : { copper: 'the router\'s copper is not routed for this placement: route first (pads, courtyards and keep-outs are listed)' }),
+          ...neighbourhood(b, copper, centre, r, q.layer, name),
         };
       }
       case 'get_board':
