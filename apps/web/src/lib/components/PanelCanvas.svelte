@@ -215,6 +215,7 @@
         {#each board.tracks.filter((t) => (t.layer === 'F.Cu') === top) as t, i (i)}
           {@const pc = trackPieces(t)}
           {#each [pc.round, ...pc.butt] as pts, j (j)}{#if pts.length >= 4}<path class="trk {top ? 'f' : 'b'}" d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} />{/if}{/each}
+          {#each pc.poly as c, j (j)}<path class="trk taper {top ? 'f' : 'b'}" d={polyPath(c)} />{/each}
         {/each}
       {/each}
       {#each board.parts as p (p.componentId)}
@@ -272,6 +273,9 @@
   .trk { fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: 0.75; }
   .trk.f { stroke: #c9463d; }
   .trk.b { stroke: #3f7fd6; opacity: 0.5; }
+  .trk.taper { stroke: none; }
+  .trk.taper.f { fill: #c9463d; }
+  .trk.taper.b { fill: #3f7fd6; }
   .pad { fill: #c98a3c; }
   .via { fill: #b9bec7; }
   .hole { fill: #0b0f14; }

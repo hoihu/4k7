@@ -160,6 +160,16 @@ pours last). What changed:
   is. Not yet: the router's own necks (`routetracks.ts`), the route helper, tapers, copper
   polygons (rectangles: `draw_rect`); a pour's cut round a track still takes a square end as the round one (more copper, so
   never a gap missed).
+- **Tapers at a width change** (issue #381). `Track.taper` (`{ end, mm, to }` per end) narrows a
+  track over its last `mm` along its end piece from its width to `to`: `trackPieces` gives the
+  trapezoid as a convex polygon (`poly`) and the track itself ends square where it begins; the
+  view, the Gerbers (a region), KiCad (a filled `gr_poly` on the net, KiCad's tracks having one
+  width), `copperDrc`, `edgeDrc` and the fab checks take that polygon. `draw_track taper_mm` and
+  `edit_copper taper_mm` (`taperSteps`, geom.ts) set it on the widest track ending at a joint of
+  their tracks' net and layer, narrowing to the next widest there; `edit_copper taper_mm 0` takes
+  it away, a new width drops a taper it no longer narrows by. No default length: the agent gives it.
+  Not yet: the 3D view (draws the track square-ended without the trapezoid), the current and glow
+  overlays, the pour cut (takes the full width, more copper cut, never a gap missed).
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
   over the pad toward the next pin and the body. Now `draw_track` (`padEntry`, copperops.ts), where

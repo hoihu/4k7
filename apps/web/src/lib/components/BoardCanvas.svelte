@@ -466,6 +466,7 @@
             {#each [pc.round, ...pc.butt] as pts, j (j)}
               {#if pts.length >= 4}<path d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />{/if}
             {/each}
+            {#each pc.poly as c, j (j)}<path class="taper" d={polyPath(c)} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm, tapered · {layer}" class:hot={lit.has(t.netId)} />{/each}
           {/each}
         </g>
       {/if}
@@ -711,6 +712,13 @@
   .bcu > path { stroke: #3f7fd6; }
   .in1 > path { stroke: #c9a13d; }
   .in2 > path { stroke: #8e5cd6; }
+  /* a track's tapered end (Track.taper): a filled trapezoid in its layer's colour */
+  .layer > path.taper { stroke: none; }
+  .fcu > path.taper { fill: #c9463d; }
+  .bcu > path.taper { fill: #3f7fd6; }
+  .in1 > path.taper { fill: #c9a13d; }
+  .in2 > path.taper { fill: #8e5cd6; }
+  .layer > path.taper.hot { fill: #fff27a; stroke: none; }
   .layer.dim > path:not(.zone) { opacity: 0.7; }
   .layer > path.hot { stroke: #fff27a; }
   /* the selected net: a glow under its tracks and vias, a ring round its pads */

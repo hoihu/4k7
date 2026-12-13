@@ -85,16 +85,15 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
   for (const t of b.tracks) {
     const r = t.width / 2;
     const own = (ownPads.get(t.netId) ?? []).filter((pad) => (pad.drill || pad.layers.includes(t.layer)) && pad.w >= t.width - 1e-6 && pad.h >= t.width - 1e-6);
-    const { round, butt } = trackPieces(t);
+    const { round, butt, poly } = trackPieces(t);
     for (let i = 0; i + 3 < round.length; i += 2) {
       const [x0, y0, x1, y1] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
       for (const [ax, ay, bx, by] of offPads(x0, y0, x1, y1, r, own)) {
         items.push({ net: t.netId, layer: t.layer, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...(idOf(t) ? { id: idOf(t) } : {}), track: true });
       }
     }
-    // a square end (Track.caps) as the four-cornered piece it is, unless it lies wholly on a pad of its net
-    for (const sq of butt) {
-      const pts = buttCorners(sq, t.width);
+    // a square end (Track.caps) as the four-cornered piece it is, a taper (Track.taper) as its trapezoid, unless it lies wholly on a pad of its net
+    for (const pts of [...butt.map((sq) => buttCorners(sq, t.width)), ...poly]) {
       const xs = pts.filter((_, i) => i % 2 === 0);
       const ys = pts.filter((_, i) => i % 2 === 1);
       const bb: CopperItem['bb'] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -436,10 +435,9 @@ export function edgeDrc(b: BoardView, straight = false, focus?: Set<string>): Di
       for (let k = 0; k <= n; k++) report(what, ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n, r, idOf(t));
     };
     // a square end (Track.caps) as the square it is: its outline, not a round end past the point
-    const { round, butt } = trackPieces(t);
+    const { round, butt, poly } = trackPieces(t);
     for (let i = 0; i + 3 < round.length; i += 2) along(round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!, t.width / 2);
-    for (const sq of butt) {
-      const c = buttCorners(sq, t.width);
+    for (const c of [...butt.map((sq) => buttCorners(sq, t.width)), ...poly]) {
       for (let i = 0; i < c.length; i += 2) along(c[i]!, c[i + 1]!, c[(i + 2) % c.length]!, c[(i + 3) % c.length]!, 0);
     }
   }
