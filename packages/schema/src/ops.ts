@@ -1005,8 +1005,9 @@ export const EditCopperOp = z.object({
   drill_mm: z.number().positive().optional().describe('Vias: the new drill'),
   size_mm: z.number().positive().optional().describe('Vias: the new pad diameter'),
   align_to_pad: z.boolean().optional().describe('Vias: put each drop via (a via with a track to a pad of its net) on that pad\'s axis, where it lies within its own radius of it: the via moves across onto the axis, the drop to it runs straight, the other tracks\' ends on it go along. A via that would come too near other copper or the edge stays where it is; the effect names it and what is in the way'),
+  straighten: z.boolean().optional().describe('Tracks (and the tracks on the vias named): take out jogs (pieces shorter than the track\'s width; an end on a pad may slide within the pad onto the line of the next piece) and draw each diagonal/straight/diagonal staircase as one straight and one diagonal piece, where the result stays clear of other copper, the edge and the keep-outs and still meets all it met. Ends on vias never move. The effect says how many tracks changed and how many pieces went, and names a track it could not straighten with what is in the way'),
   fill: z.enum(['filled-capped', 'open']).optional().describe('Vias: filled-capped fills and caps them (epoxy, POFV: a via in a pad then does not wick the solder; JLCPCB charges extra on 4 layers), open takes that away. Only when the user asks'),
-}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, square or round ends, via size and fill, drop vias onto their pads\' axes), keeping their ids, many at once, instead of erasing and drawing again. Checked at once like draw_track.');
+}).describe('Drawn copper: change tracks and vias in place (shift, new corners, width, layer, square or round ends, via size and fill, drop vias onto their pads\' axes, jogs and staircases straightened), keeping their ids, many at once, instead of erasing and drawing again. Checked at once like draw_track.');
 
 export const TuneLengthOp = z.object({
   op: z.literal('tune_length'),

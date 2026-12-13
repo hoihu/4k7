@@ -789,7 +789,7 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   // (with move, bend bends what the move stretches, the tracks at a moved via too)
   const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined || op.cap !== undefined;
   const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined || !!op.align_to_pad;
-  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, cap, drill_mm, size_mm, fill or align_to_pad.' });
+  if (!op.move && !forTracks && !forVias && !op.straighten) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, cap, drill_mm, size_mm, fill, align_to_pad or straighten.' });
   if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm, layer and cap change tracks; ids names only vias.' });
   if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm, fill and align_to_pad change vias; ids names only tracks.' });
   // (via [] takes many tracks: each straight from end to end; issue #413)
@@ -889,13 +889,34 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
     else did.push('vias on their pads\' axes already');
     along.push(...r.along.filter((id) => !ids.includes(id)));
   }
+  const straightened: string[] = [];
+  if (op.straighten) {
+    // the tracks named and those with an end on a via named
+    const ends = (t: DrawnTrack) => vias.some((v) => v.netId === t.netId && [0, t.pts.length / 2 - 1].some((i) => onVia(v, t.pts[2 * i]!, t.pts[2 * i + 1]!)));
+    const these = dc.tracks.filter((t) => tracks.includes(t) || ends(t));
+    if (!these.length) reject({ code: 'INVALID_OP', message: 'straighten changes tracks; ids names no track and no via with a track on it.' });
+    const all: Existing = { parts: board.parts, tracks: board.tracks.map((t) => dc.tracks.find((x) => x.id === idOf(t)) ?? t), vias: board.vias.map((v) => dc.vias.find((x) => x.id === idOf(v)) ?? v) };
+    const [stays, was] = [[] as string[], these.reduce((s, t) => s + t.pts.length / 2 - 1, 0)];
+    for (const t of these) {
+      const clear = clearOf(board, all, t);
+      const r = straighten(board, t, clear);
+      const changed = r.pts !== t.pts;
+      if (changed) {
+        t.pts = r.pts;
+        straightened.push(t.id);
+      }
+      if (r.why) stays.push(`${t.id} ${changed ? 'keeps a jog or staircase' : 'stays'}: ${r.why}`);
+    }
+    const fewer = was - these.reduce((s, t) => s + t.pts.length / 2 - 1, 0);
+    did.push(`straightened ${straightened.length} of ${these.length} track(s)${straightened.length ? ` (${straightened.join(', ')}), ${fewer} piece(s) fewer` : ''}${stays.length ? `; ${stays.join('; ')}` : ''}`);
+  }
   const met = dc.tracks.find((t) => simplify(t.pts).length < 4);
   if (met) reject({ code: 'INVALID_OP', message: `${met.id} would start and end at the same point.` });
   // (edited, it is yours: route fresh leaves it alone)
-  for (const x of [...tracks, ...vias]) delete x.by;
+  for (const x of [...tracks, ...vias, ...dc.tracks.filter((t) => straightened.includes(t.id))]) delete x.by;
   d.board = b;
   const extra = [...new Set(along)];
-  return { op: op.op, effect: `edited ${ids.join(', ')}: ${did.join(', ')}${extra.length ? `; ${extra.join(', ')} went along at the moved via${vias.length > 1 ? 's' : ''}` : ''}`, ids: ['board', ...ids, ...extra] };
+  return { op: op.op, effect: `edited ${ids.join(', ')}: ${did.join(', ')}${extra.length ? `; ${extra.join(', ')} went along at the moved via${vias.length > 1 ? 's' : ''}` : ''}`, ids: [...new Set(['board', ...ids, ...extra, ...straightened])] };
 }
 
 /**
@@ -1380,60 +1401,135 @@ function laidReport(d: Design, board: BoardView, dc: DrawnCopper, laid: Set<stri
 }
 
 /**
- * The helper's tracks with their jogs merged (DRAW.JOG, docs/design/layout.md): where a run of pieces
- * with one shorter than the width (as jogLength) lies along a single straight or 45° piece, every
- * corner of it within half the width of that piece, the run becomes that piece. Its two ends never
- * move (a pad centre, a via), and a merge is kept only where the copper stays clear of other nets'
- * copper, the edge and the keep-outs, and still meets every piece of its net the old one met.
+ * Whether a track drawn through `pts` instead of `t`'s points stays as clear as the rules ask
+ * (DRAW.JOG merges, edit_copper straighten; docs/design/layout.md): of other nets' copper, the edge
+ * and the keep-outs, still meeting every piece of its net the old one met. What is in the way, or
+ * null where it is clear. `all`: the board's copper, `t` among it.
  */
-function withoutJogs(board: BoardView, res: RouteHelperResult): RouteHelperResult['tracks'] {
+function clearOf(board: BoardView, all: Existing, t: Track): (pts: number[]) => string | null {
   const geo = { outline: board.outline, cornerRadius: board.cornerRadius, shape: board.shape, cutouts: board.cutouts, layers: board.layers, rules: board.rules };
+  const near = nearBox(all, [Math.min(...t.pts.filter((_, i) => i % 2 === 0)), Math.min(...t.pts.filter((_, i) => i % 2)), Math.max(...t.pts.filter((_, i) => i % 2 === 0)), Math.max(...t.pts.filter((_, i) => i % 2))], t.width + board.rules.clearance + 2);
+  // what of its net it meets: other tracks' ends, vias, pads (each must still be met)
+  const touches = (pts: number[]) => {
+    const segs = segmentsOf(pts);
+    const d = (x: number, y: number) => Math.min(...segs.map(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y)));
+    return [
+      ...near.tracks.filter((o) => o !== t && o.netId === t.netId && o.layer === t.layer).flatMap((o) => [[o.pts[0]!, o.pts[1]!, o.width], [o.pts.at(-2)!, o.pts.at(-1)!, o.width]] as const).map(([x, y, w]) => d(x, y) <= (w + t.width) / 2 + HANG_EPS),
+      ...near.vias.filter((v) => v.netId === t.netId).map((v) => d(v.x, v.y) <= (v.pad + t.width) / 2 + HANG_EPS),
+      ...near.parts.flatMap((p) => p.pads).filter((q) => q.netId === t.netId && (q.drill || q.layers.includes(t.layer))).map((q) => segs.some(([ax, ay, bx, by]) => padSegDist(q, ax, ay, bx, by) <= t.width / 2 + HANG_EPS)),
+    ];
+  };
+  const met = touches(t.pts);
+  return (pts) => {
+    const clash = firstClash(geo, near, t.netId, { tracks: [{ layer: t.layer, width: t.width, pts }] }, { skip: (x) => x === t });
+    if (clash) return `too near ${clash.what}`;
+    const k = trackInKeepout(board.keepouts, board.parts, t.layer, pts, t.width);
+    if (k) return `in a keep-out at ${r3(k.x)}, ${r3(k.y)}`;
+    return touches(pts).every((m, i) => m || !met[i]) ? null : 'it would no longer meet the copper of its net it meets now';
+  };
+}
+
+/**
+ * A track's jogs merged: where a run of pieces with one shorter than the width (as jogLength) lies
+ * along a single straight or 45° piece, every corner of it within half the width of that piece, the
+ * run becomes that piece where `clear` lets it. Its two ends never move.
+ */
+function mergeJogs(pts: number[], width: number, clear: (pts: number[]) => string | null): number[] {
+  const at = (i: number) => [pts[2 * i]!, pts[2 * i + 1]!] as const;
+  for (let merged = true; merged; ) {
+    merged = false;
+    const n = pts.length / 2;
+    search: for (let a = 0; a < n - 2; a++) {
+      for (let b = n - 1; b >= a + 2; b--) {
+        const [[ax, ay], [bx, by]] = [at(a), at(b)];
+        const len = Math.hypot(bx - ax, by - ay);
+        const deg = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+        if (Math.abs(deg / 45 - Math.round(deg / 45)) * 45 > 0.5 || (len < jogLength(width) && (a > 0 || b < n - 1))) continue;
+        let short = false;
+        let off = false;
+        for (let i = a; i < b; i++) if (Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1]) < jogLength(width) - HANG_EPS) short = true;
+        for (let i = a + 1; i < b; i++) if (segDist(ax, ay, bx, by)(...at(i)) > width / 2) off = true;
+        if (!short || off) continue;
+        const next = [...pts.slice(0, 2 * a + 2), ...pts.slice(2 * b)];
+        if (clear(next)) continue;
+        pts = next;
+        merged = true;
+        break search;
+      }
+    }
+  }
+  return pts;
+}
+
+/** The helper's tracks with their jogs merged (mergeJogs; DRAW.JOG, docs/design/layout.md). */
+function withoutJogs(board: BoardView, res: RouteHelperResult): RouteHelperResult['tracks'] {
   const all: Existing = { parts: board.parts, tracks: [...board.tracks, ...res.tracks], vias: [...board.vias, ...res.vias] };
   return res.tracks.map((t) => {
     if (!jogOf(t.pts, t.width)) return t;
-    const near = nearBox(all, [Math.min(...t.pts.filter((_, i) => i % 2 === 0)), Math.min(...t.pts.filter((_, i) => i % 2)), Math.max(...t.pts.filter((_, i) => i % 2 === 0)), Math.max(...t.pts.filter((_, i) => i % 2))], t.width + board.rules.clearance + 2);
-    // what of its net it meets: other tracks' ends, vias, pads (each must still be met)
-    const touches = (pts: number[]) => {
-      const segs = segmentsOf(pts);
-      const d = (x: number, y: number) => Math.min(...segs.map(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y)));
-      return [
-        ...near.tracks.filter((o) => o !== t && o.netId === t.netId && o.layer === t.layer).flatMap((o) => [[o.pts[0]!, o.pts[1]!, o.width], [o.pts.at(-2)!, o.pts.at(-1)!, o.width]] as const).map(([x, y, w]) => d(x, y) <= (w + t.width) / 2 + HANG_EPS),
-        ...near.vias.filter((v) => v.netId === t.netId).map((v) => d(v.x, v.y) <= (v.pad + t.width) / 2 + HANG_EPS),
-        ...near.parts.flatMap((p) => p.pads).filter((q) => q.netId === t.netId && (q.drill || q.layers.includes(t.layer))).map((q) => segs.some(([ax, ay, bx, by]) => padSegDist(q, ax, ay, bx, by) <= t.width / 2 + HANG_EPS)),
-      ];
-    };
-    const met = touches(t.pts);
-    const clear = (pts: number[]) =>
-      !firstClash(geo, near, t.netId, { tracks: [{ layer: t.layer, width: t.width, pts }] }, { skip: (x) => x === t }) &&
-      !trackInKeepout(board.keepouts, board.parts, t.layer, pts, t.width) &&
-      touches(pts).every((m, i) => m || !met[i]);
-    if (!clear(t.pts)) return t; // (not as the helper keeps the rules: left as it is)
-    let pts = t.pts;
-    const at = (i: number) => [pts[2 * i]!, pts[2 * i + 1]!] as const;
-    for (let merged = true; merged; ) {
-      merged = false;
-      const n = pts.length / 2;
-      search: for (let a = 0; a < n - 2; a++) {
-        for (let b = n - 1; b >= a + 2; b--) {
-          const [[ax, ay], [bx, by]] = [at(a), at(b)];
-          const len = Math.hypot(bx - ax, by - ay);
-          const deg = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
-          if (Math.abs(deg / 45 - Math.round(deg / 45)) * 45 > 0.5 || (len < jogLength(t.width) && (a > 0 || b < n - 1))) continue;
-          let short = false;
-          let off = false;
-          for (let i = a; i < b; i++) if (Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1]) < jogLength(t.width) - HANG_EPS) short = true;
-          for (let i = a + 1; i < b; i++) if (segDist(ax, ay, bx, by)(...at(i)) > t.width / 2) off = true;
-          if (!short || off) continue;
-          const next = [...pts.slice(0, 2 * a + 2), ...pts.slice(2 * b)];
-          if (!clear(next)) continue;
-          pts = next;
-          merged = true;
-          break search;
-        }
-      }
-    }
+    const clear = clearOf(board, all, t);
+    if (clear(t.pts)) return t; // (not as the helper keeps the rules: left as it is)
+    const pts = mergeJogs(t.pts, t.width, clear);
     return pts === t.pts ? t : { ...t, pts };
   });
+}
+
+const diagonal = (dx: number, dy: number) => Math.abs(dx) > 1e-6 && Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-3;
+const axial = (dx: number, dy: number) => (Math.abs(dx) < 1e-3) !== (Math.abs(dy) < 1e-3);
+
+/** Whether a track's points have a diagonal, straight, diagonal run (a staircase): the index of its first point, or -1. */
+function stairAt(pts: number[], from = 0): number {
+  const d = (i: number) => [pts[2 * i + 2]! - pts[2 * i]!, pts[2 * i + 3]! - pts[2 * i + 1]!] as const;
+  for (let i = from; i + 3 < pts.length / 2; i++) if (diagonal(...d(i)) && axial(...d(i + 1)) && diagonal(...d(i + 2))) return i;
+  return -1;
+}
+
+/**
+ * edit_copper straighten (issue #406): a track's sub-width jogs taken out (mergeJogs; an end on a
+ * pad may slide within the pad onto the line of the piece after a short first piece) and each
+ * diagonal/straight/diagonal staircase drawn as one straight and one diagonal piece, where `clear`
+ * lets it. An end on a via never moves. The new points and, where it still has a jog or a
+ * staircase, why.
+ */
+function straighten(board: BoardView, t: DrawnTrack, clear: (pts: number[]) => string | null): { pts: number[]; why?: string } {
+  let pts = t.pts;
+  let why: string | undefined;
+  const take = (next: number[]) => {
+    const no = clear(next);
+    if (no) why = no;
+    else pts = next;
+    return !no;
+  };
+  // an end on a pad with a short piece to the next corner: onto that piece's line, still on the pad
+  for (const end of [0, 1]) {
+    const n = pts.length / 2;
+    if (n < 3) break;
+    const [e, a, b] = end ? [n - 1, n - 2, n - 3] : [0, 1, 2];
+    const p = (i: number) => [pts[2 * i]!, pts[2 * i + 1]!] as const;
+    const [[ex, ey], [ax, ay], [bx, by]] = [p(e), p(a), p(b)];
+    if (Math.hypot(ax - ex, ay - ey) >= jogLength(t.width) - HANG_EPS) continue;
+    const pad = padUnder(board, t, e)?.pad;
+    if (!pad) continue;
+    const [ux, uy] = [bx - ax, by - ay];
+    const k = ((ex - ax) * ux + (ey - ay) * uy) / (ux * ux + uy * uy);
+    const [sx, sy] = [r3(ax + k * ux), r3(ay + k * uy)];
+    if (k >= 1 || padPointDist(pad, sx, sy) > 1e-3) continue;
+    take(end ? [...pts.slice(0, 2 * a), sx, sy] : [sx, sy, ...pts.slice(4)]);
+  }
+  if (jogOf(pts, t.width)) {
+    const merged = mergeJogs(pts, t.width, (q) => {
+      const no = clear(q);
+      if (no) why = no;
+      return no;
+    });
+    pts = merged;
+  }
+  // (each replacement has fewer points, so this ends; a staircase left as it was is passed over)
+  for (let from = 0, i = stairAt(pts); i >= 0; i = stairAt(pts, from)) {
+    const [a, d] = [{ x: pts[2 * i]!, y: pts[2 * i + 1]! }, { x: pts[2 * i + 6]!, y: pts[2 * i + 7]! }];
+    const ok = (['straight_first', 'diagonal_first'] as const).some((bend) => take(simplify([...pts.slice(0, 2 * i), ...polyline([a, d], bend), ...pts.slice(2 * i + 8)])));
+    from = ok ? Math.max(0, i - 2) : i + 1;
+  }
+  return { pts, ...(jogOf(pts, t.width) || stairAt(pts) >= 0 ? { why: why ?? 'no straighter path keeps its ends' } : {}) };
 }
 
 /* --------------------------- copper that follows -------------------------- */
