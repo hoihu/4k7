@@ -991,8 +991,8 @@ export function addPages(d: Design, sd: SheetDrawing, count: number): void {
  * or standing (two-pin parts), turned (the others) or mirrored. An IC or connector takes the small
  * parts drawn at its pins with it, still wired; a two-pin part goes alone. Wires to what stays are
  * cut back; the connections they made show as labels until the agent wires them again.
- * Wires it is put down on go round it (the clean-up). The move is a whole number of grid steps, so
- * the drawing stays on the grid. Returns where the symbol's centre ended up (page coordinates), whether
+ * Wires it is put down on go round it (the clean-up). The move is rounded so that the symbol's pin
+ * ends land on the grid, wherever it stood before. Returns where the symbol's centre ended up (page coordinates), whether
  * its look changed, the sides of its pins if it has few, the symbol that now lies under it, if any, and
  * the nets of the wires it was put down on: those that went round it, and those with no clear way that
  * still run behind it.
@@ -1053,10 +1053,17 @@ export function moveSymbol(d: Design, sheetId: string, comp: Component, unit: st
   const rect = sd.pages[page - 1]!;
   const was = centre(target.bbox);
   const c = centre(now.bbox);
-  // asked to stay where it stood, it does, though its box's middle may have changed with its look
-  const step = (want: number, before: number, middle: number) => (Math.abs(want - before) < GRID / 2 ? 0 : Math.round((want - middle) / GRID) * GRID);
-  const dx = step(rect.x + x, was.x, c.x);
-  const dy = step(rect.y + y, was.y, c.y);
+  // asked to stay where it stood (a turn or flip in place), it does, though its box's middle may
+  // have changed with its look; else the move is rounded so that its pin ends land on the grid, not
+  // by whole grid steps, so a symbol the layout left off the grid comes onto it
+  // (docs/design/schematic-drawing.md §2a)
+  const ends = symbolOf(d, now)?.pins ?? [];
+  const step = (want: number, before: number, middle: number, at: (p: PinView) => number) => {
+    if (Math.abs(want - before) < 1) return 0;
+    return onGrid(want - middle, ends.map(at)) ?? Math.round((want - middle) / GRID) * GRID;
+  };
+  const dx = step(rect.x + x, was.x, c.x, (p) => p.x);
+  const dy = step(rect.y + y, was.y, c.y, (p) => p.y);
   for (const j of moving) moveSymbolBy(sd.symbols[j]!, dx, dy);
   sd.wires.forEach((w, j) => {
     if (carried.wires.has(j)) w.pts = w.pts.map((v, k) => v + (k % 2 ? dy : dx));
@@ -1082,6 +1089,20 @@ export function moveSymbol(d: Design, sheetId: string, comp: Component, unit: st
   const at = centre(moved.bbox);
   const pg = sd.pages[pageAt(sd.pages, at)]!;
   return { x: Math.round(at.x - pg.x), y: Math.round(at.y - pg.y), relooked: !!relook, pins: pinSides(symbolOf(d, moved)!), ...(under ? { under: `${d.components[under.comp]!.refdes}${under.unit ?? ''}` } : {}), round: names(round), behind: names([...behind]) };
+}
+
+/**
+ * The move nearest `by` that puts the most of these pin coordinates on the grid (a symbol whose pins
+ * keep to its own grid puts all of them there); undefined for a symbol without pins.
+ */
+function onGrid(by: number, at: number[]): number | undefined {
+  let best: { move: number; on: number } | undefined;
+  for (const a of at) {
+    const move = Math.round((a + by) / GRID) * GRID - a;
+    const on = at.filter((b) => (((b + move) % GRID) + GRID) % GRID === 0).length;
+    if (!best || on > best.on || (on === best.on && Math.abs(move - by) < Math.abs(best.move - by))) best = { move, on };
+  }
+  return best?.move;
 }
 
 /** Where a small symbol's pins are ("left XTAL2, right XTAL1, bottom GND"); empty for one with many. */

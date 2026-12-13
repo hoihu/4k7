@@ -374,7 +374,7 @@ describe('an automatic supply symbol', () => {
     const b = u1(sheetOf(k)).bbox;
     const pg = pageOf(sheetOf(k));
     // its pins just inside the drawing area: no step to the left fits
-    expect(byUser(k, [{ op: 'place_symbol', ref: 'U1', page: 1, x: PAGE.margin + 150 + b.w / 2, y: b.y + b.h / 2 - pg.y + 1000 }]).status).toBe('ok');
+    expect(byUser(k, [{ op: 'place_symbol', ref: 'U1', page: 1, x: PAGE.margin + 120 + b.w / 2, y: b.y + b.h / 2 - pg.y + 1000 }]).status).toBe('ok');
     const s = sheetOf(k);
     expect(pin(s, 'VOUT').x - pg.x).toBeLessThan(PAGE.margin + 200);
     expect(atU1(s, '+1V1_CORE_SUPPLY_RAIL')[0]!.stubLen).toBe(100);
