@@ -1329,6 +1329,15 @@ export const QueryOp = z.discriminatedUnion('op', [
     r_mm: z.number().positive().max(10).optional().describe('get_neighbourhood: how far to look, edge to edge (mm, default 3, at most 10)'),
   }).describe('What is next to a pad, track, via or point on the board, as text instead of a picture: every pad, track, via, pour, courtyard, keep-out and hole within r_mm, nearest first, each with its kind, id or ref.pad, net, layer, dir (the board direction from the centre, y down: N is up on screen towards y−, E is x+; "here" where it covers the centre) and dist_mm (edge to edge, 0 where it touches or overlaps); at most 40, then "and N more". The centre itself and its own part\'s courtyard are left out. Give the centre as ref + pad, id, or x_mm + y_mm. Drawn and router copper alike'),
   z.object({
+    op: z.literal('get_region_ascii'),
+    board: boardRef,
+    rect: rectMm.optional().describe('get_region_ascii: the region (mm), at most 10 × 10 mm'),
+    ref: componentRef.optional().describe('get_region_ascii: instead of rect, the square round this part\'s centre or pad ("U1", "C3.1"), r_mm each way'),
+    r_mm: z.number().positive().max(5).optional().describe('get_region_ascii: with ref, how far the square reaches each way from it (mm, default 1.5, at most 5)'),
+    layer: copperLayer.optional().describe('get_region_ascii: the copper layer (default F.Cu); vias and through-hole pads are on every layer, courtyards are those of the parts on that side'),
+    cell_mm: z.number().min(0.05).max(1).optional().describe('get_region_ascii: the cell size (mm, default 0.1, at least 0.05); coarser by itself where the region would need more than 120 × 60 cells'),
+  }).describe('An occupancy raster of a small board region on one copper layer, as text: one character per cell (letters: copper of a net, listed in legend; lower case: that net\'s pour; o: via or hole; X: two nets overlapping; #: keep-out; +: courtyard; .: free; space: off the board), with the x of every 10th column on top and each row\'s y in front (mm, y down), and the vias in it by id. For quick "is there room for a track or via here?" questions; get_neighbourhood gives exact distances. Give the region as rect, or ref (a part or pad) with r_mm. Drawn and router copper alike'),
+  z.object({
     op: z.literal('get_board'),
     board: boardRef,
     project: z.string().min(1).optional().describe('Another project in the projects folder, by its id (as for list_blocks): its board as stored, read-only; board then names one of its boards (default its first). Copper only where its stored copper is current'),

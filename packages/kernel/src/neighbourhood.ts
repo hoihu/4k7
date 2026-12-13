@@ -10,7 +10,7 @@ import { padCapsule, type BoardPad, type BoardView, type CopperLayer, type Track
 export const NEIGHBOURHOOD_CAP = 40;
 
 /** A shape: a point (2 numbers), a segment (4) or a closed polygon (more), grown by r. */
-interface Shape {
+export interface Shape {
   pts: number[];
   r: number;
 }
@@ -29,9 +29,9 @@ interface Item {
   self?: boolean;
 }
 
-const rect = (x: number, y: number, w: number, h: number): number[] => [x, y, x + w, y, x + w, y + h, x, y + h];
+export const rect = (x: number, y: number, w: number, h: number): number[] => [x, y, x + w, y, x + w, y + h, x, y + h];
 
-function padShape(p: BoardPad): Shape {
+export function padShape(p: BoardPad): Shape {
   if (p.shape === 'round') {
     const c = padCapsule(p);
     return { pts: [c.ax, c.ay, c.bx, c.by], r: c.r };
@@ -39,7 +39,7 @@ function padShape(p: BoardPad): Shape {
   return { pts: rect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h), r: 0 };
 }
 
-function trackShapes(t: Track): Shape[] {
+export function trackShapes(t: Track): Shape[] {
   const out: Shape[] = [];
   if (t.pts.length <= 2) return [{ pts: t.pts.slice(0, 2), r: t.width / 2 }];
   for (let i = 0; i + 3 < t.pts.length; i += 2) out.push({ pts: t.pts.slice(i, i + 4), r: t.width / 2 });
@@ -98,7 +98,7 @@ const edges = (pts: number[]): [number[], number[]][] => {
 };
 
 /** Edge-to-edge distance of two shapes (0 when they touch or overlap) and the closest points of their cores. */
-function shapeDist(a: Shape, b: Shape): [number, number[], number[]] {
+export function shapeDist(a: Shape, b: Shape): [number, number[], number[]] {
   for (let i = 0; i < b.pts.length; i += 2) if (inside(a.pts, b.pts[i]!, b.pts[i + 1]!)) return [0, [b.pts[i]!, b.pts[i + 1]!], [b.pts[i]!, b.pts[i + 1]!]];
   for (let i = 0; i < a.pts.length; i += 2) if (inside(b.pts, a.pts[i]!, a.pts[i + 1]!)) return [0, [a.pts[i]!, a.pts[i + 1]!], [a.pts[i]!, a.pts[i + 1]!]];
   let best: [number, number[], number[]] = [Infinity, [0, 0], [0, 0]];
@@ -109,7 +109,7 @@ function shapeDist(a: Shape, b: Shape): [number, number[], number[]] {
   return [Math.max(0, best[0] - a.r - b.r), best[1], best[2]];
 }
 
-const box = (s: Shape): [number, number, number, number] => {
+export const box = (s: Shape): [number, number, number, number] => {
   const xs = s.pts.filter((_, i) => i % 2 === 0);
   const ys = s.pts.filter((_, i) => i % 2 === 1);
   return [Math.min(...xs) - s.r, Math.min(...ys) - s.r, Math.max(...xs) + s.r, Math.max(...ys) + s.r];
