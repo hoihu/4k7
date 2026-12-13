@@ -191,6 +191,15 @@ pours last). What changed:
   a drawn track whose copper sticks out more than 0.1 mm beyond a pad it ends on, past the edge it
   comes in through (and past both edges where it comes in by a corner): track, pad and overhang.
   Not yet: the route helper's tracks (it necks as the router does), `edit_copper`.
+- **A power track into a pad off its centre** (issue #455). `DRC.PAD_OFF_CENTRE` (`padOffCentre`,
+  drc.ts; a soft warning on drawn copper, drawn or laid by the helper, on every board) names a track
+  of a power net (`powerCarriers`, boards.ts: a supply or ground, a net with `max_current`, or with
+  a width of its own above the signal width) whose end piece runs along x or y into a rectangular
+  pad it ends on more than max(0.1 mm, 10 % of the pad across that way) off the pad's centre axis,
+  where the track is narrower than the pad that way: its current crowds to one side of the pad (a
+  0.8 mm SW link 0.5 mm off the axis of a 3.7 mm inductor pad). Left out: round pads, a 45° piece
+  last, an end in a via or on another track of its net (a junction), a pad in a row of its net's
+  pads. Named in the draw_track's effect and in the board's DRC: track, pad, offset, how to fix.
 - **Antipads from the drill** (2026-11-30). A plane or pour is cut round another net's via or plated
   pad by its pad plus the clearance, and at least as far as the fab's distance from the hole's wall
   (`holeToCopperInner` of a via, `pthToCopperInner` of a component hole on inner layers;
@@ -975,7 +984,7 @@ than 90° on the one before, an out-and-back zigzag), `DRAW.REDUNDANT_VIA` (a dr
 another via of its net within 3 mm already joins: on every layer what it touches, also a track running on beyond the 3 mm, reaches that hole without it (so neither via of a
 layer hop between two pieces of one layer is named), and a pour it
 lies in holds the hole too, unbroken between them; add_vias' vias aside, and of two that make each other redundant the one drawn
-later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
+later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.PAD_OFF_CENTRE` (a power track into a pad more than 0.1 mm or 10 % of it off its centre axis), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, the user's rules (`RULE.*`, §19), silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:

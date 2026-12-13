@@ -12,7 +12,7 @@
 import type { ImportSources } from './importops.ts';
 import { DEFAULT_BOARD, padHasPin, trackWidthFor, type Diagnostic, type CopperLayer, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Design, type DrawnCopper, type DrawnTrack, type DrawnVia, type EditOp, type FabProfile, type LaidTrack, type OpResult, type PadAnchor, type RouteHelperResult, type Track, type Via } from '@4k7/schema';
 import { boardRouteInput, choicesWhereTheyStand, copperKey, drawnCopper, placedOf, ratsnest, routerCopperIds, softened, storedPlacement } from './board.ts';
-import { ownTrackWidth } from './boards.ts';
+import { ownTrackWidth, powerCarriers } from './boards.ts';
 import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
@@ -2117,9 +2117,10 @@ export function checkCopper(d: Design, ids: Set<string>): Diagnostic[] {
   if (!d.board?.drawn || !ids.size) return [];
   const b = placedOf(d);
   const supplies = new Set(Object.values(d.nets).filter((n) => isPowerNet(n)).map((n) => n.id));
+  const carriers = powerCarriers(d, b.rules.track);
   // (a net with a trunk runs at the class width off it: no neck below its own width; layout.md §14)
   const trunks = routeTrunks(d, b);
-  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies), ...userRuleDrc(d, b, ids)];
+  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids, (id) => carriers.has(id)), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies), ...userRuleDrc(d, b, ids)];
   const fab = b.fab?.limits;
   if (fab) {
     // (a filled polygon, draw_polygon, has no width: it is stored 0 wide; fabdrc.ts skips it too)
