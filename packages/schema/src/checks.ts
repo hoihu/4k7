@@ -57,6 +57,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'DRC.NOT_PLACED': {},
   'DRC.NO_FOOTPRINT': {},
   'DRC.OFF_BOARD': {},
+  'DRC.PAD_OFF_CENTRE': {},
   'DRC.PAD_OVERHANG': {},
   'DRC.PLANE_VIAS': {},
   'DRC.POLARITY_UNKNOWN': {},

@@ -7,7 +7,7 @@
  * the focus is written back. A design of one board is its own focus, unchanged.
  */
 import { DEFAULT_BOARD, FIRST_BOARD, MULTI_BOARD_FORMAT, DESIGN_FORMAT_VERSION, type BoardEntry, type BoardSettings, type Component, type Constraint, type Design, type Net } from '@4k7/schema';
-import { closest, reject, RejectError } from './doc.ts';
+import { closest, isPowerNet, reject, RejectError } from './doc.ts';
 import { sheetByName } from './sheets.ts';
 
 /** The first board's name until it is renamed, with one board or several. */
@@ -81,6 +81,14 @@ export function ownTrackWidth(d: Design, net: Net | undefined): { mm: number; bo
   const on = net?.attrs.boardTrackWidths?.[id];
   if (on !== undefined) return { mm: on, board: boardName(d) };
   return net?.attrs.trackWidth !== undefined ? { mm: net.attrs.trackWidth } : undefined;
+}
+
+/**
+ * The nets that carry power on the board for the drawn-copper checks (DRC.PAD_OFF_CENTRE): a supply
+ * or ground, a net with max_current, or one with a width of its own above the signal width (`track`).
+ */
+export function powerCarriers(d: Design, track: number): Set<string> {
+  return new Set(Object.values(d.nets).filter((n) => isPowerNet(n) || n.attrs.maxCurrent !== undefined || (ownTrackWidth(d, n)?.mm ?? 0) > track + 1e-9).map((n) => n.id));
 }
 
 /** Put a board's settings in place. */
