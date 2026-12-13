@@ -918,6 +918,7 @@ export const RouteOp = z.object({
   op: z.literal('route'),
   board: boardRef,
   nets: z.array(netName).min(1).optional().describe('Drawn copper: route just the open connections of these nets. Router copper, with fresh: lay just these nets again'),
+  together: z.boolean().optional().describe('Drawn copper, with nets (2 or more): route them as parallel lanes, a bus that runs from one part to another (I2C, SPI, QSPI, SWD): in the pin order at the part with most of them, one after another on one layer, each beside the one before. The effect says the layer, the crossings the two ends\' pin orders force (orders that disagree are named) and the vias per lane; a net not between those two parts, or one that cannot follow as a lane, is routed on its own and named'),
   from: pinRef.optional().describe('Drawn copper only: route just this one connection, from this pin …'),
   to: pinRef.optional().describe('… to this pin (same net)'),
   width_mm: z.number().positive().optional().describe('Drawn copper only: the width of the tracks laid (default: the net\'s width, power width for supplies where the pads take it, else the signal width)'),
