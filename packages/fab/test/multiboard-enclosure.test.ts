@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
 import { assemblyEnclosureFacts, enclosureApiSummary } from '../src/index.ts';
 import { renderFacts } from './csg-setup.ts';
-import { buckTransaction } from '../../kernel/test/fixtures.ts';
+import { buckTransaction, twoBoards } from '../../kernel/test/fixtures.ts';
 
 /** The buck with an LED board stacked on it: J2 (a header on the main board) into J3 (under the LED board), 11 mm apart. See docs/design/multi-board.md §6. */
 function stacked() {
@@ -73,5 +73,32 @@ function posts() { return hole_posts(pcb_thickness, { board: 'LED board', d: 4 }
   it('says where a post cannot start', async () => {
     const r = await renderFacts(facts, `const pieces = ['posts'];\nfunction posts() { return hole_posts(20, { board: 'LED board' }); }\n`);
     expect(r.findings.find((f) => f.code === 'ENC.SCRIPT')?.message).toMatch(/under board "LED board"/);
+  });
+
+  it('leaves a connector\'s locating pegs on the second board out of its mounting holes (#468)', async () => {
+    const k = twoBoards();
+    const led = k.assembly()[1]!;
+    const r = k.transact({
+      summary: 'holes',
+      ops: [
+        { op: 'set_board', board: 'LED board', width_mm: 20, height_mm: 16 },
+        { op: 'add_hole', board: 'LED board', diameter_mm: 2.2, corner: 'all' },
+        { op: 'place', ref: 'J3', x_mm: 10, y_mm: 8, rot: 0, lock: true },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    const j = k.boardPlacement(led.board).parts.find((p) => p.refdes === 'J3')!;
+    expect(k.transact({ summary: 'peg', ops: [{ op: 'add_hole', board: 'LED board', diameter_mm: 0.6, x_mm: j.body.x + 0.4, y_mm: j.body.y + 0.4 }] }).status).toBe('ok');
+    const places = k.assembly();
+    const facts = assemblyEnclosureFacts(places.map((at) => ({ b: k.boardPlacement(at.board), id: at.board, name: at.name, at })));
+    const holes = facts.boards!.find((b) => b.name === 'LED board')!.holes;
+    expect(holes.filter((h) => h.part).map((h) => [h.id, h.part])).toEqual([['MH5', 'J3']]);
+    expect(holes.filter((h) => !h.part)).toHaveLength(4);
+    // posts under its four mounting holes only, not under the peg
+    const four = await renderFacts(facts, `const pieces = ['posts'];\nfunction posts() { return hole_posts(-5, { board: 'LED board', d: 4 }); }\n`);
+    expect(four.findings.filter((f) => f.code === 'ENC.SCRIPT')).toEqual([]);
+    const withoutPeg = { ...facts, boards: facts.boards!.map((b) => ({ ...b, holes: b.holes.filter((h) => h.id !== 'MH5' || b.name !== 'LED board') })) };
+    const corners = await renderFacts(withoutPeg, `const pieces = ['posts'];\nfunction posts() { return hole_posts(-5, { board: 'LED board', d: 4 }); }\n`);
+    expect(four.pieces[0]!.tris.length).toBe(corners.pieces[0]!.tris.length);
   });
 });
