@@ -1486,7 +1486,7 @@ const diagonal = (dx: number, dy: number) => Math.abs(dx) > 1e-6 && Math.abs(Mat
 const axial = (dx: number, dy: number) => (Math.abs(dx) < 1e-3) !== (Math.abs(dy) < 1e-3);
 
 /** Whether a track's points have a diagonal, straight, diagonal run (a staircase): the index of its first point, or -1. */
-function stairAt(pts: number[], from = 0): number {
+export function stairAt(pts: number[], from = 0): number {
   const d = (i: number) => [pts[2 * i + 2]! - pts[2 * i]!, pts[2 * i + 3]! - pts[2 * i + 1]!] as const;
   for (let i = from; i + 3 < pts.length / 2; i++) if (diagonal(...d(i)) && axial(...d(i + 1)) && diagonal(...d(i + 2))) return i;
   return -1;

@@ -91,6 +91,7 @@ import { tryPlacements } from './trial.ts';
 import { blockView } from './blocklayout.ts';
 import { suggestMoves } from './suggest.ts';
 import { neighbourhood, type Centre } from './neighbourhood.ts';
+import { netQuality } from './netquality.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
@@ -764,7 +765,7 @@ export class Kernel {
     }
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
-    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
+    const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_net_quality' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';
     // these answer for every board when none is named; the others ask which
     const everyBoard = q.op === 'get_board' || q.op === 'get_fab_profiles';
     if (onBoard) {
@@ -1092,10 +1093,7 @@ export class Kernel {
         // the centre: a pad, a track or via by id, or a point (docs/design/ops-api.md)
         const b = this.board({}, bid);
         const name = (id: string) => d.nets[id]?.name ?? id;
-        const ids = b.drawn ? null : routerCopperIds(d, placedOf(d), b);
-        const copper = b.drawn
-          ? { tracks: b.drawn.tracks.map((t) => [t, t.id] as [Track, string]), vias: b.drawn.vias.map((v) => [v, v.id] as [Via, string | undefined]) }
-          : { tracks: ids!.tracks, vias: b.vias.map((v) => [v, new Map(ids!.vias).get(v)] as [Via, string | undefined]) };
+        const copper = copperWithIds(d, b);
         let centre: Centre;
         let at: Record<string, unknown>;
         if (q.ref !== undefined) {
@@ -1128,6 +1126,19 @@ export class Kernel {
           ...(q.layer ? { layer: q.layer } : {}),
           ...(b.routing === 'done' ? {} : { copper: 'the router\'s copper is not routed for this placement: route first (pads, courtyards and keep-outs are listed)' }),
           ...neighbourhood(b, copper, centre, r, q.layer, name),
+        };
+      }
+      case 'get_net_quality': {
+        // per net: length, detour, vias, bends, jogs, staircases, findings (docs/design/ops-api.md)
+        const b = this.board({}, bid);
+        const name = (id: string) => d.nets[id]?.name ?? id;
+        const unknown = (q.nets ?? []).filter((n) => !findNet(d, n));
+        if (unknown.length) return queryError(`No net ${unknown.join(', ')}`, 'NET_UNKNOWN', closest(unknown[0]!, Object.values(d.nets).map((n) => n.name)));
+        const nets = q.nets ? new Set(q.nets.map((n) => findNet(d, n)!.id)) : null;
+        return {
+          ...(multiBoard(all) ? { board: boardList(all).find((x) => x.id === bid)?.name } : {}),
+          ...(b.routing === 'done' ? {} : { copper: 'the router\'s copper is not routed for this placement: route first' }),
+          ...netQuality(b, copperWithIds(d, b), nets, (n) => !!d.nets[n] && !isPowerNet(d.nets[n]!), name),
         };
       }
       case 'get_board':
@@ -1448,4 +1459,12 @@ function indexOfIssue(issues: Issue[]): number {
 function stackOf(s: BoardSettings | undefined): Pick<DesignSummary, 'stackup' | 'currentRise'> {
   const { name, copper, dielectric, mask } = boardStackup(s ?? DEFAULT_BOARD);
   return { stackup: { name, copper, dielectric, ...(mask ? { mask } : {}) }, ...(s?.rules.currentRise ? { currentRise: s.rules.currentRise } : {}) };
+}
+
+/** A board's copper with the ids get_copper gives it: drawn copper's own, the router's as a takeover would number it. */
+function copperWithIds(d: Design, b: BoardView): { tracks: [Track, string][]; vias: [Via, string | undefined][] } {
+  if (b.drawn) return { tracks: b.drawn.tracks.map((t) => [t, t.id]), vias: b.drawn.vias.map((v) => [v, v.id]) };
+  const ids = routerCopperIds(d, placedOf(d), b);
+  const vid = new Map(ids.vias);
+  return { tracks: ids.tracks, vias: b.vias.map((v) => [v, vid.get(v)]) };
 }

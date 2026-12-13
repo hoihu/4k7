@@ -38,7 +38,7 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 ];
 
 /** The query ops Kernel.query reads on one board (its `onBoard` test). */
-const BOARD_QUERIES = ['get_block', 'get_board', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'suggest_moves', 'try_placements'];
+const BOARD_QUERIES = ['get_block', 'get_board', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'suggest_moves', 'try_placements'];
 
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather
@@ -58,6 +58,7 @@ const QUERY_ARGS: Record<string, Record<string, unknown>> = {
   get_current_map: {},
   get_fab_profiles: {},
   get_neighbourhood: { x_mm: 5, y_mm: 5 },
+  get_net_quality: {},
   suggest_moves: {},
   try_placements: { candidates: [{ parts: [{ ref: 'X9', x_mm: 10, y_mm: 10 }] }], explore: false },
 };
@@ -70,6 +71,7 @@ const ON_SECOND_BOARD: Record<string, Record<string, unknown>> = {
   get_current_map: { nets: ['LED_A'] },
   get_fab_profiles: {},
   get_neighbourhood: { ref: 'R4', pad: '1' },
+  get_net_quality: { nets: ['LED_A'] },
   suggest_moves: { parts: ['R4'] },
   try_placements: { candidates: [{ parts: [{ ref: 'J3', x_mm: 5, y_mm: 5 }] }], explore: false },
 };
