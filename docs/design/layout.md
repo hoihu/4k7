@@ -218,6 +218,14 @@ pours last). What changed:
   pour, still drops as before. The same holds when the route helper is asked only for drops (`route
   block` of a block whose nets all lie on planes, such as an LDO's): such a call searches with every
   width class too (issue #402, where it threw instead).
+- **A bulk cap's drop beside its pad** (2026-12-13, issue #409). The via keep-out of a part with two or
+  three pads is its whole courtyard (`viaBlocked` in `routesearch.ts`), so a 220 µF can whose outer pad
+  end was crowded (the edge, another part) dropped 3–4 mm off the pad, round the courtyard. For a bulk
+  cap (`bulkCaps`, what `DRC.BULK_CAP_VIAS` reads; `RouteInput.bulkCaps`) a via of a pad's net may stand
+  in the courtyard's margin within `BULK_CAP_STUB` (1 mm) of that pad's edge, not between the pads
+  (`besideOwnPad`); the drop search, nearest first, takes it where it fits, else drops as before.
+  `DRC.VIA_IN_PAD` accepts such a via beside any pad of its net, so the bulk caps stay out of the
+  copper's key (a `max_current` set after routing routes nothing again); `keep.ts` keeps it for a bulk cap.
 - **No tracks between vias on the plane** (2026-12-11, issue #385). An outer pour of a net that also
   has a full inner plane (GND on In1.Cu and on B.Cu) lays its drops only for the groups that do not
   reach that plane (`onPlane` in `dropOnto`). Before, a pad whose drop via stood in a part of the pour

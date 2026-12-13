@@ -3,6 +3,26 @@ import { r3, type Rect, type Track, type TrackCap } from '@4k7/schema';
 
 export { r3 } from '@4k7/schema';
 
+/** Whether a via of radius r at (x, y) reaches into the box round a part's pads (under its body). */
+export function underBody(part: { pads: readonly { x: number; y: number; w: number; h: number }[] }, x: number, y: number, r: number): boolean {
+  const xs = part.pads.flatMap((p) => [p.x - p.w / 2, p.x + p.w / 2]);
+  const ys = part.pads.flatMap((p) => [p.y - p.h / 2, p.y + p.h / 2]);
+  return x > Math.min(...xs) - r && x < Math.max(...xs) + r && y > Math.min(...ys) - r && y < Math.max(...ys) + r;
+}
+
+/** A drop via further than this off the pad's edge (mm) is on a stub DRC.BULK_CAP_VIAS names. */
+export const BULK_CAP_STUB = 1;
+
+/**
+ * Whether a via of net `netId` (radius r at x, y) stands beside a pad of that net on the part: its
+ * centre within `stub` mm of the pad's edge, not under the part's body. The route helper drops a
+ * bulk cap's pad there, in the courtyard's margin (docs/design/layout.md, issue #409).
+ */
+export function besideOwnPad(part: { pads: readonly { x: number; y: number; w: number; h: number; netId?: string | null }[] }, x: number, y: number, r: number, netId: string, stub: number): boolean {
+  if (underBody(part, x, y, r)) return false;
+  return part.pads.some((p) => p.netId === netId && Math.hypot(Math.max(Math.abs(x - p.x) - p.w / 2, 0), Math.max(Math.abs(y - p.y) - p.h / 2, 0)) <= stub + 1e-6);
+}
+
 /** A segment: x0, y0, x1, y1. */
 export type Seg = [number, number, number, number];
 

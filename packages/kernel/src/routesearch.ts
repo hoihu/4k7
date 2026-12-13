@@ -4,6 +4,7 @@
  */
 import { type BoardPart, keepoutDistance } from '@4k7/schema';
 import { Heap } from './heap.ts';
+import { besideOwnPad, BULK_CAP_STUB, underBody } from './geom.ts';
 import { CLIP_COST, COARSE, G, LAYER_COST, NECK_COST, now, type PassGrid, RING_VIA_COST, type Style, TURN_COST } from './routegrid.ts';
 
 /**
@@ -99,6 +100,9 @@ export function passSearch(grid: PassGrid) {
    * of a small part (between a resistor's pads), unless the board allows vias in pads.
    */
   const viaBlocked = new Uint8Array(N);
+  // (beside a bulk cap's pad, in its courtyard's margin: a via of that pad's net only, by number)
+  const viaOnly = new Int32Array(N);
+  const bulk = new Set(input.bulkCaps ?? []);
   if ((searching || stitching) && !rules.viaInPad) {
     const reach = rules.viaPad / 2 + rules.clearance;
     pads.forEach((p) => {
@@ -112,8 +116,14 @@ export function passSearch(grid: PassGrid) {
       // the whole via stays out of the land pattern (its ring too, not just its centre)
       const r = rules.viaPad / 2;
       const b = part.courtyard;
+      const own = bulk.has(part.refdes) ? part.pads.filter((p) => p.netId && netNum.has(p.netId)) : [];
       for (let j = Math.max(0, Math.floor((b.y - r) / G)); j <= Math.min(H - 1, Math.ceil((b.y + b.h + r) / G)); j++) {
-        for (let i = Math.max(0, Math.floor((b.x - r) / G)); i <= Math.min(W - 1, Math.ceil((b.x + b.w + r) / G)); i++) viaBlocked[j * W + i] = 1;
+        for (let i = Math.max(0, Math.floor((b.x - r) / G)); i <= Math.min(W - 1, Math.ceil((b.x + b.w + r) / G)); i++) {
+          const pad = own.length && !underBody(part, i * G, j * G, r) ? own.find((p) => besideOwnPad({ pads: [p] }, i * G, j * G, 0, p.netId!, BULK_CAP_STUB)) : undefined;
+          const net = pad ? netNum.get(pad.netId!)! : 0;
+          if (!net || (viaOnly[j * W + i] && viaOnly[j * W + i] !== net)) viaBlocked[j * W + i] = 1;
+          else viaOnly[j * W + i] = net;
+        }
       }
     }
   }
@@ -151,7 +161,7 @@ export function passSearch(grid: PassGrid) {
   };
   const viaFreeFor = (net: number) => (i: number) => {
     if (viaAt[i] === net) return true; // reuse an existing via of this net
-    if (viaBlocked[i] || viaNear[i]) return false;
+    if (viaBlocked[i] || viaNear[i] || (viaOnly[i] && viaOnly[i] !== net)) return false;
     for (let l = 0; l < L; l++) {
       const v = maps[2]![l]![i]!;
       if (v !== 0 && v !== net) return false;
