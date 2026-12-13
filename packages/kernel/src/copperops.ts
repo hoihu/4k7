@@ -1753,6 +1753,8 @@ interface Move {
   map: (x: number, y: number) => [number, number];
   /** The old courtyard, FOLLOW_MM larger: copper in it goes with the part. */
   region: [number, number, number, number];
+  /** A part not on the board when the transaction began: only the track ends anchored to its pads go with it. */
+  fresh?: boolean;
 }
 
 /** Where a point by a part goes when the part moves from `a` to `b` (moved and turned, rigidly). */
@@ -1862,10 +1864,13 @@ function keepContacts(contacts: Contact[], touch: (t: DrawnTrack) => void, moved
  * the tracks ending on that via in turn (a pad's drop, a fanout). The piece beyond stretches, bent
  * back to 45° where it ran at 45°. A track whose two ends go with parts moved alike (a part and the
  * small parts that follow it) moves whole. A part turned over to the other side takes nothing (its
- * tracks would be on the wrong layer): the note says so. Returns a note for the op's effect and the
- * ids moved (to check them), or null when no drawn copper had to follow.
+ * tracks would be on the wrong layer): the note says so. `fresh`: the parts not on the board when the
+ * transaction began (added, or parked, then placed in it): where the placer first put such a part
+ * is no position of the user's, so copper that merely lies on its pads there stays; only track ends
+ * anchored to its pads go with it. Returns a note for the op's effect and the ids moved (to check
+ * them), or null when no drawn copper had to follow.
  */
-export function followParts(d: Design, before: BoardView, after: BoardView = placedOf(d)): { note: string; ids: string[]; stretched: string[] } | null {
+export function followParts(d: Design, before: BoardView, after: BoardView = placedOf(d), fresh?: ReadonlySet<string>): { note: string; ids: string[]; stretched: string[] } | null {
   // (ids: what followed, and the copper where a moved, turned or new part now stands: checked after the transaction)
   const dc = d.board?.drawn;
   if (!dc || (!dc.tracks.length && !dc.vias.length)) return null;
@@ -1880,7 +1885,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
       continue;
     }
     const c = p.courtyard;
-    moves.set(p.componentId, { part: p, map: poseMap(p, q), region: [c.x - FOLLOW_MM, c.y - FOLLOW_MM, c.x + c.w + FOLLOW_MM, c.y + c.h + FOLLOW_MM] });
+    moves.set(p.componentId, { part: p, map: poseMap(p, q), region: [c.x - FOLLOW_MM, c.y - FOLLOW_MM, c.x + c.w + FOLLOW_MM, c.y + c.h + FOLLOW_MM], ...(fresh?.has(p.componentId) ? { fresh: true } : {}) });
   }
   const was = new Set(before.parts.map((p) => p.componentId));
   const added = after.parts.filter((p) => !was.has(p.componentId));
@@ -1896,7 +1901,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
     const a = i === 0 ? t.from : t.to;
     if (a) return moves.get(a.componentId);
     const [x, y] = [t.pts[2 * i]!, t.pts[2 * i + 1]!];
-    for (const m of moves.values()) if (inBox(m.region, x, y) && onPadOf([m.part], t, x, y)) return m;
+    for (const m of moves.values()) if (!m.fresh && inBox(m.region, x, y) && onPadOf([m.part], t, x, y)) return m;
     return undefined;
   };
   /** An end that stays where it is: on a part that does not move this way. */
@@ -2027,7 +2032,7 @@ export function followParts(d: Design, before: BoardView, after: BoardView = pla
       `drawn copper followed ${refs.slice(0, 6).join(', ')}${refs.length > 6 ? ', …' : ''}: ${olds.size} track(s)${movedVias.size ? ` and ${movedVias.size} via(s)` : ''} moved with ${refs.length === 1 ? 'it' : 'them'}` +
         (bent ? `, ${bent} stretched piece(s) bent back to 45°` : '') +
         (rejoined ? `, ${rejoined} joint(s) kept (a track end or via on other copper of its net)` : '') +
-        (collapsed.length ? `, ${collapsed.map((t) => t.id).join(', ')} gone (its ends met)` : '') +
+        (collapsed.length ? `, ${idList(collapsed.map((t) => t.id))} gone (its ends met)` : '') +
         (stretched ? `, ${stretched} piece(s) now off 45°` : ''),
     );
   }

@@ -895,7 +895,14 @@ and a track whose ends met (a via landing on the pad it was joined to) is gone. 
 the nearest free spot (`legalize`), the others staying. A part turned over to the other side takes
 nothing along (its tracks would be on the wrong layer; their ends on its pads follow the pads).
 The move's effect says what followed, and the copper where a moved, turned or new part now stands
-is checked with it (a part put onto a track: the op says so).
+is checked with it (a part put onto a track: the op says so). A part that was not on the board when the transaction
+began (added in it, or placed from parked) takes only the track ends anchored to its pads (drawn
+`from`/`to` its pads): where the placer first put it is no position of the user's, and copper that
+merely lay on its pads there stays (issue #469: 48 LEDs removed, added again and placed at their
+old centres in one transaction dragged a 1.1 mm supply rectangle into a 219 mm track with 40
+shorts). The design_edit answer keeps a long transaction short (`compactTx`): the effects are cut
+to one length so they take at most 6000 characters together, and the introduced findings are
+listed while they fit in 5000, the rest counted by code.
 
 **Laid again after a move** (2026-12-11, `relayBroken`, called by `Kernel.transact` once all ops of a
 transaction are applied). Following keeps the copper attached, not legal: on spiral2 three moves

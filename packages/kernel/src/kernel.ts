@@ -500,6 +500,16 @@ export class Kernel {
     const deadline = Date.now() + HELPER_TX_MS;
     // per board, the placement after the last op that may move parts (copper ops in between do not move any)
     const placedNow = new Map<string, BoardView>();
+    // per board, the parts on it when the transaction began: a part added or placed from parked in it drags no copper (followParts)
+    const atStart = new Map<string, Set<string>>();
+    const freshOn = (b: string, now: BoardView) => {
+      let was = atStart.get(b);
+      if (!was) {
+        was = new Set(boardList(this.draft).some((x) => x.id === b) ? placedOf(focusBoard(this.draft, b)).parts.filter((p) => !p.parked).map((p) => p.componentId) : []);
+        atStart.set(b, was);
+      }
+      return new Set(now.parts.filter((p) => !was.has(p.componentId)).map((p) => p.componentId));
+    };
     for (let i = 0; i < tx.ops.length; i++) {
       const op = tx.ops[i]!;
       try {
@@ -515,7 +525,7 @@ export class Kernel {
           const f = focusBoard(work, b);
           const now = placedOf(f);
           placedNow.set(b, now);
-          const fo = followParts(f, before, now);
+          const fo = followParts(f, before, now, freshOn(b, before));
           commitFocus(work, b, f);
           // parts the op left on top of each other or off the board (drawn copper: the placement is frozen, nothing gives way)
           const clash = newPlacementErrors(before, now);
