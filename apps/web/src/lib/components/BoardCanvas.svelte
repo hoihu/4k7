@@ -4,6 +4,7 @@
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
+  import { trackShape } from '../trackShape.ts';
   import { cellPitch, cellsLookExact } from '../pourCells.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
@@ -433,7 +434,12 @@
     {#if selTracks.length || selVias.length}
       <!-- the selected net's glow, under the copper: it stays when the pointer lights another net -->
       <g class="selnet">
-        {#each selTracks as t, i (i)}<path d={path(t.pts)} stroke-width={t.width + px * 7} />{/each}
+        <!-- (a square end, a taper or a polygon as its own shape, grown by the glow: trackShape) -->
+        {#each selTracks as t, i (i)}
+          {@const sh = trackShape(t)}
+          {#each sh.lines as pts, j (j)}<path d={path(pts)} stroke-width={t.width + px * 7} />{/each}
+          {#each sh.polys as c, j (j)}<path class="area" d={polyPath(c)} stroke-width={px * 7} />{/each}
+        {/each}
         {#each selVias as v, i (i)}<circle cx={v.x} cy={v.y} r={v.pad / 2 + px * 3.5} />{/each}
       </g>
     {/if}
@@ -482,7 +488,12 @@
       <g class="heat">
         {#each board.tracks as t, i (i)}
           {@const s = show[t.layer] ? heat.tracks.get(i) : undefined}
-          {#if s}<path d={path(t.pts)} stroke={s.colour} stroke-width={t.width} stroke-linecap={s.dashed ? 'butt' : 'round'} stroke-dasharray={s.dashed ? `${r2(Math.max(t.width * 2, px * 6))} ${r2(Math.max(t.width, px * 4))}` : undefined} data-net={t.netId} data-tip={s.title} />{/if}
+          {#if s}
+            <!-- (a square end or a taper filled as its shape, faint where the line is dashed) -->
+            {@const sh = trackShape(t)}
+            {#each sh.lines as pts, j (j)}<path d={path(pts)} stroke={s.colour} stroke-width={t.width} stroke-linecap={s.dashed ? 'butt' : 'round'} stroke-dasharray={s.dashed ? `${r2(Math.max(t.width * 2, px * 6))} ${r2(Math.max(t.width, px * 4))}` : undefined} data-net={t.netId} data-tip={s.title} />{/each}
+            {#each sh.polys as c, j (j)}<path class="area" d={polyPath(c)} style:fill={s.colour} style:fill-opacity={s.dashed ? 0.45 : undefined} data-net={t.netId} data-tip={s.title} />{/each}
+          {/if}
         {/each}
       </g>
     {/if}
@@ -729,6 +740,7 @@
   /* the selected net: a glow under its tracks and vias, a ring round its pads */
   .selnet { pointer-events: none; }
   .selnet path { fill: none; stroke: #fff27a; stroke-opacity: 0.38; stroke-linecap: round; stroke-linejoin: round; }
+  .selnet path.area { fill: #fff27a; fill-opacity: 0.38; }
   .selnet circle { fill: #fff27a; fill-opacity: 0.38; }
   .pad.selnet { stroke: #fff27a; stroke-opacity: 0.45; stroke-width: 0.22; }
   /* the current heat map: the layers' own copper faint under it */
@@ -737,6 +749,7 @@
   /* (a lit net stays lit under the heat map) */
   .board.heaton .layer > path.hot, .board.heaton .via.hot { opacity: 1; }
   .heat path { fill: none; stroke-linejoin: round; }
+  .heat path.area { stroke: none; }
   .vring circle { fill: none; }
   .vring text { font-family: var(--mono); font-weight: 700; dominant-baseline: auto; pointer-events: none; }
   /* parts on the top side: pads in the top copper's colour */

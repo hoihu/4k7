@@ -645,11 +645,24 @@ export function boardGroup(b: BoardView, bodies: Map<string, Body3D>, res: Res, 
     const rot = new THREE.Quaternion().setFromAxisAngle(up, -Math.atan2(by - ay, bx - ax));
     segs.push(new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, y, (ay + by) / 2), rot, new THREE.Vector3(Math.hypot(bx - ax, by - ay), CU * 0.9, w)));
   };
+  // a taper's trapezoid (Track.taper) and a filled polygon (Track.fill): a slab of its outline, as thick as the tracks
+  const slabs: THREE.BufferGeometry[] = [];
+  const slab = (pts: number[], y: number) => {
+    const geo = new THREE.ExtrudeGeometry(polyPath(pts, new THREE.Shape()), { depth: CU * 0.9, bevelEnabled: false });
+    geo.rotateX(Math.PI / 2); // (x, y) → (x, 0, y), downwards
+    geo.translate(0, y + CU * 0.45, 0);
+    slabs.push(geo);
+  };
   for (const t of b.tracks) {
     if (t.layer !== 'F.Cu' && t.layer !== 'B.Cu') continue; // inner layers are hidden inside the board
     const y = surfaceY(t.layer);
+    if (t.fill) {
+      slab(t.pts, y);
+      continue;
+    }
     // a square end (Track.caps) as a box of its own, without the round joint
-    const { round, butt } = trackPieces(t);
+    const { round, butt, poly } = trackPieces(t);
+    for (const c of poly) slab(c, y);
     for (const [ax, ay, bx, by] of butt) seg(ax!, ay!, bx!, by!, y, t.width);
     for (let i = 0; i + 3 < round.length; i += 2) {
       const [ax, ay, bx, by] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
@@ -663,6 +676,7 @@ export function boardGroup(b: BoardView, bodies: Map<string, Body3D>, res: Res, 
   }
   instanced(res.unitBox, res.cuUnderMask, segs);
   instanced(res.cyl, res.cuUnderMask, joints);
+  for (const geo of slabs) group.add(new THREE.Mesh(geo, res.cuUnderMask));
 
   /* copper pours (under the solder mask): the exact shape as a texture on a thin sheet */
   for (const z of b.zones) {
