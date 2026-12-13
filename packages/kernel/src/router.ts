@@ -64,6 +64,12 @@ export interface RouteInput {
    */
   trunks?: Record<string, Trunk>;
   /**
+   * Per net of 1 A or more, the pads (componentId:pad) that draw little (branchPads, current.ts):
+   * the net's tree joins its other pads first and hangs each of these off it as a leaf, routed after
+   * the rest, so it is a branch off the trunk and never a stop on it. See docs/design/layout.md §14.
+   */
+  branches?: Record<string, string[]>;
+  /**
    * How far the pours keep from a net's copper, where it is more than their own clearance: a line
    * at a set impedance (a coplanar line's gap to the ground beside it, or a microstrip's distance
    * so the ground does not change it).
@@ -233,7 +239,7 @@ export function route(input: RouteInput, passes = 40): RouteResult {
 function routeNets(input: RouteInput, passes = 40): RouteResult {
   const pads: BoardPad[] = input.parts.flatMap((p) => p.pads);
   const owner = input.parts.flatMap((p) => p.pads.map(() => p));
-  const conns = connections(pads);
+  const conns = connections(pads, branchSet(input));
   markThin(conns, input);
   let best: ReturnType<typeof routeOnce> | null = null;
   // nets with a dedicated (inner) plane are connected through it, not with tracks; so are two
@@ -255,7 +261,8 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   const pairs: Conn[] = (input.drawn?.only?.pairs ?? []).map(([a, b]) => ({ netId: a.netId!, a: pads.indexOf(a), b: pads.indexOf(b), len: Math.hypot(a.x - b.x, a.y - b.y) }));
   // shortest first; the nets asked to go first (route_first) before all others, in every pass
   const first = (c: Conn) => (input.routeFirst?.has(c.netId) ? 0 : 1);
-  const firstOrder = [...pairs, ...conns.filter((c) => !throughPlane.has(c) && inScope(c) && !dedicated.has(c.netId) && !viaArea(c))].sort((x, y) => first(x) - first(y) || +!!x.thin - +!!y.thin || x.len - y.len || x.netId.localeCompare(y.netId) || x.a - y.a);
+  // (and a branch to a pad that draws little after the rest: the trunk's copper is there to join)
+  const firstOrder = [...pairs, ...conns.filter((c) => !throughPlane.has(c) && inScope(c) && !dedicated.has(c.netId) && !viaArea(c))].sort((x, y) => first(x) - first(y) || +!!x.leaf - +!!y.leaf || +!!x.thin - +!!y.thin || x.len - y.len || x.netId.localeCompare(y.netId) || x.a - y.a);
   let order = firstOrder;
   const t0 = now();
   const deadline = t0 + (input.budgetMs ?? 90_000);
@@ -381,6 +388,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     const failed = new Set(r.failed);
     early = failed;
     order = [...order.filter((c) => failed.has(c)), ...order.filter((c) => !failed.has(c))];
+    order = [...order.filter((c) => !c.leaf), ...order.filter((c) => c.leaf)];
     if (input.routeFirst?.size) order = [...order.filter((c) => !first(c)), ...order.filter((c) => first(c))];
   }
   return result(best ?? routeOnce(input, pads, owner, order, deadline, planeOnly, new Set(), history, style, keptNow(), undefined, laid), ran);
@@ -464,21 +472,43 @@ function joinKept(a: KeptCopper | null, b: KeptCopper | null): KeptCopper | null
   };
 }
 
-/** Minimum spanning tree edges per net (by pad centre distance). */
-function connections(pads: BoardPad[]): Conn[] {
+/** The pads (index into the flat pad list) RouteInput.branches names. */
+function branchSet(input: RouteInput): Set<number> {
+  const out = new Set<number>();
+  if (!input.branches) return out;
+  let i = 0;
+  for (const part of input.parts)
+    for (const pad of part.pads) {
+      if (pad.netId && input.branches[pad.netId]?.includes(`${part.componentId}:${pad.number}`)) out.add(i);
+      i++;
+    }
+  return out;
+}
+
+/**
+ * Minimum spanning tree edges per net (by pad centre distance). The pads in `leaves` (that draw
+ * little, RouteInput.branches) join after all the others of their net, each to the nearest pad
+ * joined before it, marked leaf: no edge of the tree between the other pads runs through one.
+ */
+function connections(pads: BoardPad[], leaves: Set<number> = new Set()): Conn[] {
   const byNet = new Map<string, number[]>();
   pads.forEach((p, i) => p.netId && byNet.set(p.netId, [...(byNet.get(p.netId) ?? []), i]));
   const out: Conn[] = [];
-  for (const [netId, idx] of byNet) {
-    if (idx.length < 2) continue;
+  for (const [netId, all] of byNet) {
+    if (all.length < 2) continue;
+    // (a net of leaves alone, or of one other pad and leaves, as any other)
+    const main = all.filter((i) => !leaves.has(i));
+    const idx = main.length >= 2 && main.length < all.length ? [...main, ...all.filter((i) => leaves.has(i))] : all;
+    const isLeaf = (i: number) => idx !== all && leaves.has(i);
     const done = new Set([idx[0]!]);
     const dist = new Map(idx.map((i) => [i, Math.hypot(pads[i]!.x - pads[idx[0]!]!.x, pads[i]!.y - pads[idx[0]!]!.y)]));
     const from = new Map(idx.map((i) => [i, idx[0]!]));
     while (done.size < idx.length) {
       let best = -1;
-      for (const i of idx) if (!done.has(i) && (best < 0 || dist.get(i)! < dist.get(best)!)) best = i;
+      const mainLeft = idx.some((i) => !done.has(i) && !isLeaf(i));
+      for (const i of idx) if (!done.has(i) && (!mainLeft || !isLeaf(i)) && (best < 0 || dist.get(i)! < dist.get(best)!)) best = i;
       done.add(best);
-      out.push({ netId, a: from.get(best)!, b: best, len: dist.get(best)! });
+      out.push({ netId, a: from.get(best)!, b: best, len: dist.get(best)!, ...(isLeaf(best) ? { leaf: true } : {}) });
       for (const i of idx) {
         if (done.has(i)) continue;
         const d = Math.hypot(pads[i]!.x - pads[best]!.x, pads[i]!.y - pads[best]!.y);

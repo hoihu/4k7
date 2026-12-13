@@ -331,6 +331,36 @@ export function routeTrunks(d: Design, b: BoardView): Record<string, Trunk> {
   return out;
 }
 
+/** Parts whose pad on a supply is a tap, not a load (a divider, a decoupling capacitor, an indicator). */
+const SMALL_PARTS = new Set(['resistor', 'capacitor', 'led']);
+
+/**
+ * Per net of 1 A or more (max_current, else its stated loads), the pads (componentId:pad) that draw
+ * little: a stated load under a tenth of the net's current, or, with none stated on the pad, a
+ * resistor's, capacitor's or LED's. The router joins them last, each a branch off the net's copper,
+ * so the trunk does not run into such a pad and on out of it. See docs/design/layout.md §14.
+ */
+export function branchPads(d: Design, b: BoardView): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const n of Object.values(d.nets)) {
+    const stated = statedLoads(d, n.id);
+    const amps = n.attrs.maxCurrent ?? Math.max(0, ...loadScenarios(stated).map((s) => s.loads.reduce((a, l) => a + l.amps, 0)));
+    if (amps < 1) continue;
+    const keys: string[] = [];
+    for (const part of b.parts) {
+      for (const pad of part.pads) {
+        if (pad.netId !== n.id) continue;
+        const pins = padPins(pad);
+        const own = stated.filter((l) => l.componentId === part.componentId && pins.some((x) => l.pins.includes(x) || l.pins.includes(x.toUpperCase())));
+        const small = own.length ? own.reduce((a, l) => a + l.amps, 0) < amps / 10 : SMALL_PARTS.has(part.category ?? '');
+        if (small) keys.push(`${part.componentId}:${pad.number}`);
+      }
+    }
+    if (keys.length) out[n.id] = keys;
+  }
+  return out;
+}
+
 /** The loads set_net loads states on a net, less those of a part or pin no longer on it (the schematic's part of netLoads: SEM.LDO_DISSIPATION uses it too). */
 export function statedLoads(d: Design, netId: string): NetLoad[] {
   const out: NetLoad[] = [];
