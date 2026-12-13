@@ -120,7 +120,8 @@ panel-mount in the brief. For board-mount, support the board (§4).
 The board must not move when a plug goes in or a button is pressed.
 
 - **Screws through its mounting holes onto posts** (the default when it has holes). Use
-  `holes` (or `hole_posts`). The post's top is at z = 0 (the board's underside). Its diameter is
+  `holes` (or `hole_posts`); a hole with `part` is that part's locating peg, filled by it: no post
+  there (`hole_posts` leaves it out). The post's top is at z = 0 (the board's underside). Its diameter is
   about twice the hole, and at least the hole plus 2.5 mm. Its height is at least
   −`lowest_bottom` + 1 mm, so THT leads and bottom parts clear the floor.
   - Self-tapping into plastic: a pilot hole ~0.3–0.5 mm under the screw's thread diameter

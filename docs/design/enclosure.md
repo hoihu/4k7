@@ -61,6 +61,7 @@ pcb_size = [24, 22]                  // the outline's bounding box
 pcb_outline = [[24, 22], [24, 0], [0, 0], [0, 22]]
 pcb_cutouts = []
 holes = [{id: "MH1", x: 3.7, y: 18.3, d: 3.2, plated: false}, …]
+                                     // part: "J2" on a hole under J2's body (its locating peg): no post there
 tallest_top = 10.135                 // highest point of any part (absolute z)
 lowest_bottom = -1.365               // lowest point: through-hole leads, bottom parts (absolute z, ≤ 0)
 // mating: null, or facing (where it is plugged from), origin (the face's centre), dir, u, v, size
@@ -76,7 +77,7 @@ pcb(), part(ref), parts(), assembly()    // the board with its cutouts and mount
 part_box(ref, grow = 0)              // the box round a part
 mating_path(ref, { length = 30, grow = 0 })    // the way a plug needs, from its face outwards
 keepouts(refs = brief_openings, { grow = 0 })
-hole_posts(from, { d = 6 })          // a post under each mounting hole, from z = from up to the board
+hole_posts(from, { d = 6 })          // a post under each mounting hole (not a part's), from z = from up to the board
 label(t, { size = 5, … })            // 2D text in Liberation Sans Bold (ships with the app)
 graphic(name, { width, height })     // 2D: a graphic, centred, scaled
 on_face(face, at, solid)             // a solid laid on a face, reading the right way from outside
@@ -213,7 +214,7 @@ Each check is an intersection on the engine (`fab/csg/check.ts`), which is empty
 | Collision | a piece ∩ the board and its parts, per piece | `ENC.COLLIDES base with C3, U1 near (12.1, 8.4, 3.0)`: the parts whose bodies meet the result's bounding box |
 | Blocked opening | the pieces ∩ `mating_path(ref)`, per part the brief opens | `ENC.BLOCKED J1's way out … is blocked: 2 × 5.1 × 8.5 mm of the box` |
 | No mating face | a part the brief opens has none | `ENC.NO_MATING J1 should have an opening, but where it is plugged from is unknown` |
-| Board held | the pieces against a 0.25 mm slab under each mounting hole (Ø + 3 mm), or under the whole board without holes | `ENC.LOOSE the board rests on 3 of 4 mounting holes` (an error when on none) |
+| Board held | the pieces against a 0.25 mm slab under each mounting hole (Ø + 3 mm), or under the whole board without holes; a board hole under a part's body is that part's (a USB-C receptacle's locating pegs, added with `add_hole` since footprints have no unplated holes) and is left out | `ENC.LOOSE the board rests on 3 of 4 mounting holes` (an error when on none) |
 | Lid over parts | the pieces against the space `lid_clearance` high over every top-side part | `ENC.LOW_LID less than 1 mm over U2, C3` |
 | Pieces apart | a ∩ b for every pair, in assembled position | `ENC.PIECES_OVERLAP` (a lip with no clearance) |
 | Script | a script that does not parse, stops or never ends, a piece that draws nothing or is not a solid | `ENC.SCRIPT` with the error and its line |

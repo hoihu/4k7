@@ -134,7 +134,7 @@ export function createBoardLib(w: ManifoldToplevel, api: CsgApi, facts: Enclosur
   }
 
   /**
-   * hole_posts(from, { d, board }): a post under each mounting hole, from z = from up to the board's
+   * hole_posts(from, { d, board }): a post under each mounting hole (not under a part's peg hole), from z = from up to the board's
    * underside; another board of several: under its holes where it stands (a standoff from the floor
    * or from the board below: from is that board's top, pcb_thickness for the first).
    */
@@ -144,7 +144,7 @@ export function createBoardLib(w: ManifoldToplevel, api: CsgApi, facts: Enclosur
     const d = (typeof a === 'number' ? a : (o.d ?? 6)) as number;
     const b = boardOf('hole_posts', o.board);
     if (b) {
-      const posts = b.holes.map((h) => {
+      const posts = b.holes.filter((h) => !h.part).map((h) => {
         const [x, y, z0] = at(b.matrix, [h.x, h.y, 0]);
         const z1 = at(b.matrix, [h.x, h.y, b.thickness])[2]!;
         const under = Math.min(z0!, z1);
@@ -154,7 +154,7 @@ export function createBoardLib(w: ManifoldToplevel, api: CsgApi, facts: Enclosur
       return Manifold.union(posts);
     }
     if (typeof z !== 'number' || !Number.isFinite(z) || z >= 0) throw new Error(`hole_posts: from is where the posts start, under the board (z < 0), got ${String(from)}`);
-    return Manifold.union(facts.holes.map((h) => Manifold.cylinder(-z, d / 2, d / 2, 48).translate([h.x, h.y, z])));
+    return Manifold.union(facts.holes.filter((h) => !h.part).map((h) => Manifold.cylinder(-z, d / 2, d / 2, 48).translate([h.x, h.y, z])));
   }
 
   /** label(text, { size, halign, valign, spacing }): 2D text, centred on the origin; size is the capitals' height. */

@@ -58,7 +58,8 @@ export interface EnclosureBoard {
   size: [number, number];
   outline: [number, number][];
   cutouts: [number, number][][];
-  holes: { id: string; x: number; y: number; d: number; plated: boolean }[];
+  /** part: the part whose body the hole is under (a connector's locating peg), not one the board is held by. */
+  holes: EnclosureHole[];
   matrix: number[][];
   /** Where its frame's origin (bottom-left of its underside) is in the script's, and how it is turned (degrees, as seen from above) and whether turned over. */
   at: V3;
@@ -66,6 +67,20 @@ export interface EnclosureBoard {
   flipped: boolean;
   /** What puts it there (a stack mate, or beside the others). */
   by: string;
+}
+
+/**
+ * A board hole. One under a part's body is that part's (a USB-C receptacle's locating pegs, added
+ * with add_hole since a footprint has no unplated holes): the part fills it, so no post goes there
+ * and the board is not held by it (ENC.LOOSE). See docs/design/enclosure.md.
+ */
+export interface EnclosureHole {
+  id: string;
+  x: number;
+  y: number;
+  d: number;
+  plated: boolean;
+  part?: string;
 }
 
 export interface EnclosureFacts {
@@ -79,7 +94,8 @@ export interface EnclosureFacts {
   /** The outline (y up). */
   outline: [number, number][];
   cutouts: [number, number][][];
-  holes: { id: string; x: number; y: number; d: number; plated: boolean }[];
+  /** part: the part whose body the hole is under (a connector's locating peg), not one the board is held by. */
+  holes: EnclosureHole[];
   /** Highest and lowest point of any part (absolute z; lowest ≤ 0: THT leads and bottom parts below the underside). */
   tallestTop: number;
   lowestBottom: number;
@@ -265,7 +281,10 @@ export function enclosureFacts(b: BoardView): EnclosureFacts & { solids: PartSol
     size: [r3(b.outline.w), r3(b.outline.h)],
     outline: flip(boardPolygon(b)),
     cutouts: (b.cutouts ?? []).map((c) => flip(cutoutPolygon(c))),
-    holes: b.parts.filter(isHole).map((p) => ({ id: p.refdes, x: r3(p.x), y: r3(H - p.y), d: p.pads[0]?.drill ?? 3, plated: !p.pads[0]?.npth })),
+    holes: b.parts.filter(isHole).map((p) => {
+      const owner = b.parts.find((q) => !isHole(q) && !q.parked && p.x >= q.body.x && p.x <= q.body.x + q.body.w && p.y >= q.body.y && p.y <= q.body.y + q.body.h);
+      return { id: p.refdes, x: r3(p.x), y: r3(H - p.y), d: p.pads[0]?.drill ?? 3, plated: !p.pads[0]?.npth, ...(owner ? { part: owner.refdes } : {}) };
+    }),
     tallestTop: r3(top),
     lowestBottom: r3(bottom),
     parts,
@@ -416,8 +435,8 @@ export function boardScad(b: BoardView, project: string, brief?: EnclosureBrief,
   L.push(`pcb_size = ${vec(f.size)};             // the outline's bounding box`);
   L.push(`pcb_outline = [${f.outline.map(vec).join(', ')}];`);
   L.push(`pcb_cutouts = [${f.cutouts.map((c) => `[${c.map(vec).join(', ')}]`).join(', ')}];`);
-  L.push('// mounting holes: [id, x, y, diameter, plated]');
-  L.push(`holes = [${f.holes.map((h) => `[${str(h.id)}, ${n(h.x)}, ${n(h.y)}, ${n(h.d)}, ${h.plated}]`).join(', ')}];`);
+  L.push('// mounting holes: [id, x, y, diameter, plated], and part: the part whose locating peg it holds (no post under it)');
+  L.push(`holes = [${f.holes.map((h) => `[${str(h.id)}, ${n(h.x)}, ${n(h.y)}, ${n(h.d)}, ${h.plated}${h.part ? `, ${str(h.part)}` : ''}]`).join(', ')}];`);
   L.push(`tallest_top = ${n(f.tallestTop)};       // highest point of any part (absolute z)`);
   L.push(`lowest_bottom = ${n(f.lowestBottom)};    // lowest point of any part: through-hole leads and bottom parts (absolute z, ≤ 0)`);
   L.push('');
@@ -493,7 +512,7 @@ export function boardScad(b: BoardView, project: string, brief?: EnclosureBrief,
   L.push('}');
   L.push('');
   L.push('module hole_posts(from, d = 6) {');
-  L.push('  for (x = holes) translate([x[1], x[2], from]) cylinder(h = -from, d = d, $fn = 48);');
+  L.push('  for (x = holes) if (len(x) < 6) translate([x[1], x[2], from]) cylinder(h = -from, d = d, $fn = 48);');
   L.push('}');
   L.push('');
   L.push('module label(t, size = 5, font = label_font, halign = "center", valign = "center", spacing = 1) {');

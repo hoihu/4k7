@@ -61,7 +61,7 @@ export const ENCLOSURE_API = `// The script is JavaScript on the Manifold geomet
 // part_info(ref), hole_info(id)                   its entry in parts_info, holes
 // mating_path(ref, { length = ${MATING_PATH_LENGTH}, grow = 0 })     the way a part's plug (card, finger) needs, from its mating face outwards, grown across it: subtract it (grow: clearance) to cut the part's opening
 // keepouts(refs = brief_openings, { grow = 0 })   parts() and the mating paths of refs: where the box must not be
-// hole_posts(from, { d = 6 })                     a post under each mounting hole, from z = from (the floor) up to the board's underside (z = 0)
+// hole_posts(from, { d = 6 })                     a post under each mounting hole (not a part's peg hole), from z = from (the floor) up to the board's underside (z = 0)
 // labels and logos on the box's outside (2D shapes laid on a face, reading the right way from outside)
 // label(string, { size = 5, halign, valign, spacing })    text(), centred on the origin
 // graphic(name, { width, height })                2D: a graphic from graphics (set_enclosure_graphic), centred; scaled to width or height (the other in proportion), both: stretched, neither: as stored
@@ -79,7 +79,7 @@ export function enclosureApiSummary(facts: EnclosureFacts, brief?: EnclosureBrie
   L.push(`pcb_size = ${json(facts.size)}    // the outline's bounding box`);
   L.push(`pcb_outline = ${json(facts.outline)}`);
   L.push(`pcb_cutouts = ${json(facts.cutouts)}`);
-  L.push(`holes = ${json(facts.holes)}    // mounting holes; d: diameter`);
+  L.push(`holes = ${json(facts.holes)}    // mounting holes; d: diameter; part: under that part's body (its locating peg): no post, and the board is not held there`);
   L.push(`tallest_top = ${facts.tallestTop}    // highest point of any part (absolute z)`);
   L.push(`lowest_bottom = ${facts.lowestBottom}    // lowest point of any part: through-hole leads and bottom parts (absolute z, ≤ 0)`);
   L.push('// every part. min, max: the box round it; approx: no 3D body, the box is its footprint at the package height');
