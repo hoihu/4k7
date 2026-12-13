@@ -33,7 +33,7 @@ describe('tool schemas', () => {
       properties: Record<string, { enum?: string[] }>;
       required: string[];
     };
-    expect(q.properties.op?.enum).toEqual(['get_summary', 'get_scorecard', 'find', 'get_component', 'explain', 'get_net', 'get_diagnostics', 'get_ledger', 'get_spec', 'get_review_scopes', 'get_description', 'get_fab_profiles', 'get_schematic', 'get_copper', 'get_neighbourhood', 'get_region_ascii', 'get_net_quality', 'get_changes', 'get_board', 'get_block', 'get_current_map', 'get_power_tree', 'get_pinmap', 'try_placements', 'suggest_moves', 'search_parts', 'get_part', 'list_blocks', 'get_enclosure', 'get_guide']);
+    expect(q.properties.op?.enum).toEqual(['get_summary', 'get_scorecard', 'find', 'get_component', 'explain', 'get_net', 'get_diagnostics', 'get_ledger', 'get_spec', 'get_review_scopes', 'get_description', 'get_fab_profiles', 'get_schematic', 'get_copper', 'get_neighbourhood', 'get_region_ascii', 'get_region_svg', 'get_net_quality', 'get_changes', 'get_board', 'get_block', 'get_current_map', 'get_power_tree', 'get_pinmap', 'try_placements', 'suggest_moves', 'search_parts', 'get_part', 'list_blocks', 'get_enclosure', 'get_guide']);
     expect(q.required).toEqual(['op']);
     expect(Object.keys(q.properties).sort()).toEqual(['at', 'block', 'board', 'brief', 'candidates', 'category', 'cell_mm', 'code', 'constraint', 'drc', 'explore', 'format', 'id', 'include_ok', 'layer', 'limit', 'lines', 'max', 'net', 'nets', 'offset', 'op', 'pad', 'pads', 'part', 'parts', 'project', 'r_mm', 'radius_mm', 'rect', 'ref', 'rot', 'route', 'severity', 'side', 'since', 'text', 'texts', 'topic', 'value', 'worst', 'x_mm', 'y_mm']);
   });
