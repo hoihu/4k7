@@ -5,7 +5,7 @@
  */
 import { type BoardPad, type BoardPart, type BoardView, type Design, type EditOp, type OpResult, padHasPin } from '@4k7/schema';
 import { keepPlacement, placedOf } from './board.ts';
-import { place } from './boardops.ts';
+import { orientationOf, place } from './boardops.ts';
 import { boardCopy, closest, natCmp, queryError, reject, resolveComponent, resolvePins } from './doc.ts';
 import { rotate } from './placer.ts';
 
@@ -449,6 +449,7 @@ export function blockView(d: Design, board: BoardView, q: { block?: string | und
     board_mm: [board.outline.w, board.outline.h],
     parts: parts.map((p) => {
       const common = padSize(p);
+      const orientation = orientationOf(d, board.parts, p);
       return {
         ref: p.refdes,
         value: p.value,
@@ -458,6 +459,7 @@ export function blockView(d: Design, board: BoardView, q: { block?: string | und
         ...(p.side === 'bottom' ? { side: 'bottom' } : {}),
         size_mm: [r2(p.courtyard.w), r2(p.courtyard.h)],
         placed: placedBy(p),
+        ...(orientation ? { orientation } : {}),
         ...(p.follows ? { serves: `${p.follows}${p.followsPin ? `.${p.followsPin}` : ''}${p.belongsDeclared ? '' : ' (guessed)'}` } : {}),
         ...(q.pads === false
           ? {}
