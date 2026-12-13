@@ -147,6 +147,9 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   // REV: a reviewer run's findings (docs/design/reviewers.md §6)
   'REV.DATASHEET': {},
   'REV.SCHEMATIC': {},
+  // RULE (the user's own rules, set_rule)
+  'RULE.MIN_VIAS_PER_PAD': {},
+  'RULE.TRACK_ENTRY_LONG_AXIS': {},
   // SCH
   'SCH.CROSSING': {},
   'SCH.DANGLING': {},

@@ -105,6 +105,12 @@ verifiers store nets, boards and parts by id, as the ledger stores components: `
 check's `entities` name a part by id (`c_5`, `c_5.EN`) and a net as `net:<id>`. The status of each item
 (verified, violated, unverified, waived) is worked out, never stored.
 
+### User rules
+`Design.rules`, by id (`set_rule`, `remove_rule`): layout rules of the user's, held with the DRC ([layout](layout.md) §19).
+Absent when the design has none (never stored empty), so the format number did not change. A `UserRule` has an `id`
+(`rule_…`), a `kind` (`min_vias_per_pad`, `track_entry_long_axis`), the parts it holds (`refs`, `minCapacitance`, `net`
+by id), `count` for `min_vias_per_pad`, and a `source` (`user` or `agent`, with the user's `quote`).
+
 ### Reviews
 `Design.reviews`, by scope key (`record_review`): the reviewer runs ([reviewers](reviewers.md) §3). Absent when the
 design has none (never stored empty), so the format number did not change. A `ReviewRecord`
