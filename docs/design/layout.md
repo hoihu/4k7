@@ -684,7 +684,7 @@ reversed, shorting them (issue #370).
   Not yet: polygons, diagonal rectangles, tapers, the current and glow overlays drawing it square;
   the join to pads and the edge, hole and pour checks take its ends as round (a pad of its net
   within half its short side beyond an end counts as joined).
-- `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad? }`: changes in
+- `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad?, straighten? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it
   stretches. `bend` without `via` (or with `via: []`), the fix `DRAW.ANGLE` names, keeps a track's
@@ -696,6 +696,13 @@ reversed, shorting them (issue #370).
   to a pad of its net) on that pad's axis where it lies within its own radius of it: the via moves
   across, the drop runs straight, the other ends on it go along; a via whose move would come too
   near other copper or the edge stays, and the effect names it and what is in the way (issue #413).
+  `straighten` (the tracks named, and those on the vias named; `straighten` in copperops.ts, issue
+  #406) takes out jogs as the helper's merge does (`mergeJogs`, the same clearance, keep-out and
+  connectivity test, `clearOf`), lets an end on a pad slide within the pad onto the line of the
+  piece after a short first piece (the issue's drop 0.01 mm off its pad's axis), and draws each
+  diagonal/straight/diagonal staircase as one straight and one diagonal piece (straight first, else
+  diagonal first). Ends on vias never move. The effect gives the tracks changed and the pieces gone,
+  and names each track left with a jog or staircase and what is in the way.
 - `tune_length { track? | net?, target_mm? | match?, tolerance_mm?, gap_mm?, height_mm?, side?, near? }`
   (`tune.ts`): a meander of square bumps with 45° corners into a straight stretch of a drawn track,
   to reach a length or match a pair member or a group (docs/design/impedance.md §6); checked
@@ -758,7 +765,7 @@ that piece. The ends never move, and a merge is kept only where the copper stays
 keep-outs) and meets every piece of its net the old one met. On the buck, FB between R1 and R2
 (pads on one line) was laid out 0.028 mm onto the grid and back and is now one straight piece. A jog
 that only a slid corner or a moved via takes out (a drop whose via is 0.01 mm off the pad's line)
-stays, and `DRAW.JOG` names it.
+stays, and `DRAW.JOG` names it (`edit_copper straighten` slides the pad end).
 
 **Nets that look bad, named** (`laidNetsText` in copperops.ts, issue #405). The effect ends with the
 nets the helper laid now (not those with a plane, whose vias are drops) that have 2 or more vias laid
