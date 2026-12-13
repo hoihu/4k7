@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BoardView } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
-import { bulkCaps } from '../src/board.ts';
-import { bulkCapPads, bulkCapViaDrc } from '../src/drc.ts';
+import { bulkCaps, powerPads } from '../src/board.ts';
+import { bulkCapPads, bulkCapViaDrc, padDrop } from '../src/drc.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
 // DRC.BULK_CAP_VIAS: a bulk cap (≥ 10 µF or electrolytic) on a rail with max_current ≥ 1 A whose pad
@@ -177,5 +177,64 @@ describe('drop vias of a bulk cap', () => {
     const pads = bulkCapPads(main, bulkCaps(k.draftDesign(), main));
     expect(pads.map((x) => `${x.part.refdes}.${x.pad.number}`)).toEqual(['C2.2']);
     for (const x of pads) expect(x.stub).toBeLessThanOrEqual(1);
+  });
+});
+
+// get_net plane_vias.power_pads: the other pads a rail's current flows through (an inductor's pads,
+// a regulator's power input and output pins, a connector's supply pins), each with its vias to the
+// plane and the count its net's max_current wants. Listed only: no check of its own. Issue #409, point 1.
+describe('get_net plane_vias.power_pads', () => {
+  type PowerPads = { plane_vias: { power_pads?: { pad: string; part: string; vias: number; stub_mm?: number; for_a: number; wants: number; short?: boolean }[] } };
+  /** The buck on 4 layers with `net` on In2.Cu, routed. */
+  const onPlane = (net: string, ops: unknown[] = []) => {
+    const k = buck();
+    ok(k, [{ op: 'set_board', layers: 4 }, { op: 'set_net', net: '+12V', max_current: 2 }, { op: 'set_plane', layer: 'In2.Cu', net }, ...ops]);
+    routed(k);
+    return k;
+  };
+  const listed = (k: Kernel, net: string) => (k.query({ op: 'get_net', net }) as PowerPads).plane_vias.power_pads;
+
+  it('lists the inductor’s pad on a 2 A rail with its via count and the count wanted', () => {
+    const k = onPlane('+3V3');
+    expect(listed(k, '+3V3')).toEqual([expect.objectContaining({ pad: 'L1.2', part: 'inductor', vias: 1, for_a: 2, wants: 3, short: true })]);
+    expect(listed(k, '+3V3')![0]!.stub_mm).toBeLessThanOrEqual(1);
+    // the bulk caps stay in their own list; no new check
+    expect(k.board().diagnostics.map((x) => x.code)).not.toContain('DRC.POWER_PAD_VIAS');
+  });
+
+  it('lists the regulator’s input pin; the connector’s supply pin is a candidate, but a through-hole one sits in the plane already', () => {
+    const k = onPlane('+12V');
+    const b = k.board();
+    expect(powerPads(k.draftDesign(), b).map((x) => `${x.ref}.${x.pad} ${x.kind}`).sort()).toEqual(['J1.1 connector', 'L1.2 inductor', 'U1.2 regulator']);
+    const pads = listed(k, '+12V')!;
+    expect(pads).toEqual([expect.objectContaining({ pad: 'U1.2', part: 'regulator', vias: 1, for_a: 2, wants: 3, short: true })]);
+    const j1 = b.parts.find((p) => p.refdes === 'J1')!;
+    expect(padDrop(b, j1, j1.pads[0]!, 3)).toBeUndefined();
+    // the regulator's ground pin is not one of them (GND has no max_current here)
+    expect(listed(k, 'GND')).toBeUndefined();
+  });
+
+  it('lists nothing on a net without max_current', () => {
+    expect(listed(onPlane('+3V3', [{ op: 'set_net', net: '+3V3', max_current: null }]), '+3V3')).toBeUndefined();
+    expect(listed(onPlane('+12V', [{ op: 'set_net', net: '+12V', max_current: null }]), '+12V')).toBeUndefined();
+  });
+
+  it('holds on each board of a design of two', () => {
+    const k = twoBoards();
+    ok(k, [
+      { op: 'set_board', board: 'Main', layers: 4 },
+      { op: 'set_board', board: 'LED board', layers: 4 },
+      { op: 'set_plane', board: 'Main', layer: 'In2.Cu', net: '+3V3' },
+      { op: 'set_plane', board: 'LED board', layer: 'In2.Cu', net: '+3V3' },
+    ]);
+    const main = routed(k, 'Main');
+    const led = routed(k, 'LED board');
+    const of = (b: BoardView) => powerPads(k.draftDesign(), b).map((x) => `${x.ref}.${x.pad}`).sort();
+    expect(of(main)).toEqual(['J2.1', 'L1.2']);
+    expect(of(led)).toEqual(['J3.1']);
+    // get_net gives the facts of the board of the net's first pin: the main board's pads only
+    k.board({}, resolveBoard(k.draftDesign(), 'Main').id);
+    expect((k.query({ op: 'get_net', net: '+3V3' }) as { board_facts_for?: string }).board_facts_for).toBe('Main');
+    expect(listed(k, '+3V3')!.map((x) => x.pad)).toEqual(['L1.2']);
   });
 });
