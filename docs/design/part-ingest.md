@@ -65,6 +65,13 @@ the user's local Claude Code through the server, like the app chat.
      MOSFET or transistor in a power package stacks its repeated pins on its three terminals. The
      importer's category description tells the AI how to name such pins;
    - footprints for QFP/QFN, SOIC/SSOP/TSSOP/MSOP/DFN, BGA/CSP and DIP (IPC-7351-style nominal);
+   - two-terminal SMD parts (`CHIP`: chip R/C, power inductors) from the body, or from the
+     datasheet's recommended land as `land_mm` (gap between the pads, one pad along and across the
+     line through both; the importer takes each by what its dimension line measures, since makers
+     letter them differently). `draftToCard` warns when a two-pad land given this way or pad by pad
+     does not fit the body (end to end below 0.7× or over 2.5 mm beyond its length, across below
+     half or well over its width), and `compareDrafts` compares `land_mm` and explicit `pads` too
+     (hoihu/4k7#449);
    - **3D bodies** (boxes and balls: body, gull-wing leads, no-lead terminals, BGA balls, DIP pins,
      pin-1 mark), shown with three.js (`apps/web/src/lib/three-body.ts`, loaded on demand), the same
      renderer and data the board's 3D view will use. Export (STEP/GLB) comes with the board work.

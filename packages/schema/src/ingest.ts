@@ -61,6 +61,16 @@ export const PackageInfo = z.object({
   lead_width_mm: mm.optional().describe('Lead width b'),
   height_mm: mm.optional(),
   exposed_pad_mm: dims.optional().describe('QFN/DFN thermal pad width × length'),
+  land_mm: z
+    .object({
+      gap: mm.describe('Between the two pads, inner edge to inner edge'),
+      along: mm.describe('One pad, measured along the line through both pads'),
+      across: mm.describe('One pad, measured across that line'),
+    })
+    .optional()
+    .describe(
+      'CHIP family (chip resistors and capacitors, moulded and power inductors, other two-terminal SMD parts): the recommended land pattern where the datasheet gives one. Its letters (a, b, c …) and words ("width", "length") mean different things from maker to maker: take each value by what its dimension line in the drawing measures. Check: gap + 2 × along is about the body length (up to 2 mm more), across about the body width. Overrides the pads generated from the body',
+    ),
   grid: z.object({ rows: z.number().int().positive(), cols: z.number().int().positive() }).optional().describe('BGA ball matrix'),
   ball_mm: mm.optional().describe('BGA ball diameter'),
   page: z.number().int().optional().describe('Datasheet page with the package drawing'),
