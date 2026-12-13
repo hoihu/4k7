@@ -92,6 +92,42 @@ describe('wire', () => {
     const pts = Array.from({ length: w.pts.length / 2 }, (_, i) => [w.pts[2 * i]! - page.x, w.pts[2 * i + 1]! - page.y]);
     expect(pts.some(([x, y]) => Math.abs(x! - vx) <= 50 && Math.abs(y! - 1500) <= 50)).toBe(true);
   });
+
+  /** A divider standing upright on page 1 at R1's x, R2 at `y2` (at 3400 its top pin is on R1's bottom one). */
+  const divider = (y2: number, page2 = 1) => {
+    const k = new Kernel();
+    const r = k.transact({
+      summary: 'divider',
+      ops: [
+        { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '10k' } },
+        { op: 'add_part', part: 'generic:R', refdes: 'R2', params: { resistance: '10k' } },
+        { op: 'connect', pins: ['R1.2', 'R2.1'], net: 'FB' },
+        { op: 'connect', pins: ['R1.1'], net: 'VOUT' },
+        { op: 'connect', pins: ['R2.2'], net: 'GND' },
+        { op: 'place_symbol', ref: 'R1', page: 1, x: 5000, y: 3000, orient: 'upright' },
+        { op: 'place_symbol', ref: 'R2', page: page2, x: 5000, y: y2, orient: 'upright' },
+      ],
+    } as never);
+    expect(r.status).toBe('ok');
+    return k;
+  };
+
+  it('takes two pins that touch on one page as joined already, not as on different pages', () => {
+    const k = divider(3400);
+    const s = sheetOf(k);
+    expect(s.pages.length).toBe(1);
+    expect([pinOf(s, 'R2', '1').x, pinOf(s, 'R2', '1').y]).toEqual([pinOf(s, 'R1', '2').x, pinOf(s, 'R1', '2').y]);
+    const r = k.transact({ summary: 'wire', ops: [{ op: 'wire', from: 'R1.2', to: 'R2.1' }] } as never);
+    expect(r.status).toBe('ok');
+    expect(r.results[0]!.effect).toMatch(/R1\.2 and R2\.1 touch.*nothing drawn/);
+  });
+
+  it('refuses a wire between pins on two pages', () => {
+    const k = divider(3400, 2);
+    expect(sheetOf(k).pages.length).toBe(2);
+    const r = k.transact({ summary: 'wire', ops: [{ op: 'wire', from: 'R1.2', to: 'R2.1' }] } as never);
+    expect(r.rejection?.message).toMatch(/R1\.2 and R2\.1 are on different pages/);
+  });
 });
 
 /**

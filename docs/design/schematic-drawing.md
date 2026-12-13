@@ -571,7 +571,8 @@ bends, crossings, running through parts or text. That is the largest piece of ne
      never runs through a part, along a wire of another net or onto another net's pin or wire end, crosses other wires only straight across,
      and pays for bends (300), crossings (400) and running through labels or names (600); it turns on
      the target's grid so the wire does not end in a short jog. `via` forces corners. Net labels at
-     the two pins are taken away. `NO_PATH` asks for corners or a move.
+     the two pins are taken away. `NO_PATH` asks for corners or a move. Two pins on one point touch,
+     which joins them already: `wire` draws nothing and says so (it is not a wire across pages).
    - `label` replaces what labels a pin (its labels, and a lead that only ends in a label) by a net
      label pointing `dir`, or by a supply symbol, which always points its own way. A net label across
      the pin's direction stands on a 200-mil lead, so a label at a top or bottom pin can be horizontal.
