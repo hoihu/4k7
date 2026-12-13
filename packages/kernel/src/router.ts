@@ -48,6 +48,12 @@ export interface RouteInput {
   parts: BoardPart[];
   /** Nets drawn with power width when their pads allow it. */
   powerNets: Set<string>;
+  /**
+   * Bulk caps on a rail with a current (refdes, as DRC.BULK_CAP_VIAS reads them): a via of a pad's
+   * net may stand right beside that pad in the courtyard's margin (not under the body), so its drop
+   * is short. See docs/design/layout.md.
+   */
+  bulkCaps?: string[];
   /** Track width per net (the user's choice, mm), where its pads allow it; else the class width. */
   netWidths?: Record<string, number>;
   /**

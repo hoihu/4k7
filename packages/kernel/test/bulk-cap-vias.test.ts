@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BoardView } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
-import { bulkCapViaDrc } from '../src/drc.ts';
+import { bulkCaps } from '../src/board.ts';
+import { bulkCapPads, bulkCapViaDrc } from '../src/drc.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
 // DRC.BULK_CAP_VIAS: a bulk cap (≥ 10 µF or electrolytic) on a rail with max_current ≥ 1 A whose pad
@@ -42,6 +43,7 @@ const beside = (k: Kernel, ref: string, num: string, n: number) => {
       : { x_mm: r2(pad.x + Math.sign(pad.x - part.x) * (pad.w / 2 + off)), y_mm: r2(pad.y + along) };
   });
 };
+const CURRENT = ['DRC.CURRENT_UNVERIFIED', 'DRC.VIA_CURRENT', 'DRC.CURRENT_UNKNOWN'];
 const THREE_A = { op: 'set_net', net: '+3V3', max_current: 3 };
 
 describe('DRC.BULK_CAP_VIAS', () => {
@@ -99,5 +101,81 @@ describe('DRC.BULK_CAP_VIAS', () => {
     expect(of(led, 'C11').length).toBeGreaterThan(0);
     expect(of(led, 'C2')).toEqual([]);
     expect(of(k.board(), 'C11')).toEqual([]);
+  });
+});
+
+// The route helper's drop of a bulk cap's pad: right beside the pad (within BULK_CAP_STUB of its
+// edge), in the courtyard's margin where the end beyond it is crowded. Issue #409, point 3.
+describe('drop vias of a bulk cap', () => {
+  /** C11 (`cap`) on +3V3 (its own In2.Cu plane, 3 A) and GND, at the board's right edge: nothing beyond its pad 2. */
+  const atEdge = (cap: Record<string, string> = { capacitance: '220uF', voltage: '16V' }, part = 'generic:CP', ops: unknown[] = []) => {
+    const k = bulk([THREE_A, { op: 'set_plane', layer: 'In2.Cu', net: '+3V3' }], cap, part);
+    ok(k, [{ op: 'place', ref: 'C11', x_mm: 30, y_mm: 20, rot: 0 }, ...ops]);
+    return k;
+  };
+  /** Each of C11's pads: the nearest via of its net, and how far that via's centre lies off the pad's edge (mm). */
+  const drops = (b: BoardView, ref = 'C11') =>
+    b.parts
+      .find((p) => p.refdes === ref)!
+      .pads.map((pad) => {
+        const off = (v: { x: number; y: number }) => Math.hypot(Math.max(Math.abs(v.x - pad.x) - pad.w / 2, 0), Math.max(Math.abs(v.y - pad.y) - pad.h / 2, 0));
+        const via = b.vias.filter((v) => v.netId === pad.netId).sort((x, y) => off(x) - off(y))[0]!;
+        return { pad: pad.number, via, stub: Math.round(off(via) * 100) / 100 };
+      });
+  // (one via for 3 A is DRC.VIA_CURRENT's: more vias are add_vias')
+  const errors = (b: BoardView) => b.diagnostics.filter((x) => x.severity === 'error' && x.code.startsWith('DRC.') && !CURRENT.includes(x.code));
+
+  it('puts a 220 µF cap’s drop via right beside its pad where the end beyond it is crowded (was 3.85 mm off it)', () => {
+    const k = atEdge();
+    const b = routed(k);
+    const c = b.parts.find((p) => p.refdes === 'C11')!;
+    // pad 2 ends 0.55 mm from the board's edge: its drop used to go round the courtyard, 3.85 mm off the pad
+    expect(c.pads[1]!.x + c.pads[1]!.w / 2).toBeGreaterThan(b.outline.w - 1);
+    for (const d of drops(b)) expect(d.stub, `C11.${d.pad}`).toBeLessThanOrEqual(1);
+    // no stub DRC.BULK_CAP_VIAS names (only the count the current wants, add_vias' part)
+    expect(of(b, 'C11').map((x) => x.message)).not.toContainEqual(expect.stringMatching(/stub|no via/));
+    expect(errors(b)).toEqual([]);
+  });
+
+  it('leaves a 100 nF cap’s drops to the land-pattern rule as before', () => {
+    const k = atEdge({ capacitance: '100nF', voltage: '25V', package: '0402' }, 'generic:C');
+    const b = routed(k);
+    const cy = b.parts.find((p) => p.refdes === 'C11')!.courtyard;
+    const r = b.rules.viaPad / 2;
+    for (const d of drops(b)) expect(d.via.x > cy.x - r && d.via.x < cy.x + cy.w + r && d.via.y > cy.y - r && d.via.y < cy.y + cy.h + r, `C11.${d.pad}`).toBe(false);
+    expect(errors(b)).toEqual([]);
+  });
+
+  it('falls back to the old drop where vias may not stand beside the pad', () => {
+    // a keep-out for vias over the courtyard's margin round pad 2 (in the part's frame: pad 2 at +3.25, 0)
+    const k = atEdge(undefined, undefined, [{ op: 'add_keepout', name: 'no vias', part: 'C11', rect: { x_mm: -0.5, y_mm: -3.5, width_mm: 6.5, height_mm: 7 }, forbid: ['vias'] }]);
+    const b = routed(k);
+    const d = drops(b)[1]!;
+    expect(d.stub).toBeGreaterThan(1);
+    expect(errors(b)).toEqual([]);
+  });
+
+  it('holds on each board of a design of two', () => {
+    const k = twoBoards();
+    ok(k, [
+      { op: 'set_board', board: 'LED board', layers: 4 },
+      { op: 'add_part', part: 'generic:CP', refdes: 'C11', params: { capacitance: '220uF', voltage: '10V' }, sheet: 'LED' },
+      { op: 'connect', pins: ['C11.1'], net: '+3V3' },
+      { op: 'connect', pins: ['C11.2'], net: 'GND' },
+      THREE_A,
+    ]);
+    const led = resolveBoard(k.draftDesign(), 'LED board').id;
+    const w = k.board({}, led).outline.w;
+    ok(k, [{ op: 'place', board: 'LED board', ref: 'C11', x_mm: w, y_mm: 6, rot: 0 }]);
+    const b = routed(k, 'LED board');
+    const c = b.parts.find((p) => p.refdes === 'C11')!;
+    expect(c.pads[1]!.x + c.pads[1]!.w / 2).toBeGreaterThan(b.outline.w - 1);
+    expect(drops(b)[1]!.stub).toBeLessThanOrEqual(1);
+    expect(errors(b)).toEqual([]);
+    // the main board's bulk cap (C2, 47 µF on the 3 A rail) drops as close; each board its own
+    const main = routed(k, 'Main');
+    const pads = bulkCapPads(main, bulkCaps(k.draftDesign(), main));
+    expect(pads.map((x) => `${x.part.refdes}.${x.pad.number}`)).toEqual(['C2.2']);
+    for (const x of pads) expect(x.stub).toBeLessThanOrEqual(1);
   });
 });

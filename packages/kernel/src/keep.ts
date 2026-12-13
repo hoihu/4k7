@@ -7,7 +7,7 @@
  * the router as it lies (RouteInput.keep), which then routes only the connections left open.
  */
 import { cutoutDistance, insideBoard, padCapsule, roundPadDist, type BoardPad, type CopperLayer, type Track, type Via } from '@4k7/schema';
-import { segDist, segmentsOf, segSegDist } from './geom.ts';
+import { besideOwnPad, BULK_CAP_STUB, segDist, segmentsOf, segSegDist } from './geom.ts';
 import type { RouteInput } from './router.ts';
 import { trackInKeepout, viaInKeepout } from './keepgeo.ts';
 
@@ -147,6 +147,8 @@ export function keptCopper(input: RouteInput, before: { tracks: Track[]; vias: V
         if (part.pads.length > 3) continue;
         const c = part.courtyard;
         const r = rules.viaPad / 2;
+        // (beside a bulk cap's pad of its net, as the router lays its drop)
+        if (input.bulkCaps?.includes(part.refdes) && besideOwnPad(part, v.x, v.y, r, v.netId, BULK_CAP_STUB)) continue;
         if (v.x > c.x - r + EPS && v.x < c.x + c.w + r - EPS && v.y > c.y - r + EPS && v.y < c.y + c.h + r - EPS) return false;
       }
     }
