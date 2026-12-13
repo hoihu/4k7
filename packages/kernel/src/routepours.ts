@@ -2,7 +2,7 @@
  * One pass of the router, its planes and pours (router.ts): the areas they may fill on the grid, in
  * islands, and their exact geometry.
  */
-import { boardPolygon, cutoutBounds, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeAreaGap, planeClearance, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, buttCorners, cutoutBounds, trackPieces, type Track, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeAreaGap, planeClearance, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
 import { r3, segDist } from './geom.ts';
 import { G, islandsOf, type PassGrid, type Plane } from './routegrid.ts';
 
@@ -202,7 +202,7 @@ export function passPours(grid: PassGrid) {
       if (padNet[idx] === rg.pnet || !(p.drill || p.layers.includes(pl.layer))) return;
       cuts.push(...padCuts(p, gapOf(p.netId), toCopper(true, pl.layer)));
     });
-    for (const t of tracks) if (t.netId !== pl.netId && t.layer === pl.layer) cuts.push({ k: 'stroke', pts: t.pts, w: r3(t.width + 2 * gapOf(t.netId)) });
+    for (const t of tracks) if (t.netId !== pl.netId && t.layer === pl.layer) cuts.push(...trackCuts(t, gapOf(t.netId)));
     for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(Math.max(v.pad + 2 * gapOf(v.netId), 2 * viaReach(v, pl.layer))) });
     // thermal reliefs round its own pads (not its vias): a ring cut, spokes back where no other net is in the way
     const gap = look.ring;
@@ -291,6 +291,25 @@ export function padCuts(p: BoardPad, g: number, toCopper: number): ZoneCut[] {
     const r = h.r + toCopper;
     if (r > Math.min(p.w, p.h) / 2 + g + 1e-9) out.push(h.ax === h.bx && h.ay === h.by ? { k: 'circle', x: p.x, y: p.y, d: r3(2 * r) } : { k: 'stroke', pts: [r3(h.ax), r3(h.ay), r3(h.bx), r3(h.by)], w: r3(2 * r) });
   }
+  return out;
+}
+
+/**
+ * A plane's cuts round a track of another net: its copper as it is (trackPieces: a square end, a
+ * taper's trapezoid, a filled polygon) grown by the gap `g`. A round-ended track is one stroke; a
+ * shaped piece is the polygon itself and a stroke 2g wide round its outline, which together are
+ * exactly the shape grown by g. See docs/design/layout.md.
+ */
+export function trackCuts(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper' | 'fill'>, g: number): ZoneCut[] {
+  const grown = (c: number[]): ZoneCut[] => [
+    { k: 'poly', pts: c },
+    { k: 'stroke', pts: [...c, c[0]!, c[1]!], w: r3(2 * g) },
+  ];
+  if (t.fill) return grown(t.pts);
+  const { round, butt, poly } = trackPieces(t);
+  const out: ZoneCut[] = round.length ? [{ k: 'stroke', pts: round, w: r3(t.width + 2 * g) }] : [];
+  for (const s of butt) out.push(...grown(buttCorners(s, t.width)));
+  for (const c of poly) out.push(...grown(c));
   return out;
 }
 

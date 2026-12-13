@@ -161,8 +161,11 @@ pours last). What changed:
   outline) and the hole check (`holeCopperDrc`: its four-cornered piece) measure a square end as it
   is. Not yet: the route helper's track meeting the end of a thinner one drawn by hand (it joins
   copper along a track or by a via, rarely end to end), tapers, copper
-  polygons (`draw_rect`, `draw_polygon`); a pour's cut round a track still takes a square end as the round one (more copper, so
-  never a gap missed).
+  polygons (`draw_rect`, `draw_polygon`). A pour's cut round another net's track takes its true
+  copper (`trackCuts`, routepours.ts: the round pieces a stroke, a square end, a taper's trapezoid
+  and a polygon each the shape itself and a band of the clearance round its outline), so the pour
+  comes as near a square end as the clearance allows, not round where the copper is not; the selected
+  net's glow and the current heat map draw the same shapes (`trackShape`, apps/web).
 - **Tapers at a width change** (issue #381). `Track.taper` (`{ end, mm, to }` per end) narrows a
   track over its last `mm` along its end piece from its width to `to`: `trackPieces` gives the
   trapezoid as a convex polygon (`poly`) and the track itself ends square where it begins; the
@@ -171,8 +174,8 @@ pours last). What changed:
   `edit_copper taper_mm` (`taperSteps`, geom.ts) set it on the widest track ending at a joint of
   their tracks' net and layer, narrowing to the next widest there; `edit_copper taper_mm 0` takes
   it away, a new width drops a taper it no longer narrows by. No default length: the agent gives it.
-  Not yet: the 3D view (draws the track square-ended without the trapezoid), the current and glow
-  overlays, the pour cut (takes the full width, more copper cut, never a gap missed).
+  The 3D view, the selected net's glow, the current heat map and a pour's cut round it (the
+  trapezoid grown by the clearance) take that polygon too.
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
   over the pad toward the next pin and the body. Now `draw_track` (`padEntry`, copperops.ts), where
@@ -713,8 +716,8 @@ reversed, shorting them (issue #370).
   anchored to the pads (it stays where it is drawn when a part moves). `drawnDrc` takes such a track
   (one straight piece, square at both ends) as a shape: no `DRAW.DANGLING` where it overlaps copper
   of its net anywhere, no `DRC.PAD_OVERHANG` (it is drawn as meant); `get_copper` gives its `rect`.
-  Not yet: diagonal rectangles (`draw_polygon` draws those), tapers, the current and glow overlays drawing it square;
-  the join to pads and the edge, hole and pour checks take its ends as round (a pad of its net
+  The current and glow overlays and a pour's cut round it draw it square. Not yet: diagonal
+  rectangles (`draw_polygon` draws those), tapers; the join to pads and the edge, hole and pour checks take its ends as round (a pad of its net
   within half its short side beyond an end counts as joined).
 - `draw_polygon { points, net, layer? }` (issue #381): a filled polygon of copper, any angles, its
   corners in order (at least 3, no edges that cross or touch, refused with `INVALID_OP`). It is a
@@ -728,8 +731,9 @@ reversed, shorting them (issue #370).
   out). The Gerbers draw it as a region, KiCad as a filled `gr_poly` on its net (as a square end),
   the view and get_region_svg as the filled polygon; `get_copper` gives its `polygon`. Not anchored
   to pads: a part moving leaves it where it is. It has no ends, so `taper_mm` neither tapers it nor
-  tapers a track to it (`taperSteps` skips it; `edit_copper taper_mm` on it is refused). Not yet:
-  the 3D view, the current map through it.
+  tapers a track to it (`taperSteps` skips it; `edit_copper taper_mm` on it is refused). The 3D
+  view draws it as a slab of its outline, the selected net's glow round its outline, and a pour of
+  another net is cut by its area and the clearance round it. Not yet: the current map through it.
 - `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad?, straighten? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it
