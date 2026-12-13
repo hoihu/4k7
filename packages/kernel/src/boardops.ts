@@ -3,11 +3,13 @@
  * where parts stand.
  */
 import { footprintFor, packageOf } from '@4k7/parts';
-import { autoTabs, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Component, type Constraint, type CopperLayer, type Cutout, DEFAULT_PANEL, type Design, type EditOp, type FabLimits, fabPresets, type FabProfile, findFabPreset, type HoleCorner, type MountingHole, type OpResult, padHasPin, PANEL_SIDES, type PanelSettings, type PanelSide, type PlaneArea, type PlaneStyle, pointBounds, raiseRules, roundPadDist, type RuleKey, ruleLimit, type SilkGraphic, textFigures, unknownGlyphs, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
+import { autoTabs, type BoardPad, type BoardPart, type BoardSettings, type BoardView, type Component, type Constraint, type CopperLayer, type Cutout, DEFAULT_PANEL, type Design, type EditOp, type FabLimits, fabPresets, type FabProfile, findFabPreset, type HoleCorner, type MountingHole, type OpResult, padHasPin, PANEL_SIDES, type PanelSettings, type PanelSide, type PlaneArea, type PolarityKind, type PlaneStyle, pointBounds, raiseRules, roundPadDist, type RuleKey, ruleLimit, type SilkGraphic, textFigures, unknownGlyphs, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
 import { findArtwork, listArtwork } from './artwork.ts';
 import { dropOffset, dropSpot, keepPlacement, placedOf, storedPlacement } from './board.ts';
 import { autoPlanes, padNet } from './placer.ts';
 import { routability } from './congestion.ts';
+import { padOfPin, polarityOf } from './marks.ts';
+import { direction } from './neighbourhood.ts';
 import { boardCopy, cardOf, findNet, isPowerNet, madeBy, nextId, pinLabel, reject, resolveComponent, resolvePins } from './doc.ts';
 import { fabViaRingIssue, underBody, viaRingIssue } from './drc.ts';
 import { r3 } from './geom.ts';
@@ -763,6 +765,57 @@ export function place(d: Design, op: Extract<EditOp, { op: 'place' }>, by: 'user
 /** How near a pin of the net must be for padFacing to look at it, and how much further the pad may be than the other (mm). */
 const FACING = { near: 15, slack: 0.5 };
 
+/** A two-pin part's pads on a signal net (the other pad not on it) with the nearest pin of that net on another placed part, within FACING.near. */
+function facingPins(d: Design, parts: BoardPart[], me: BoardPart) {
+  if (me.parked || me.pads.length !== 2) return [];
+  return me.pads.flatMap((pad, i) => {
+    const net = pad.netId ? d.nets[pad.netId] : undefined;
+    const other = me.pads[1 - i]!;
+    if (!net || isPowerNet(net) || other.netId === pad.netId) return [];
+    let best: { part: BoardPart; pin: BoardPad; dist: number } | undefined;
+    for (const p of parts) {
+      if (p === me || p.parked) continue;
+      for (const q of p.pads) {
+        if (q.netId !== pad.netId) continue;
+        const dist = Math.hypot(q.x - pad.x, q.y - pad.y);
+        if (dist <= FACING.near && (!best || dist < best.dist)) best = { part: p, pin: q, dist };
+      }
+    }
+    return best ? [{ pad, other, net: net.name, ...best }] : [];
+  });
+}
+
+/** What get_component and get_block say about which way a placed part faces. */
+export interface Orientation {
+  /** A two-pin part: per pad on a signal net, the nearest pin of that net, whether the pad faces it (as padFacing judges) and the angle between the pad's side and the pin, both seen from the part's centre (0: straight ahead, 180: behind). */
+  facing?: { pad: string; net: string; pin: string; faces: boolean; angle_deg: number }[];
+  /** A polarised part: the pad its mark is on (pin 1, cathode or plus) and which side of the part's centre that is, in board directions (y down: N is up). */
+  mark?: { kind: PolarityKind; pad: string; dir: string };
+}
+
+/**
+ * Which way a placed part faces, as facts the agent reads instead of a picture: for a two-pin part
+ * whether each signal pad faces the pin it connects to, for a polarised part where its mark is.
+ * Undefined when there is nothing to say (parked, or neither applies). See docs/design/layout.md §18.
+ */
+export function orientationOf(d: Design, parts: BoardPart[], me: BoardPart): Orientation | undefined {
+  if (me.parked) return undefined;
+  const facing = facingPins(d, parts, me).map(({ pad, other, net, part, pin }) => {
+    const far = (a: Pick<BoardPad, 'x' | 'y'>) => Math.hypot(pin.x - a.x, pin.y - a.y);
+    const out = Math.atan2(pad.y - me.y, pad.x - me.x);
+    const to = Math.atan2(pin.y - me.y, pin.x - me.x);
+    let angle = Math.abs(((to - out) * 180) / Math.PI) % 360;
+    if (angle > 180) angle = 360 - angle;
+    return { pad: pad.number, net, pin: `${part.refdes}.${pin.number}`, faces: far(pad) - far(other) <= FACING.slack, angle_deg: Math.round(angle) };
+  });
+  const comp = d.components[me.componentId];
+  const card = comp ? cardOf(d, comp.part) : undefined;
+  const pol = card ? polarityOf(card) : null;
+  const markPad = pol && pol !== 'unknown' ? padOfPin(me.pads, pol.pin) : undefined;
+  const mark = pol && pol !== 'unknown' && markPad ? { kind: pol.kind, pad: markPad.number, dir: direction(markPad.x - me.x, markPad.y - me.y) } : undefined;
+  return facing.length || mark ? { ...(facing.length ? { facing } : {}), ...(mark ? { mark } : {}) } : undefined;
+}
+
 /**
  * After place: a two-pin part whose pad on a signal net faces away from the nearest pin of that net
  * on another part (the other pad nearer to it), as one sentence naming the turn that faces it;
@@ -773,22 +826,8 @@ export function padFacing(d: Design, ref: string): string {
   const comp = resolveComponent(d, ref);
   const now = placedOf(d);
   const me = now.parts.find((p) => p.componentId === comp.id);
-  if (!me || me.parked || me.pads.length !== 2) return '';
-  const looks = me.pads.flatMap((pad, i) => {
-    const net = pad.netId ? d.nets[pad.netId] : undefined;
-    const other = me.pads[1 - i]!;
-    if (!net || isPowerNet(net) || other.netId === pad.netId) return [];
-    let best: { part: BoardPart; pin: BoardPad; dist: number } | undefined;
-    for (const p of now.parts) {
-      if (p === me || p.parked) continue;
-      for (const q of p.pads) {
-        if (q.netId !== pad.netId) continue;
-        const dist = Math.hypot(q.x - pad.x, q.y - pad.y);
-        if (dist <= FACING.near && (!best || dist < best.dist)) best = { part: p, pin: q, dist };
-      }
-    }
-    return best ? [{ pad, other, net: net.name, ...best }] : [];
-  });
+  if (!me) return '';
+  const looks = facingPins(d, now.parts, me);
   if (looks.length !== 1) return ''; // none, or a part between two signals (which way is right is not for one pin to say)
   const { pad, other, net, part, pin } = looks[0]!;
   const far = (a: Pick<BoardPad, 'x' | 'y'>) => Math.hypot(pin.x - a.x, pin.y - a.y);

@@ -89,6 +89,7 @@ import { MIN_FREE, circuitSignature, guardOp, measure, positions, resolveScope, 
 import { schematicChecks } from './schcheck.ts';
 import { tryPlacements } from './trial.ts';
 import { blockView } from './blocklayout.ts';
+import { orientationOf, type Orientation } from './boardops.ts';
 import { suggestMoves } from './suggest.ts';
 import { neighbourhood, type Centre } from './neighbourhood.ts';
 import { REGION_MAX_MM, regionAscii } from './regionascii.ts';
@@ -1215,18 +1216,22 @@ export class Kernel {
     const posed = q.x_mm !== undefined || q.y_mm !== undefined || q.rot !== undefined || q.side !== undefined;
     let pose = { x: q.x_mm ?? 0, y: q.y_mm ?? 0, rot: q.rot ?? 0, side: q.side ?? side };
     let frame = posed ? `at x ${pose.x}, y ${pose.y}, rot ${pose.rot}, ${pose.side}${q.x_mm === undefined && q.y_mm === undefined ? ': offsets from the centre' : ''}` : 'offsets from the centre at rot 0: not on the board';
+    let orientation: Orientation | undefined;
     if (!posed) {
       const bid = boardOf(d, c);
-      const now = this.boardPlacement(bid).parts.find((p) => p.componentId === c.id);
+      const placed = this.boardPlacement(bid).parts;
+      const now = placed.find((p) => p.componentId === c.id);
       if (now && !now.parked) {
         pose = { x: now.x, y: now.y, rot: now.rot, side: now.side };
         frame = `on the board now${multiBoard(d) ? ` (${d.boards![bid]!.name})` : ''}: x ${now.x}, y ${now.y}, rot ${now.rot}, ${now.side}`;
+        orientation = orientationOf(d, placed, now);
       }
     }
     const pads = padsAtPose(d, c, pose);
     if (!pads) return {};
     const card = cardOf(d, c.part);
     return {
+      ...(orientation ? { orientation } : {}),
       pads_frame: `pad centres in mm, ${frame}`,
       pads: pads.map((p) => {
         const name = card?.pins.find((x) => x.number === p.number)?.name;
