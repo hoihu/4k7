@@ -175,3 +175,66 @@ describe('the router: a laid track that necks into a small pad', () => {
     ]);
   });
 });
+
+/**
+ * PWR (track_mm 1.5) from J9.1 to R9.1, an 0603 pad too small for it: the router and the route helper
+ * neck into the pad, and the wide piece's end meets the neck square (routetracks.ts). See docs/design/layout.md.
+ */
+function powerNet(k: Kernel, opts: { board?: string; drawn?: boolean } = {}) {
+  const on = opts.board ? { board: opts.board } : {};
+  const sheet = opts.board ? { sheet: 'LED' } : {};
+  ok(
+    k,
+    { op: 'set_board', ...on, width_mm: 44, height_mm: 30 },
+    { op: 'add_part', part: 'generic:CONN_1x2', refdes: 'J9', ...sheet },
+    { op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '1', package: '0603' }, ...sheet },
+    { op: 'connect', pins: ['J9.1', 'R9.1'], net: 'PWR' },
+    { op: 'connect', pins: ['J9.2', 'R9.2'], net: 'PGND' },
+    { op: 'set_net', net: 'PWR', track_mm: 1.5 },
+    { op: 'place', ...on, ref: 'J9', x_mm: 8, y_mm: 15, rot: 0 },
+    { op: 'place', ...on, ref: 'R9', x_mm: 36, y_mm: 15, rot: 0 },
+    ...(opts.drawn ? [{ op: 'set_copper_mode', ...on, mode: 'drawn', keep: false }] : []),
+    { op: 'route', ...on },
+  );
+}
+/** Every place two tracks of a net meet end to end on a layer at different widths: the wider one's cap there. */
+function steps(b: BoardView, net: string) {
+  const id = Object.entries(b.netNames).find(([, n]) => n === net)![0];
+  const ts = b.tracks.filter((t) => t.netId === id);
+  const ends = (t: (typeof ts)[number]) => [0, t.pts.length - 2].map((i, end) => ({ x: t.pts[i]!, y: t.pts[i + 1]!, end }));
+  const out: { wide: number; narrow: number; cap: string }[] = [];
+  for (const a of ts) for (const u of ts) {
+    if (a === u || a.layer !== u.layer || a.width <= u.width + 1e-9) continue;
+    for (const e of ends(a)) if (ends(u).some((f) => Math.hypot(f.x - e.x, f.y - e.y) < 1e-6)) out.push({ wide: a.width, narrow: u.width, cap: a.caps?.[e.end] ?? 'round' });
+  }
+  return out;
+}
+
+describe('the router and the route helper: a wide track necking into a pad ends square', () => {
+  for (const drawn of [false, true]) {
+    it(`${drawn ? 'route helper (drawn copper)' : 'router copper'}: the 1.5 mm piece meets the neck into R9.1 square; thin nets keep round ends; no clearance errors`, async () => {
+      const k = buck({ accept: false });
+      powerNet(k, { drawn });
+      const b = k.board();
+      const s = steps(b, 'PWR');
+      expect(s.length).toBeGreaterThan(0);
+      expect(s.every((x) => x.wide === 1.5 && x.cap === 'square'), JSON.stringify(s)).toBe(true);
+      // a net routed at one width all along: round ends, as before
+      const oneWidth = (n: string) => new Set(b.tracks.filter((t) => t.netId === n).map((t) => t.width)).size === 1;
+      expect(b.tracks.filter((t) => oneWidth(t.netId)).length).toBeGreaterThan(0);
+      expect(b.tracks.filter((t) => oneWidth(t.netId) && t.caps)).toEqual([]);
+      expect(clearance(b)).toEqual([]);
+      expect(await copper(b)).toContain('G36');
+    });
+  }
+
+  it('holds per board on twoBoards: the LED board\'s neck squared, the main board\'s tracks untouched', () => {
+    const k = twoBoards();
+    const led = resolveBoard(k.draftDesign(), 'LED board').id;
+    powerNet(k, { board: 'LED board', drawn: true });
+    const s = steps(k.board({}, led), 'PWR');
+    expect(s.length).toBeGreaterThan(0);
+    expect(s.every((x) => x.cap === 'square'), JSON.stringify(s)).toBe(true);
+    expect(k.board().tracks.some((t) => t.caps)).toBe(false);
+  });
+});
