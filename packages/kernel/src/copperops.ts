@@ -2088,7 +2088,8 @@ export function checkCopper(d: Design, ids: Set<string>): Diagnostic[] {
   const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies), ...userRuleDrc(d, b, ids)];
   const fab = b.fab?.limits;
   if (fab) {
-    for (const t of b.drawn?.tracks ?? []) if (ids.has(t.id) && t.width < fab.track - 0.005) out.push({ code: 'DRC.FAB_TRACK', severity: 'error', message: `Track ${t.id} is ${t.width} mm wide; ${b.fab!.house} makes ${fab.track} mm at the narrowest.`, at: { x: t.pts[0]!, y: t.pts[1]! }, entities: [t.id] });
+    // (a filled polygon, draw_polygon, has no width: it is stored 0 wide; fabdrc.ts skips it too)
+    for (const t of b.drawn?.tracks ?? []) if (ids.has(t.id) && !t.fill && t.width < fab.track - 0.005) out.push({ code: 'DRC.FAB_TRACK', severity: 'error', message: `Track ${t.id} is ${t.width} mm wide; ${b.fab!.house} makes ${fab.track} mm at the narrowest.`, at: { x: t.pts[0]!, y: t.pts[1]! }, entities: [t.id] });
     for (const v of b.drawn?.vias ?? []) {
       if (ids.has(v.id) && ((fab.viaDrill !== undefined && v.drill < fab.viaDrill - 0.005) || (fab.viaPad !== undefined && v.pad < fab.viaPad - 0.005))) out.push({ code: 'DRC.FAB_VIA', severity: 'error', message: `Via ${v.id} (${v.drill}/${v.pad} mm) is below ${b.fab!.house}'s smallest (${fab.viaDrill ?? '–'}/${fab.viaPad ?? '–'} mm).`, at: { x: v.x, y: v.y }, entities: [v.id] });
     }

@@ -730,7 +730,8 @@ reversed, shorting them (issue #370).
   and tracks of its net it overlaps (one wholly inside too; `fillTakes*`, keep.ts), the clearance
   check (`copperDrc`: its triangles, so copper of another net inside it is a short), the edge check
   (its outline). `drawnDrc` only warns `DRAW.DANGLING` when it touches no copper of its net; the
-  neck, acid-trap and fab-width checks leave it out. The current check (`polygonCurrent`,
+  neck, acid-trap and fab-width checks leave it out (`DRC.FAB_TRACK` on the board and in the check
+  each edit returns, issue #451). The current check (`polygonCurrent`,
   current.ts) judges it as a track as wide as its narrowest section between the copper of its net
   it touches: the widest disc that gets inside it from each of those to the others (on a grid of
   at most 40000 cells, so a little narrower, never wider), for the net's whole current (it is not
