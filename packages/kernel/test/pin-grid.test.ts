@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { Kernel } from '../src/index.ts';
+import { buck, twoBoards } from './fixtures.ts';
+
+/**
+ * place_symbol puts a symbol so its pin ends land on the 100-mil grid: the result is snapped, not
+ * the move, so a part the auto-layout left off the grid comes onto it (hoihu/4k7#459, #461).
+ * See docs/design/schematic-drawing.md §2a.
+ */
+
+const GRID = 100;
+const onGrid = (v: number) => ((v % GRID) + GRID) % GRID === 0;
+
+/** C1 and R1 side by side on A3: the auto-layout puts them 30 mil off the grid in y. */
+function capAndResistor(): Kernel {
+  const k = new Kernel();
+  const r = k.transact({
+    summary: 'cap and resistor',
+    ops: [
+      { op: 'set_paper', size: 'A3' },
+      { op: 'add_part', part: 'generic:C', refdes: 'C1', params: { capacitance: '100n' } },
+      { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '1k' } },
+      { op: 'connect', pins: ['C1.1', 'R1.1'], net: 'A' },
+      { op: 'connect', pins: ['C1.2', 'R1.2'], net: 'GND' },
+    ],
+  } as never);
+  expect(r.status).toBe('ok');
+  return k;
+}
+
+const symbolIn = (k: Kernel, ref: string, sheet = 0) => k.state().view.sheets[sheet]!.symbols.find((s) => s.refdes === ref)!;
+const pinEnds = (k: Kernel, ref: string, sheet = 0) => symbolIn(k, ref, sheet).pins.map((p) => ({ x: p.x, y: p.y }));
+const allOnGrid = (k: Kernel, ref: string, sheet = 0) => pinEnds(k, ref, sheet).every((p) => onGrid(p.x) && onGrid(p.y));
+const place = (k: Kernel, ref: string, x: number, y: number, extra: object = {}) => {
+  const r = k.transact({ summary: `place ${ref}`, ops: [{ op: 'place_symbol', ref, page: 1, x, y, ...extra }] } as never);
+  expect(r.status).toBe('ok');
+};
+
+describe('place_symbol puts pin ends on the grid', () => {
+  it('an upright capacitor the layout left off the grid lands with its pins on it, at y 8300 and 8340', () => {
+    const k = capAndResistor();
+    expect(allOnGrid(k, 'C1')).toBe(false); // the layout's offset this test is about
+    place(k, 'C1', 3000, 8300);
+    expect(pinEnds(k, 'C1')).toEqual([{ x: 3000, y: 8100 }, { x: 3000, y: 8500 }]);
+    place(k, 'C1', 3000, 8340);
+    expect(allOnGrid(k, 'C1')).toBe(true);
+    expect(pinEnds(k, 'C1').map((p) => p.y)).toEqual([8100, 8500]);
+    // later moves keep it on the grid (#461: the offset no longer travels with it)
+    place(k, 'C1', 3000, 6260);
+    expect(pinEnds(k, 'C1').map((p) => p.y)).toEqual([6100, 6500]);
+  });
+
+  it('a lying capacitor lands with its pins on the grid', () => {
+    const k = buck({ accept: true });
+    expect(allOnGrid(k, 'C1')).toBe(false); // the layout put it at x …30
+    place(k, 'C1', 2030, 6000, { orient: 'lying' });
+    expect(allOnGrid(k, 'C1')).toBe(true);
+    expect(pinEnds(k, 'C1').every((p) => p.y === 6000)).toBe(true);
+  });
+
+  it('a resistor placed at y 8300 stays at 8300, and put there again does not move', () => {
+    const k = capAndResistor();
+    place(k, 'R1', 5000, 8300);
+    const r = symbolIn(k, 'R1').bbox;
+    expect(r.y + r.h / 2).toBe(8300);
+    expect(pinEnds(k, 'R1')).toEqual([{ x: 5000, y: 8100 }, { x: 5000, y: 8500 }]);
+    place(k, 'R1', 5000, 8300);
+    expect(pinEnds(k, 'R1')).toEqual([{ x: 5000, y: 8100 }, { x: 5000, y: 8500 }]);
+  });
+
+  it('holds on the second board of a two-board design', () => {
+    const k = twoBoards();
+    const led = k.state().view.sheets.findIndex((s) => s.name === 'LED');
+    expect(allOnGrid(k, 'R4', led)).toBe(false); // the layout put it at x 6085
+    const r = k.transact({ summary: 'cap on LED board', ops: [
+      { op: 'add_part', part: 'generic:C', refdes: 'C9', params: { capacitance: '1u' }, sheet: 'LED' },
+      { op: 'connect', pins: ['C9.1', 'J3.1'], net: '+3V3' },
+      { op: 'connect', pins: ['C9.2', 'J3.2'], net: 'GND' },
+      { op: 'place_symbol', ref: 'C9', page: 2, x: 4030, y: 5340 },
+      { op: 'place_symbol', ref: 'R4', page: 2, x: 6060, y: 4500 },
+    ] } as never);
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    expect(allOnGrid(k, 'C9', led)).toBe(true);
+    expect(allOnGrid(k, 'R4', led)).toBe(true);
+  });
+});
