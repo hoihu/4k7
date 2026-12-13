@@ -124,7 +124,8 @@ function netChecks(ctx: Ctx) {
       const p = pins[0]!;
       push(ctx, 'warning', 'ERC.SINGLE_PIN_NET', [netRef(net)], `Net ${net.name} only connects ${pinRef(p.comp, p.pin)}.`);
     }
-    const outs = pins.filter((p) => p.pin.type === 'out' || p.pin.type === 'pwr_out');
+    // pins of one component with one name and type are one driver (a paralleled power stage: SW on pins 1 and 2)
+    const outs = [...new Map(pins.filter((p) => p.pin.type === 'out' || p.pin.type === 'pwr_out').map((p) => [`${p.comp.id}\0${p.pin.name}\0${p.pin.type}`, p])).values()];
     if (outs.length > 1) {
       push(ctx, 'error', 'ERC.OUTPUT_CONFLICT', [netRef(net)], `Net ${net.name} is driven by ${outs.length} outputs: ${outs.map((p) => pinRef(p.comp, p.pin)).join(', ')}.`);
     }
