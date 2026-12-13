@@ -98,6 +98,7 @@ import { boardChanges, type Look } from './changes.ts';
 import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
+import { ruleText } from './userrules.ts';
 import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
@@ -1363,6 +1364,7 @@ export class Kernel {
       ...(d.spec ? { spec: { ...this.specOf(d)!.answer.counts } } : {}),
       ...(d.description ? { description: { blocks: d.description.blocks.length, undescribed: descriptionView(d)!.undescribed } } : {}),
       ...(d.valueSeries ? { valueSeries: { ...d.valueSeries } } : {}),
+      ...(d.rules ? { rules: Object.values(d.rules).map((r) => ({ id: r.id, rule: ruleText(d, r) })) } : {}),
       // several boards: each board's stack-up and heating stand in its entry of boards, not here
       ...(multi ? {} : stackOf(d.board)),
     };

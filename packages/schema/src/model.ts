@@ -39,6 +39,11 @@ export interface Design {
    * (record_review). Absent: none; never stored empty. See docs/design/reviewers.md §3.
    */
   reviews?: Record<string, ReviewRecord>;
+  /**
+   * The user's own layout rules (set_rule), by id: assertions the board's checks hold every edit to,
+   * as RULE.* findings. Absent: none; never stored empty. See docs/design/layout.md.
+   */
+  rules?: Record<string, UserRule>;
   /** Board settings (outline, layers, rules); absent = defaults, outline sized to fit. With several boards: the first board's. */
   board?: BoardSettings;
   /**
@@ -424,6 +429,29 @@ export interface Waiver {
   by: 'user' | 'agent';
   /** A design of several boards: the board whose findings it covers (absent: every board). */
   board?: string;
+}
+
+/** The kinds of user rule (set_rule). */
+export const USER_RULE_KINDS = ['min_vias_per_pad', 'track_entry_long_axis'] as const;
+export type UserRuleKind = (typeof USER_RULE_KINDS)[number];
+
+/**
+ * A layout rule of the user's (set_rule), checked with the DRC on every board: the parts it holds
+ * (all of them when no filter is given) and what it asks of them. See docs/design/layout.md.
+ */
+export interface UserRule {
+  /** nextId(d, 'rule'). */
+  id: string;
+  kind: UserRuleKind;
+  /** Parts by refdes ("C3") or refdes prefix ("C": C1, C2, …). */
+  refs?: string[];
+  /** Only capacitors of at least this capacitance, as written ("10uF"). */
+  minCapacitance?: string;
+  /** Only the parts' pads on this net (its id, so a rename keeps the rule). */
+  net?: string;
+  /** min_vias_per_pad: the vias each pad needs of its own down to its plane. */
+  count?: number;
+  source: { type: 'user' | 'agent'; quote?: string };
 }
 
 /**

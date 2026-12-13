@@ -16,6 +16,7 @@ import { ownTrackWidth } from './boards.ts';
 import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
+import { userRuleDrc } from './userrules.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf, squareSteps } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
@@ -1578,6 +1579,8 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   remove_waiver: null,
   specify: null,
   remove_spec: null,
+  set_rule: null,
+  remove_rule: null,
   record_review: null,
   set_symbol: 'follow',
   set_footprint: 'follow',
@@ -2011,7 +2014,7 @@ export function relayBroken(d: Design, touched: { ids: Set<string>; stretched: S
  * The rules on the drawn copper with these ids, on the board as it is now (placement only: pours
  * fill round the copper later, so they never clash): other nets' copper too close or touching, the
  * edge, the fab's limits (errors), loose ends, pieces off 45°, acid traps, necks, a via in a small part's land
- * pattern (warnings).
+ * pattern, a user rule's track entry (warnings).
  */
 export function checkCopper(d: Design, ids: Set<string>): Diagnostic[] {
   if (!d.board?.drawn || !ids.size) return [];
@@ -2019,7 +2022,7 @@ export function checkCopper(d: Design, ids: Set<string>): Diagnostic[] {
   const supplies = new Set(Object.values(d.nets).filter((n) => isPowerNet(n)).map((n) => n.id));
   // (a net with a trunk runs at the class width off it: no neck below its own width; layout.md §14)
   const trunks = routeTrunks(d, b);
-  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies)];
+  const out = [...copperDrc(b, ids), ...edgeDrc(b, true, ids), ...keepoutDrc(b, ids), ...drawnDrc(b, ids), ...acidDrc(b, ids), ...neckDrc(b, (id, layer) => (trunks[id] && !ruleWidth(b.impedance, id, layer) ? (isPowerNet(d.nets[id]!) ? b.rules.powerTrack : b.rules.track) : defaultWidth(d, id, b, layer)), ids), ...impedanceDrc(b, ids, supplies), ...userRuleDrc(d, b, ids)];
   const fab = b.fab?.limits;
   if (fab) {
     for (const t of b.drawn?.tracks ?? []) if (ids.has(t.id) && t.width < fab.track - 0.005) out.push({ code: 'DRC.FAB_TRACK', severity: 'error', message: `Track ${t.id} is ${t.width} mm wide; ${b.fab!.house} makes ${fab.track} mm at the narrowest.`, at: { x: t.pts[0]!, y: t.pts[1]! }, entities: [t.id] });

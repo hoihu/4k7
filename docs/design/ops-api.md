@@ -139,6 +139,8 @@ shows as findings (`SPEC.VIOLATED`, `SPEC.UNVERIFIED`, `SPEC.ASSUMED`) in the on
 - `set_stackup`: the layer build-up (see [impedance](impedance.md)).
 - `set_impedance`: route a net or differential pair at a set impedance (see [impedance](impedance.md)).
 - `remove_impedance`: remove an impedance rule.
+- `set_rule`: a layout rule of the user's (at least so many vias per pad, tracks into pads along the long axis) on a filter of parts, held with the DRC on every board as RULE.* warnings (see [layout](layout.md) §19).
+- `remove_rule`: remove a layout rule of the user's.
 
 ### Placement
 

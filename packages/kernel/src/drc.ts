@@ -718,7 +718,7 @@ export function edgeCrossings(pts: number[], x0: number, y0: number, x1: number,
 export const PAD_OVERHANG = 0.1;
 
 /** How deep a point lies inside a pad's copper (negative outside). */
-function padDepth(p: BoardPad, x: number, y: number): number {
+export function padDepth(p: BoardPad, x: number, y: number): number {
   if (p.shape === 'round') return -roundPadDist(p, x, y);
   return Math.min(p.w / 2 - Math.abs(x - p.x), p.h / 2 - Math.abs(y - p.y));
 }
