@@ -671,13 +671,18 @@ reversed, shorting them (issue #370).
   unknown pad, via or net, a pad or via of another net (a short by construction), an inner layer
   that is a plane. (With router copper the same op lays one connection for the router, §5.8.)
 - `draw_via { at, net, drill_mm?, size_mm? }`: a through via.
-- `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm? }`: changes in
+- `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it
   stretches. `bend` without `via` (or with `via: []`), the fix `DRAW.ANGLE` names, keeps a track's
   corners and turns each piece off 45° into a 45° and a straight piece: the way asked for, else the
   other where that one comes too near other nets' copper or the edge; refused, naming the copper in
   the way, where neither is clear (before, `via: []` drew the track straight from end to end).
+  `via` with corners is for one track; `via: []` (each track straight from end to end) and `bend`
+  take any number of tracks in one op. `align_to_pad` (vias) puts each drop via (a via with a track
+  to a pad of its net) on that pad's axis where it lies within its own radius of it: the via moves
+  across, the drop runs straight, the other ends on it go along; a via whose move would come too
+  near other copper or the edge stays, and the effect names it and what is in the way (issue #413).
 - `tune_length { track? | net?, target_mm? | match?, tolerance_mm?, gap_mm?, height_mm?, side?, near? }`
   (`tune.ts`): a meander of square bumps with 45° corners into a straight stretch of a drawn track,
   to reach a length or match a pair member or a group (docs/design/impedance.md §6); checked

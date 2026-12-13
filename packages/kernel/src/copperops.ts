@@ -676,6 +676,75 @@ function onPad(board: BoardView, t: DrawnTrack, i: number): boolean {
 
 const onVia = (v: Via, x: number, y: number) => Math.hypot(v.x - x, v.y - y) <= v.pad / 2 + 1e-3;
 
+/** The pad of its net a track's end (point index 0 or the last) lies on, with its name ("C5.2"). */
+function padUnder(board: BoardView, t: DrawnTrack, i: number): { pad: BoardPad; ref: string } | undefined {
+  const anchor = i === 0 ? t.from : t.to;
+  const [x, y] = [t.pts[2 * i]!, t.pts[2 * i + 1]!];
+  for (const p of board.parts) {
+    const pad = anchor ? (p.componentId === anchor.componentId ? p.pads.find((q) => q.number === anchor.pad) : undefined) : p.pads.find((q) => q.netId === t.netId && (!!q.drill || q.layers.includes(t.layer)) && padPointDist(q, x, y) <= 1e-3);
+    if (pad) return { pad, ref: `${p.refdes}.${pad.number}` };
+  }
+  return undefined;
+}
+
+/**
+ * edit_copper align_to_pad (issue #413): each drop via (a track from a pad of its net ends on it)
+ * moves across onto that pad's axis where it lies within its own radius of it; the drop runs
+ * straight, the other tracks' ends on it go along. A via whose move would bring copper too near
+ * other copper or the edge stays, named with what is in the way. Returns what it said, and the
+ * tracks that went along.
+ */
+function alignToPad(board: BoardView, dc: DrawnCopper, vias: DrawnVia[]): { said: string[]; along: string[] } {
+  const own = (t: Track) => dc.tracks.find((x) => x.id === idOf(t));
+  let view: BoardView = { ...board, tracks: board.tracks.map((t) => (own(t) ? { ...t, ...own(t)!, pts: own(t)!.pts.slice() } : t)), vias: board.vias.map((v) => dc.vias.find((x) => x.id === idOf(v)) ?? v) };
+  const hard = (b: BoardView, focus: Set<string>) => [...copperDrc(b, focus), ...edgeDrc(b, true, focus)].filter((x) => x.severity === 'error' && RELAY_HARD.has(x.code));
+  const [said, along] = [[] as string[], [] as string[]];
+  for (const v of vias) {
+    const ends = dc.tracks.flatMap((t) => [0, t.pts.length / 2 - 1].filter((i) => t.netId === v.netId && onVia(v, t.pts[2 * i]!, t.pts[2 * i + 1]!)).map((i) => ({ t, i })));
+    const drops = ends.flatMap(({ t, i }) => {
+      const far = i === 0 ? t.pts.length / 2 - 1 : 0;
+      const under = padUnder(board, t, far);
+      return under ? [{ t, far, ...under }] : [];
+    });
+    const drop = drops.sort((a, b) => Math.hypot(a.pad.x - v.x, a.pad.y - v.y) - Math.hypot(b.pad.x - v.x, b.pad.y - v.y))[0];
+    if (!drop) {
+      said.push(`${v.id} has no track to a pad`);
+      continue;
+    }
+    const [ox, oy] = [v.x - drop.pad.x, v.y - drop.pad.y];
+    const off = Math.min(Math.abs(ox), Math.abs(oy));
+    if (off < 1e-3) continue;
+    if (off > v.pad / 2) {
+      said.push(`${v.id} stays: ${r3(off)} mm off ${drop.ref}'s axes, more than its radius`);
+      continue;
+    }
+    const [dx, dy] = Math.abs(ox) <= Math.abs(oy) ? [-ox, 0] : [0, -oy];
+    const [nx, ny] = [r3(v.x + dx), r3(v.y + dy)];
+    const pts = new Map<string, number[]>();
+    for (const { t, i } of ends) {
+      if (t === drop.t) continue;
+      const q = (pts.get(t.id) ?? t.pts).slice();
+      [q[2 * i], q[2 * i + 1]] = [nx, ny];
+      pts.set(t.id, q);
+    }
+    pts.set(drop.t.id, drop.far === 0 ? [drop.pad.x, drop.pad.y, nx, ny] : [nx, ny, drop.pad.x, drop.pad.y]);
+    const next: BoardView = { ...view, tracks: view.tracks.map((t) => (pts.has(idOf(t)!) ? { ...t, pts: pts.get(idOf(t)!)! } : t)), vias: view.vias.map((o) => (idOf(o) === v.id ? { ...o, x: nx, y: ny } : o)) };
+    const focus = new Set([v.id, ...pts.keys()]);
+    const was = hard(view, focus).length;
+    const now = hard(next, focus);
+    if (now.length > was) {
+      said.push(`${v.id} stays off ${drop.ref}'s axis: ${now.at(-1)!.message.replace(/ Move .*$/, '')}`);
+      continue;
+    }
+    [v.x, v.y] = [nx, ny];
+    for (const t of dc.tracks) if (pts.has(t.id)) t.pts = pts.get(t.id)!;
+    along.push(...[...pts.keys()]);
+    said.push(`${v.id} onto ${drop.ref}'s axis (moved ${r3(dx)}, ${r3(dy)} mm)`);
+    view = next;
+  }
+  return { said, along };
+}
+
 export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>): OpResult {
   const { b, dc } = drawnOf(d);
   const ids = [...new Set(op.ids.map((x) => x.toLowerCase()))];
@@ -685,11 +754,12 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   const vias = dc.vias.filter((v) => ids.includes(v.id));
   // (with move, bend bends what the move stretches, the tracks at a moved via too)
   const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined;
-  const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined;
-  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, drill_mm, size_mm or fill.' });
+  const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined || !!op.align_to_pad;
+  if (!op.move && !forTracks && !forVias) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, drill_mm, size_mm, fill or align_to_pad.' });
   if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm and layer change tracks; ids names only vias.' });
-  if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm and fill change vias; ids names only tracks.' });
-  if (op.via && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time.' });
+  if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm, fill and align_to_pad change vias; ids names only tracks.' });
+  // (via [] takes many tracks: each straight from end to end; issue #413)
+  if (op.via?.length && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time; via [] (each straight from end to end) and bend take many.' });
   const board = placedOf(d);
   if (op.layer) trackLayer(board, op.layer);
   const did: string[] = [];
@@ -731,10 +801,11 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   }
   // (via [] with bend is the call DRAW.ANGLE's hint leads to: no new corners, so the track's own stay)
   if (op.via && !(op.bend && !op.via.length)) {
-    const t = tracks[0]!;
-    t.pts = polyline([{ x: t.pts[0]!, y: t.pts[1]! }, ...op.via.map(([x, y]) => ({ x, y })), { x: t.pts.at(-2)!, y: t.pts.at(-1)! }], op.bend);
-    if (t.pts.length < 4) reject({ code: 'INVALID_OP', message: `${t.id} would start and end at the same point.` });
-    did.push(`${t.id} redrawn through ${op.via.length} corner(s)`);
+    for (const t of tracks) {
+      t.pts = polyline([{ x: t.pts[0]!, y: t.pts[1]! }, ...op.via.map(([x, y]) => ({ x, y })), { x: t.pts.at(-2)!, y: t.pts.at(-1)! }], op.bend);
+      if (t.pts.length < 4) reject({ code: 'INVALID_OP', message: `${t.id} would start and end at the same point.` });
+    }
+    did.push(op.via.length ? `${tracks[0]!.id} redrawn through ${op.via.length} corner(s)` : `${tracks.map((t) => t.id).join(', ')} straight from end to end`);
   } else if (op.bend && !op.move) {
     let [snapped, turned] = [0, 0];
     for (const t of tracks) {
@@ -769,6 +840,12 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
       Object.assign(v, { drill, pad: size });
     }
     did.push(`vias ${op.drill_mm ?? '…'}/${op.size_mm ?? '…'} mm`);
+  }
+  if (op.align_to_pad) {
+    const r = alignToPad(board, dc, vias);
+    if (r.said.length) did.push(r.said.join('; '));
+    else did.push('vias on their pads\' axes already');
+    along.push(...r.along.filter((id) => !ids.includes(id)));
   }
   const met = dc.tracks.find((t) => simplify(t.pts).length < 4);
   if (met) reject({ code: 'INVALID_OP', message: `${met.id} would start and end at the same point.` });
