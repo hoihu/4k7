@@ -782,9 +782,15 @@ off-grid pad centre met the grid, a run of pieces with one shorter than the widt
 that lies along a single straight or 45° piece, every corner within half the width of it, becomes
 that piece. The ends never move, and a merge is kept only where the copper stays clear (`firstClash`,
 keep-outs) and meets every piece of its net the old one met. On the buck, FB between R1 and R2
-(pads on one line) was laid out 0.028 mm onto the grid and back and is now one straight piece. A jog
-that only a slid corner or a moved via takes out (a drop whose via is 0.01 mm off the pad's line)
-stays, and `DRAW.JOG` names it (`edit_copper straighten` slides the pad end).
+(pads on one line) was laid out 0.028 mm onto the grid and back and is now one straight piece.
+Before that, the router lays the last piece into a pad onto the pad centre itself (`alignEnd` in
+routetracks.ts, issue #406): the last corner slides, never the pad end. A drop's own new via moves
+onto the pad's line before a step is hidden under its ring; a corner that already turned on or next
+to a pad may still slide (only a move that brings it nearer the edge is refused); and a run across a
+pad's long side with a sub-jog step on the pad ends in one 45° or square piece inside the pad. On
+the buck FB no longer steps 0.01 mm onto R2's pad; on twoBoards() the GND drop from U1.7 had its via
+0.03 mm off the pad's line. A step stays only where the two ends admit no track without a short
+piece (pad centres 0.07 mm off one line), and `DRAW.JOG` names it.
 
 **Nets that look bad, named** (`laidNetsText` in copperops.ts, issue #405). The effect ends with the
 nets the helper laid now (not those with a plane, whose vias are drops) that have 2 or more vias laid

@@ -3,6 +3,7 @@
  * into long pieces at 45°, ends aligned to their pads, the track laid and stamped.
  */
 import { type BoardPad, type Via } from '@4k7/schema';
+import { jogLength } from './drc.ts';
 import { r3, reversePts, segDist, segmentsOf, segSegDist } from './geom.ts';
 import { cutPts, entryBend, G, NECK_MIN, type PassGrid, sgn, simplify } from './routegrid.ts';
 import { type PassSearch } from './routesearch.ts';
@@ -373,6 +374,31 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     ];
   };
   /*
+   * The run [A, B] (points j-1, j) meets pad p across its long side and the rest of the track (from
+   * B to the centre, the last point) has a piece shorter than a jog: B slides along the run to the
+   * first point inside the pad from which one 45° or square piece, no shorter than a jog, reaches
+   * the centre. Made only with exact clearance; otherwise pts as they are.
+   */
+  const intoLongSide = (pts: number[], j: number, p: BoardPad, l: number, net: number, width: number): number[] => {
+    const n = pts.length / 2;
+    const jog = jogLength(width);
+    const short = segmentsOf(pts.slice(2 * j)).some(([cx, cy, dx, dy]) => Math.hypot(dx - cx, dy - cy) < jog - 1e-6);
+    if (!short) return pts;
+    const [ax, ay, bx, by, px, py] = [pts[2 * j - 2]!, pts[2 * j - 1]!, pts[2 * j]!, pts[2 * j + 1]!, pts[2 * n - 2]!, pts[2 * n - 1]!];
+    const [ux, uy] = [sgn(bx - ax), sgn(by - ay)];
+    let best: [number, number, number] | null = null;
+    for (const [dx, dy] of [[1, 1], [1, -1], [uy, -ux]] as const) {
+      const det = ux * dy - uy * dx;
+      if (Math.abs(det) < 1e-9) continue;
+      const s = ((px - ax) * dy - (py - ay) * dx) / det;
+      const [qx, qy] = [ax + ux * s, ay + uy * s];
+      if (s <= 1e-6 || Math.abs(qx - p.x) > p.w / 2 || Math.abs(qy - p.y) > p.h / 2 || Math.hypot(px - qx, py - qy) < jog) continue;
+      if (!best || s < best[2]) best = [qx, qy, s];
+    }
+    if (!best || !clearOf(net, l, width, [[ax, ay, best[0], best[1]], [best[0], best[1], px, py]])) return pts;
+    return [...pts.slice(0, 2 * j), best[0], best[1], px, py];
+  };
+  /*
    * The run into a pad (pts ends at the pad centre), moved so that its line goes exactly through
    * the pad centre: grid rows rarely hit a pad's centre line, so a track would run in slightly
    * off-centre (or a diagonal aim past the centre). The run keeps its direction; the piece before
@@ -395,8 +421,10 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       const ux = sgn(bx - ax);
       const uy = sgn(by - ay);
       if (ux === 0 && uy === 0) return pts;
-      // across a pad's long side it may meet the pad anywhere: nothing to align
-      if ((uy === 0 && p.h > p.w * 1.2) || (ux === 0 && p.w > p.h * 1.2)) return pts;
+      // across a pad's long side it may meet the pad anywhere: nothing to align, but a step on the
+      // pad shorter than a jog (DRAW.JOG) goes: B slides along the run to where one piece at 45°
+      // (or square) inside the pad reaches the centre (issue #406)
+      if ((uy === 0 && p.h > p.w * 1.2) || (ux === 0 && p.w > p.h * 1.2)) return intoLongSide(pts, j, p, l, net, width);
       const ul = Math.hypot(ux, uy);
       const off = ((px - ax) * uy - (py - ay) * ux) / ul; // signed distance of the centre from the run's line
       if (Math.abs(off) > 0.3 || (px - ax) * ux + (py - ay) * uy <= 0) return pts;
@@ -430,10 +458,12 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
         nax = zx + vx * t;
         nay = zy + vy * t;
         // the corner must not end up half over the pad's edge (the piece before turns off there),
-        // nor on or next to another pad of the net (the turn would leave that pad across its edge)
-        if (padDist(p)(nax, nay) < width / 2 - 0.08) return pts;
+        // nor on or next to another pad of the net (the turn would leave that pad across its edge),
+        // unless it turned there already (A as near: the move only takes out the step, issue #406)
+        const worse = (o: BoardPad) => padDist(o)(nax, nay) < padDist(o)(ax, ay) - 1e-6;
+        if (padDist(p)(nax, nay) < width / 2 - 0.08 && worse(p)) return pts;
         const layer0 = layers[l]!;
-        if (pads.some((o, q) => o !== p && padNet[q] === net && (o.drill || o.layers.includes(layer0)) && padDist(o)(nax, nay) < width / 2 + 0.05)) return pts;
+        if (pads.some((o, q) => o !== p && padNet[q] === net && (o.drill || o.layers.includes(layer0)) && padDist(o)(nax, nay) < width / 2 + 0.05 && worse(o))) return pts;
         if (!clearOf(net, l, width, [[zx, zy, nax, nay], [nax, nay, px, py]])) return pts;
         return [...pts.slice(0, 2 * zi + 2), nax, nay, px, py];
       }
@@ -450,6 +480,20 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
         nay = ay - (off * ux) / ul;
         if (Math.abs(nax - o.x) <= o.w / 2 - width / 2 + 1e-6 && Math.abs(nay - o.y) <= o.h / 2 - width / 2 + 1e-6 && clearOf(net, l, width, [[nax, nay, px, py]])) return [ax, ay, nax, nay, px, py];
         return pts;
+      }
+      // this track's own new via (a drop to a plane): the via moves with it onto the line through
+      // the centre (the foot of A on it), so the drop runs straight in without a step (issue #406)
+      if (via && Math.abs(via.x - ax) < 1e-6 && Math.abs(via.y - ay) < 1e-6) {
+        nax = ax + (off * uy) / ul;
+        nay = ay - (off * ux) / ul;
+        let free = clearOf(net, l, width, [[nax, nay, px, py]]);
+        for (let vl = 0; vl < L && free; vl++) free = clearOf(net, vl, via.pad, [[nax, nay, nax, nay]]);
+        if (free) {
+          via.x = r3(nax);
+          via.y = r3(nay);
+          stampVia(net, nax, nay);
+          return [nax, nay, px, py];
+        }
       }
       // on a via of the net: a step hidden under the via's ring onto the line, then straight in
       const atVia = vias.find((v) => numOf(v.netId) === net && Math.abs(v.x - ax) < 1e-6 && Math.abs(v.y - ay) < 1e-6);
@@ -477,17 +521,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
           return [nax, nay, px, py];
         }
       }
-      // or it is this track's own new via (a drop to a plane): the via moves with it
-      if (!via || Math.abs(via.x - ax) > 1e-6 || Math.abs(via.y - ay) > 1e-6) return pts;
-      // (the foot of A on the line through the centre)
-      nax = ax + (off * uy) / ul;
-      nay = ay - (off * ux) / ul;
-      if (!clearOf(net, l, width, [[nax, nay, px, py]])) return pts;
-      for (let vl = 0; vl < L; vl++) if (!clearOf(net, vl, via.pad, [[nax, nay, nax, nay]])) return pts;
-      via.x = r3(nax);
-      via.y = r3(nay);
-      stampVia(net, nax, nay);
-      return [nax, nay, px, py];
+      return pts;
     }
     return pts;
   };
