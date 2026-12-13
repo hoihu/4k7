@@ -797,15 +797,33 @@ export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, p: BoardPa
 }
 
 /**
+ * How far off a rectangular pad's centre axis a track ending on it (`end`: 0 its start, 1 its end)
+ * comes in, where that is more than PAD_OFF_CENTRE or 10 % of the pad across the way it comes in and
+ * the track is narrower than the pad that way; undefined otherwise. Only an end piece along x or y
+ * is judged (a 45° piece last into a pad is DRC.PAD_OVERHANG's).
+ */
+export function padOffCentre(t: Pick<Track, 'pts' | 'width'>, p: BoardPad, end: 0 | 1): number | undefined {
+  const q = end ? t.pts.slice(-4) : [t.pts[2]!, t.pts[3]!, t.pts[0]!, t.pts[1]!];
+  const [dx, dy] = [Math.abs(q[2]! - q[0]!), Math.abs(q[3]! - q[1]!)];
+  if (Math.min(dx, dy) > 1e-6 || Math.max(dx, dy) < 1e-6) return undefined;
+  const [off, across] = dx > dy ? [Math.abs(q[3]! - p.y), p.h] : [Math.abs(q[2]! - p.x), p.w];
+  return t.width < across - EPS && off > Math.max(PAD_OFF_CENTRE, across / 10) + EPS ? off : undefined;
+}
+
+/** The least offset (mm) of a power track from a pad's centre axis that DRC.PAD_OFF_CENTRE names (10 % of the pad across where that is more). */
+export const PAD_OFF_CENTRE = 0.1;
+
+/**
  * Soft checks of drawn copper (warnings: the agent may mean it, and may waive one by its id). A
  * track end that lands on no copper of its net (a pad on its layer, a via, another of its tracks on
  * its layer) is dangling; an end in its net's pour counts as landed only where the other end lands
  * (a track touching nothing but the pour is a leftover); a piece that is not a multiple of 45° is
  * off the usual directions; a track whose copper sticks out beyond a pad it ends on by more than
- * PAD_OVERHANG overhangs it (padOverhang).
+ * PAD_OVERHANG overhangs it (padOverhang); a track of a power net (`power`) that comes into a pad
+ * it ends on off the pad's centre axis is off centre (padOffCentre).
  * `focus`: only these tracks (by id).
  */
-export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
+export function drawnDrc(b: BoardView, focus?: Set<string>, power?: (netId: string) => boolean): Diagnostic[] {
   const out: Diagnostic[] = [];
   const name = (id: string) => b.netNames[id] ?? id;
   const pads = b.parts.flatMap((p) => p.pads.map((pad) => ({ p, pad })));
@@ -858,6 +876,18 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       if (o <= PAD_OVERHANG + EPS) continue;
       const ref = `${on.p.refdes}.${on.pad.number}`;
       out.push({ code: 'DRC.PAD_OVERHANG', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) ends on ${ref} (${Math.min(on.pad.w, on.pad.h)} mm across) and its copper sticks out ${o.toFixed(2)} mm beyond the pad, toward the next pin or the part's body. Draw it again to the pad (draw_track brings a track wider than the pad in straight, square at the pad's end, and necks in at the pad's width), or narrow it (edit_copper width).`, at: { x: on.pad.x, y: on.pad.y }, entities: [id] });
+    }
+    // a power track that comes into a pad it ends on off the pad's centre axis (not where it ends in a via or meets another track there)
+    for (const [i, [x, y]] of rect || !power?.(t.netId) ? [] : ends.entries()) {
+      const on = pads.find(({ pad }) => pad.netId === t.netId && !pad.npth && pad.shape !== 'round' && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= EPS);
+      if (!on || padInRow(allPads, on.pad, t.width / 2)) continue;
+      const junction =
+        b.vias.some((v) => v.netId === t.netId && Math.hypot(v.x - x, v.y - y) <= v.pad / 2 + EPS) ||
+        b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + EPS));
+      const off = junction ? undefined : padOffCentre(t, on.pad, i ? 1 : 0);
+      if (!off) continue;
+      const ref = `${on.p.refdes}.${on.pad.number}`;
+      out.push({ code: 'DRC.PAD_OFF_CENTRE', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) comes into ${ref} (${on.pad.w} × ${on.pad.h} mm) ${off.toFixed(2)} mm off its centre axis: its current crowds to one side of the pad. Draw it again to the pad (draw_track to "${ref}" comes in on its centre), or move its end piece across onto the axis (edit_copper with its corners in via).`, at: { x, y }, entities: [id] });
     }
     if (odd) out.push({ code: 'DRAW.ANGLE', severity: 'warning', message: `Track ${id} (${name(t.netId)}) has a piece off the 45° directions (${odd.map((v) => v.toFixed(2)).join(', ')}); edit_copper with bend (no via) bends just that piece to 45°, keeping the other corners, where it is clear of other copper.`, at: { x: (odd[0] + odd[2]) / 2, y: (odd[1] + odd[3]) / 2 }, entities: [id] });
     const jog = jogOf(t.pts, t.width);
