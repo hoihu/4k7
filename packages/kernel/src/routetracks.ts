@@ -2,9 +2,9 @@
  * One pass of the router, from a path to copper (router.ts): the zigzag of grid cells straightened
  * into long pieces at 45°, ends aligned to their pads, the track laid and stamped.
  */
-import { type BoardPad, type Via } from '@4k7/schema';
+import { type BoardPad, type Track, type Via } from '@4k7/schema';
 import { jogLength } from './drc.ts';
-import { r3, reversePts, segDist, segmentsOf, segSegDist } from './geom.ts';
+import { r3, reversePts, segDist, segmentsOf, segSegDist, squareSteps } from './geom.ts';
 import { cutPts, entryBend, G, NECK_MIN, type PassGrid, sgn, simplify } from './routegrid.ts';
 import { type PassSearch } from './routesearch.ts';
 
@@ -324,10 +324,16 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     });
     // the copper as it finally lies (aligned ends moved it): the cells later routes may join
     const onCopper = new Set<number>();
+    const mine: Track[] = [];
     for (const line of laid) {
       const pts = simplify(line.pts);
       if (pts.length < 4) continue;
-      tracks.push({ netId, layer: layers[line.l]!, width: line.width, pts: pts.map(r3) });
+      const t: Track = { netId, layer: layers[line.l]!, width: line.width, pts: pts.map(r3) };
+      // where a wide piece meets a neck on its layer, its end is cut square, as draw_track does
+      // (no round bubble round the neck; see docs/design/layout.md)
+      squareSteps(mine, t);
+      mine.push(t);
+      tracks.push(t);
       for (let q = 0; q + 3 < pts.length; q += 2) stampSeg(line.l, net, pts[q]!, pts[q + 1]!, pts[q + 2]!, pts[q + 3]!, line.width);
       for (const st of copperCells(line.l, pts, line.width)) onCopper.add(st);
     }
