@@ -434,6 +434,40 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
 }
 
 /**
+ * A filled rectangle of copper: laid as a track along its long side, as wide as its short side,
+ * cut square at both ends (Track.caps), so it is exactly the rectangle and is checked, joined and
+ * exported as a track is. A pad given as a corner: the rectangle takes in the whole pad. See
+ * docs/design/layout.md (drawn copper, the ops).
+ */
+export function drawRect(d: Design, op: Extract<EditOp, { op: 'draw_rect' }>): OpResult {
+  drawnOf(d);
+  const board = placedOf(d);
+  const pads = [op.from, op.to].flatMap((e) => (typeof e === 'string' ? [{ ref: e, ...padOf(d, board, e) }] : []));
+  for (const p of pads) if (!p.pad.netId) reject({ code: 'PIN_UNCONNECTED', message: `${p.ref} is not connected in the netlist; copper there would join nothing.` });
+  const netId = op.net ? findNet(d, op.net)?.id : pads[0]?.pad.netId;
+  if (op.net && !netId) reject({ code: 'NET_UNKNOWN', message: `No net "${op.net}".`, candidates: Object.values(d.nets).map((n) => n.name) });
+  if (!netId) reject({ code: 'INVALID_OP', message: 'A rectangle between two points needs its net (net).' });
+  const other = pads.find((p) => p.pad.netId !== netId);
+  if (other) reject({ code: 'NET_MISMATCH', message: `${other.ref} is on ${netName(d, other.pad.netId!)}, the rectangle on ${netName(d, netId!)}: that would be a short.` });
+  const box = [op.from, op.to].map((e) => {
+    if (typeof e !== 'string') return [e[0], e[1], e[0], e[1]];
+    const p = pads.find((x) => x.ref === e)!.pad;
+    return [p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2];
+  });
+  const [x0, y0, x1, y1] = [Math.min(box[0]![0]!, box[1]![0]!), Math.min(box[0]![1]!, box[1]![1]!), Math.max(box[0]![2]!, box[1]![2]!), Math.max(box[0]![3]!, box[1]![3]!)].map(r3) as [number, number, number, number];
+  const [w, h] = [r3(x1 - x0), r3(y1 - y0)];
+  if (w <= 0 || h <= 0) reject({ code: 'INVALID_OP', message: `The rectangle (${x0}, ${y0}) – (${x1}, ${y1}) has no area: give two opposite corners.` });
+  // along its long side, as wide as the short one
+  const [cx, cy] = [r3((x0 + x1) / 2), r3((y0 + y1) / 2)];
+  const [from, to, width]: [[number, number], [number, number], number] = w >= h ? [[x0, cy], [x1, cy], h] : [[cx, y0], [cx, y1], w];
+  const smd = pads.flatMap((p) => (p.pad.drill ? [] : p.pad.layers));
+  const r = drawTrack(d, { op: 'draw_track', from, to, net: netName(d, netId!), layer: op.layer ?? smd[0] ?? 'F.Cu', width_mm: width, cap: 'square' });
+  const id = r.ids?.find((x) => x.startsWith('t'));
+  const t = d.board!.drawn!.tracks.find((x) => x.id === id)!;
+  return { ...r, op: op.op, effect: `rect ${id}: ${netName(d, netId!)} on ${t.layer}, (${x0}, ${y0}) – (${x1}, ${y1}), ${w} × ${h} mm (a track ${width} mm wide, square ends)` };
+}
+
+/**
  * draw_track while the copper is the router's: one connection the agent lays (BoardSettings.laid),
  * pad to pad through the points given, each kept relative to the end pad it is nearer so it moves
  * with that part. The route step lays it first, every pass the same way (docs/design/layout.md
@@ -1480,6 +1514,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   remove_impedance: null,
   draw_pair: 'check',
   draw_track: 'check',
+  draw_rect: 'check',
   draw_via: 'check',
   edit_copper: 'check',
   tune_length: 'check',

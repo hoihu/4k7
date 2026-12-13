@@ -1057,6 +1057,13 @@ export class Kernel {
         const ref = (a?: { componentId: string; pad: string }) => (a ? `${d.components[a.componentId]?.refdes ?? a.componentId}.${a.pad}` : undefined);
         const name = (id: string) => d.nets[id]?.name ?? id;
         const pts = (p: number[]) => Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i]!, p[2 * i + 1]!]);
+        // a rectangle (draw_rect: one straight piece along x or y, square at both ends): its corners [x0, y0, x1, y1]
+        const rectOf = (t: Track) => {
+          const [ax, ay, bx, by] = t.pts as [number, number, number, number];
+          if (t.pts.length !== 4 || t.caps?.[0] !== 'square' || t.caps[1] !== 'square' || (ax !== bx && ay !== by)) return undefined;
+          const [hx, hy] = ay === by ? [0, t.width / 2] : [t.width / 2, 0];
+          return [Math.min(ax, bx) - hx, Math.min(ay, by) - hy, Math.max(ax, bx) + hx, Math.max(ay, by) + hy].map((v) => Math.round(v * 1000) / 1000);
+        };
         if (!b.drawn) {
           // the router's copper, read-only, by the ids the takeover would give it (docs/design/layout.md)
           const ids = routerCopperIds(d, placedOf(d), b);
@@ -1077,7 +1084,7 @@ export class Kernel {
         return {
           tracks: b.drawn.tracks
             .filter((t) => (!nets || nets.has(t.netId)) && t.pts.some((v, i) => i % 2 === 0 && inRect(v, t.pts[i + 1]!)))
-            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
+            .map((t) => ({ id: t.id, net: name(t.netId), layer: t.layer, width: t.width, pts: pts(t.pts), ...(t.caps ? { caps: t.caps } : {}), ...(rectOf(t) ? { rect: rectOf(t) } : {}), ...(t.from ? { from: ref(t.from) } : {}), ...(t.to ? { to: ref(t.to) } : {}), ...(t.by ? { by: t.by } : {}) })),
           vias: b.drawn.vias.filter((v) => (!nets || nets.has(v.netId)) && inRect(v.x, v.y)).map((v) => ({ id: v.id, net: name(v.netId), at: [v.x, v.y], drill: v.drill, size: v.pad, ...(v.fill ? { fill: v.fill } : {}), ...(v.by ? { by: v.by } : {}) })),
         };
       }

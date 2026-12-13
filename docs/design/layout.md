@@ -146,8 +146,8 @@ pours last). What changed:
   a laid connection (§5.8) where it necks into a pad. `edit_copper cap` sets both ends of drawn
   tracks in place (`square`, or `round`: no caps). The edge check (`edgeDrc`: the square end's
   outline) and the hole check (`holeCopperDrc`: its four-cornered piece) measure a square end as it
-  is. Not yet: the router's own necks (`routetracks.ts`), the route helper, tapers, per-net copper
-  shapes; a pour's cut round a track still takes a square end as the round one (more copper, so
+  is. Not yet: the router's own necks (`routetracks.ts`), the route helper, tapers, copper
+  polygons (rectangles: `draw_rect`); a pour's cut round a track still takes a square end as the round one (more copper, so
   never a gap missed).
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
@@ -673,6 +673,17 @@ reversed, shorting them (issue #370).
   unknown pad, via or net, a pad or via of another net (a short by construction), an inner layer
   that is a plane. (With router copper the same op lays one connection for the router, §5.8.)
 - `draw_via { at, net, drill_mm?, size_mm? }`: a through via.
+- `draw_rect { from, to, net?, layer? }` (issue #381): a filled rectangle of copper, sides along x
+  and y, between two corners; a corner given as a pad takes in the whole pad (the box of both). It
+  is stored as a track along its long side, as wide as its short side, square at both ends
+  (`Track.caps`), so it is exactly the rectangle and the view, Gerbers, KiCad, DRC, the join to the
+  pads and tracks it overlaps, `edit_copper` and `erase_copper` treat it as the track it is. Not
+  anchored to the pads (it stays where it is drawn when a part moves). `drawnDrc` takes such a track
+  (one straight piece, square at both ends) as a shape: no `DRAW.DANGLING` where it overlaps copper
+  of its net anywhere, no `DRC.PAD_OVERHANG` (it is drawn as meant); `get_copper` gives its `rect`.
+  Not yet: polygons, diagonal rectangles, tapers, the current and glow overlays drawing it square;
+  the join to pads and the edge, hole and pour checks take its ends as round (a pad of its net
+  within half its short side beyond an end counts as joined).
 - `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it

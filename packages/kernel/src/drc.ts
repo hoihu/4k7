@@ -816,7 +816,15 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
     const poured = (x: number, y: number) =>
       b.zones.length ? b.zones.some((z) => z.netId === t.netId && z.layer === t.layer && inRects(z.rects, x, y)) : b.planes.some((pl) => pl.netId === t.netId && pl.layer === t.layer && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
     const ends = [[t.pts[0]!, t.pts[1]!, 'start'], [t.pts.at(-2)!, t.pts.at(-1)!, 'end']] as const;
-    const met = ends.map(([x, y]) => meets(x, y));
+    // one straight piece square at both ends is a rectangle (draw_rect): it has no loose end where it
+    // overlaps copper of its net anywhere, as a pour would
+    const [ax, ay, bx, by] = [t.pts[0]!, t.pts[1]!, t.pts.at(-2)!, t.pts.at(-1)!];
+    const rect = t.pts.length === 4 && t.caps?.[0] === 'square' && t.caps[1] === 'square';
+    const overlaps = () =>
+      pads.some(({ pad }) => pad.netId === t.netId && (pad.drill || pad.layers.includes(t.layer)) && padSegDist(pad, ax, ay, bx, by) <= t.width / 2 + EPS) ||
+      b.vias.some((v) => v.netId === t.netId && segDist(ax, ay, bx, by)(v.x, v.y) <= (v.pad + t.width) / 2 + EPS) ||
+      b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([cx, cy, dx, dy]) => segSegDist(ax, ay, bx, by, cx, cy, dx, dy) <= (o.width + t.width) / 2 + EPS));
+    const met = rect && overlaps() ? [true, true] : ends.map(([x, y]) => meets(x, y));
     // an end may stop in its net's pour where the other end meets copper; a track that touches nothing but the pour is a leftover
     for (const [i, [x, y, which]] of ends.entries()) {
       if (met[i] || (met[1 - i] && poured(x, y))) continue;
@@ -828,8 +836,8 @@ export function drawnDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
       const r = Math.abs(a / 45 - Math.round(a / 45)) * 45;
       return Math.hypot(bx - ax, by - ay) > 0.25 && r > 0.5; // (not the short jog onto a pad)
     });
-    // copper sticking out beyond a pad it ends on (a row of same-net pads aside)
-    for (const [i, [x, y]] of ends.entries()) {
+    // copper sticking out beyond a pad it ends on (a row of same-net pads aside; a rectangle is drawn as meant)
+    for (const [i, [x, y]] of rect ? [] : ends.entries()) {
       const on = pads.find(({ pad }) => pad.netId === t.netId && !pad.npth && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= EPS);
       if (!on || padInRow(allPads, on.pad, t.width / 2)) continue;
       const o = padOverhang(t, on.pad, i ? 1 : 0);
