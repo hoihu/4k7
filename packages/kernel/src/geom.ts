@@ -1,5 +1,5 @@
 /** Plain geometry the kernel's modules share: boxes, polylines as flat x, y lists, distances to segments. */
-import { r3, type Rect, type Track, type TrackCap } from '@4k7/schema';
+import { r3, type Rect, type Track, type TrackCap, type TrackTaper } from '@4k7/schema';
 
 export { r3 } from '@4k7/schema';
 
@@ -215,7 +215,7 @@ export function trimOverlaps<T extends Track>(tracks: T[], from: number): T[] {
  */
 export function squareSteps(others: (Track & { id?: string })[], t: Track): string[] {
   const near = (x: number, y: number, u: Track, i: number) => Math.hypot(u.pts[i]! - x, u.pts[i + 1]! - y) < 1e-6;
-  const endsAt = (x: number, y: number) => others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.pts.length < 4 ? [] : [0, u.pts.length - 2].filter((i) => near(x, y, u, i)).map((i) => ({ u, end: i === 0 ? 0 : 1 }))));
+  const endsAt = (x: number, y: number) => others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.fill || u.pts.length < 4 ? [] : [0, u.pts.length - 2].filter((i) => near(x, y, u, i)).map((i) => ({ u, end: i === 0 ? 0 : 1 }))));
   const square = (u: Track, end: number) => {
     const caps: [TrackCap, TrackCap] = [...(u.caps ?? ['round', 'round'])];
     caps[end] = 'square';
@@ -236,4 +236,45 @@ export function squareSteps(others: (Track & { id?: string })[], t: Track): stri
     }
   });
   return changed;
+}
+
+/**
+ * draw_track / edit_copper taper_mm: at each end of `t` where tracks of its net on its layer end
+ * too and one is the widest there, that one narrows over its last `mm` (at most its end piece) to
+ * the width of the next widest (Track.taper): a trapezoid instead of a step or a round bubble. mm 0
+ * takes the tapers at `t`'s ends away. `others` must not hold `t`. What it did, per track tapered.
+ * See docs/design/layout.md (drawn copper).
+ */
+export function taperSteps(others: (Track & { id?: string })[], t: Track & { id?: string }, mm: number): { id: string; mm: number; from: number; to: number }[] {
+  const near = (x: number, y: number, u: Track, i: number) => Math.hypot(u.pts[i]! - x, u.pts[i + 1]! - y) < 1e-6;
+  const done: { id: string; mm: number; from: number; to: number }[] = [];
+  const set = (u: Track & { id?: string }, end: 0 | 1, taper: TrackTaper | undefined) => {
+    const rest = (u.taper ?? []).filter((x) => x.end !== end);
+    if (taper) rest.push(taper);
+    if (rest.length) u.taper = rest;
+    else delete u.taper;
+  };
+  // (a filled polygon, Track.fill, has no ends: it neither tapers nor is tapered to)
+  if (t.fill) return done;
+  ([0, 1] as const).forEach((end) => {
+    const i = end === 0 ? 0 : t.pts.length - 2;
+    const [x, y] = [t.pts[i]!, t.pts[i + 1]!];
+    const at = [{ u: t, end }, ...others.flatMap((u) => (u.netId !== t.netId || u.layer !== t.layer || u.fill || u.pts.length < 4 ? [] : ([0, 1] as const).filter((e) => near(x, y, u, e === 0 ? 0 : u.pts.length - 2)).map((e) => ({ u, end: e }))))];
+    if (at.length < 2) return;
+    if (mm <= 0) {
+      for (const a of at) if (a.u.taper?.some((x) => x.end === a.end)) set(a.u, a.end, undefined);
+      return;
+    }
+    const byWidth = [...at].sort((a, b) => b.u.width - a.u.width);
+    const [wide, next] = [byWidth[0]!, byWidth[1]!];
+    if (wide.u.width - next.u.width < 1e-9) return;
+    // (along its end piece, no further)
+    const p = wide.u.pts;
+    const k = wide.end === 0 ? 0 : p.length - 2;
+    const j = wide.end === 0 ? 2 : p.length - 4;
+    const len = r3(Math.min(mm, Math.hypot(p[j]! - p[k]!, p[j + 1]! - p[k + 1]!)));
+    set(wide.u, wide.end, { end: wide.end, mm: len, to: next.u.width });
+    done.push({ id: wide.u.id ?? 'a track', mm: len, from: wide.u.width, to: next.u.width });
+  });
+  return done;
 }

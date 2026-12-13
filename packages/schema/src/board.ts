@@ -1057,6 +1057,13 @@ export interface Track {
    */
   caps?: [TrackCap, TrackCap];
   /**
+   * Tapered ends (draw_track / edit_copper taper_mm): over its last `mm` (along its end piece) the
+   * track narrows straight from its width to `to`, the width of the thinner track of its net that
+   * ends there: a trapezoid of copper, the track itself ending square where it begins.
+   * See docs/design/layout.md (drawn copper).
+   */
+  taper?: TrackTaper[];
+  /**
    * A filled polygon of copper (draw_polygon): `pts` is its outline, closed (the last point is the
    * first), the copper is the area inside it, `width` 0. Checked, joined and exported as the area
    * it is. See docs/design/layout.md (drawn copper).
@@ -1065,17 +1072,53 @@ export interface Track {
 }
 
 export type TrackCap = 'round' | 'square';
+export interface TrackTaper {
+  /** 0: at its first point; 1: at its last. */
+  end: 0 | 1;
+  /** Its length along the track (mm). */
+  mm: number;
+  /** The width it narrows to at the end point (mm). */
+  to: number;
+}
 
 /**
  * A track's copper in two kinds of piece, as the view, the Gerber and KiCad files and the DRC all
  * draw it: `round`, a polyline stroked with round ends and joints (the whole track when both ends are
  * round; one point twice: a dot as wide as the track); `butt`, pieces [x0, y0, x1, y1] as wide as
  * the track, cut off square at both ends (the last half width at a square end). Together: every
- * piece of the track square-ended, a disc at each corner and at each round end. See docs/design/layout.md.
+ * piece of the track square-ended, a disc at each corner and at each round end; `poly`, convex
+ * polygons x0, y0, x1, y1, …: its tapered ends (Track.taper). See docs/design/layout.md.
  */
-export function trackPieces(t: Pick<Track, 'pts' | 'width' | 'caps' | 'fill'>): { round: number[]; butt: number[][] } {
+export function trackPieces(t: Pick<Track, 'pts' | 'width' | 'caps' | 'taper' | 'fill'>): { round: number[]; butt: number[][]; poly: number[][] } {
   // (a filled polygon: its outline, 0 wide; what draws or checks its area takes Track.fill)
-  if (t.fill) return { round: t.pts, butt: [] };
+  if (t.fill) return { round: t.pts, butt: [], poly: [] };
+  if (!t.taper?.length) return { ...capPieces(t), poly: [] };
+  // a tapered end: the track ends square where the taper begins, the taper a trapezoid (convex) on to the end point
+  let pts = [...t.pts];
+  const caps: [TrackCap, TrackCap] = [...(t.caps ?? ['round', 'round'])];
+  const poly: number[][] = [];
+  for (const { end, mm, to } of t.taper) {
+    const n = pts.length;
+    if (n < 4 || mm <= 0) continue;
+    const [i, j] = end === 0 ? [0, 2] : [n - 2, n - 4];
+    const [x0, y0, x1, y1] = [pts[i]!, pts[i + 1]!, pts[j]!, pts[j + 1]!];
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    if (len < 1e-9) continue;
+    const s = Math.min(mm, len) / len;
+    const q = [x0 + (x1 - x0) * s, y0 + (y1 - y0) * s];
+    const [ux, uy] = [(x1 - x0) / len, (y1 - y0) / len];
+    const [a, b] = [t.width / 2, to / 2];
+    poly.push([x0 - uy * b, y0 + ux * b, q[0]! - uy * a, q[1]! + ux * a, q[0]! + uy * a, q[1]! - ux * a, x0 + uy * b, y0 - ux * b]);
+    caps[end] = 'square';
+    // (the end piece taken up whole: that point goes, the next one is the end)
+    if (s >= 1 - 1e-9) pts = end === 0 ? pts.slice(2) : pts.slice(0, -2);
+    else pts.splice(i, 2, q[0]!, q[1]!);
+  }
+  if (pts.length < 4) return { round: [], butt: [], poly };
+  return { ...capPieces({ pts, width: t.width, caps }), poly };
+}
+
+function capPieces(t: Pick<Track, 'pts' | 'width' | 'caps'>): { round: number[]; butt: number[][] } {
   const [c0, c1] = t.caps ?? [];
   if (c0 !== 'square' && c1 !== 'square') return { round: t.pts, butt: [] };
   const p: number[] = [];

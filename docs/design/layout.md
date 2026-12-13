@@ -163,6 +163,16 @@ pours last). What changed:
   copper along a track or by a via, rarely end to end), tapers, copper
   polygons (`draw_rect`, `draw_polygon`); a pour's cut round a track still takes a square end as the round one (more copper, so
   never a gap missed).
+- **Tapers at a width change** (issue #381). `Track.taper` (`{ end, mm, to }` per end) narrows a
+  track over its last `mm` along its end piece from its width to `to`: `trackPieces` gives the
+  trapezoid as a convex polygon (`poly`) and the track itself ends square where it begins; the
+  view, the Gerbers (a region), KiCad (a filled `gr_poly` on the net, KiCad's tracks having one
+  width), `copperDrc`, `edgeDrc` and the fab checks take that polygon. `draw_track taper_mm` and
+  `edit_copper taper_mm` (`taperSteps`, geom.ts) set it on the widest track ending at a joint of
+  their tracks' net and layer, narrowing to the next widest there; `edit_copper taper_mm 0` takes
+  it away, a new width drops a taper it no longer narrows by. No default length: the agent gives it.
+  Not yet: the 3D view (draws the track square-ended without the trapezoid), the current and glow
+  overlays, the pour cut (takes the full width, more copper cut, never a gap missed).
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
   over the pad toward the next pin and the body. Now `draw_track` (`padEntry`, copperops.ts), where
@@ -717,7 +727,9 @@ reversed, shorting them (issue #370).
   neck, acid-trap, fab-width and current checks leave it out (its current capacity is not worked
   out). The Gerbers draw it as a region, KiCad as a filled `gr_poly` on its net (as a square end),
   the view and get_region_svg as the filled polygon; `get_copper` gives its `polygon`. Not anchored
-  to pads: a part moving leaves it where it is. Not yet: the 3D view, the current map through it.
+  to pads: a part moving leaves it where it is. It has no ends, so `taper_mm` neither tapers it nor
+  tapers a track to it (`taperSteps` skips it; `edit_copper taper_mm` on it is refused). Not yet:
+  the 3D view, the current map through it.
 - `edit_copper { ids, move?, via?, bend?, width_mm?, layer?, drill_mm?, size_mm?, align_to_pad?, straighten? }`: changes in
   place, keeping the ids. A move shifts the tracks and vias named; the ends of other tracks on a
   moved via go along, a track end on a pad (or on a via that stays) stays and the piece next to it

@@ -18,7 +18,7 @@ import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resol
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { userRuleDrc } from './userrules.ts';
 import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
-import { idOf, polyLength, r3, segDist, segmentsOf, segSegDist, squareSteps } from './geom.ts';
+import { idOf, polyLength, r3, segDist, segmentsOf, segSegDist, squareSteps, taperSteps } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
 import { firstClash, nearBox, type Existing } from './copperclear.ts';
 import { trackInKeepout } from './keepgeo.ts';
@@ -427,12 +427,15 @@ export function drawTrack(d: Design, op: Extract<EditOp, { op: 'draw_track' }>):
   dc.tracks.push(...necks.map((n) => n.track));
   const squared = op.cap ? [] : squareSteps(dc.tracks, track);
   dc.tracks.push(track);
+  // a taper where it meets a track of another width end to end (Track.taper)
+  const tapered = op.taper_mm ? taperSteps(dc.tracks.filter((x) => x !== track), track, op.taper_mm) : [];
   d.board = b;
   const capped = track.caps ? ` (${track.caps[0] === track.caps[1] ? `${track.caps[0]} ends` : `${track.caps[0]} start, ${track.caps[1]} end`})` : '';
   const others = squared.length ? `; the end of ${squared.join(', ')} at it cut square` : '';
   const necked = necks.map((n) => `; into ${n.ref} (${n.track.width} mm across, narrower than the track) it comes in straight, stops square at its end and goes on as ${n.track.id}, ${n.track.width} mm, to the pad's centre`).join('');
   const straight = ends.flatMap((e, i) => (entry[i] && !entry[i].edge ? [`; into ${e.ref} it comes in straight and ends square at the centre (the pad is narrower than the track the other way)`] : [])).join('');
-  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm${capped}, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm${others}${necked}${straight}`, ids: ['board', track.id, ...necks.map((n) => n.track.id)] };
+  const tapers = op.taper_mm ? (tapered.length ? tapered.map((x) => `; ${x.id} tapers from ${x.from} to ${x.to} mm over ${x.mm} mm`).join('') : '; no track of another width ends at its ends: nothing to taper') : '';
+  return { op: op.op, effect: `track ${track.id}: ${netName(d, netId!)} on ${layer}, ${width} mm${capped}, ${pts.length / 2 - 1} piece(s), ${r3(polyLength(pts))} mm${others}${necked}${straight}${tapers}`, ids: ['board', track.id, ...necks.map((n) => n.track.id)] };
 }
 
 /**
@@ -834,16 +837,16 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
   const tracks = dc.tracks.filter((t) => ids.includes(t.id));
   const vias = dc.vias.filter((v) => ids.includes(v.id));
   // (with move, bend bends what the move stretches, the tracks at a moved via too)
-  const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined || op.cap !== undefined;
+  const forTracks = op.via !== undefined || (op.bend !== undefined && !op.move) || op.width_mm !== undefined || op.layer !== undefined || op.cap !== undefined || op.taper_mm !== undefined;
   const forVias = op.drill_mm !== undefined || op.size_mm !== undefined || op.fill !== undefined || !!op.align_to_pad;
-  if (!op.move && !forTracks && !forVias && !op.straighten) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, cap, drill_mm, size_mm, fill, align_to_pad or straighten.' });
-  if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm, layer and cap change tracks; ids names only vias.' });
+  if (!op.move && !forTracks && !forVias && !op.straighten) reject({ code: 'INVALID_OP', message: 'edit_copper needs move, via, bend, width_mm, layer, cap, taper_mm, drill_mm, size_mm, fill, align_to_pad or straighten.' });
+  if (forTracks && !tracks.length) reject({ code: 'INVALID_OP', message: 'via, bend, width_mm, layer, cap and taper_mm change tracks; ids names only vias.' });
   if (forVias && !vias.length) reject({ code: 'INVALID_OP', message: 'drill_mm, size_mm, fill and align_to_pad change vias; ids names only tracks.' });
   // (via [] takes many tracks: each straight from end to end; issue #413)
   if (op.via?.length && tracks.length !== 1) reject({ code: 'INVALID_OP', message: 'New corners (via) are for one track at a time; via [] (each straight from end to end) and bend take many.' });
   // (a filled polygon, draw_polygon, has no width, corners to bend or ends: it moves whole and changes layer)
   const poly = tracks.find((t) => t.fill);
-  if (poly && (op.via !== undefined || op.bend !== undefined || op.width_mm !== undefined || op.cap !== undefined || op.straighten)) reject({ code: 'INVALID_OP', message: `${poly.id} is a filled polygon: edit_copper only moves it (move) or puts it on another layer (layer); to change its shape, erase it and draw it again.` });
+  if (poly && (op.via !== undefined || op.bend !== undefined || op.width_mm !== undefined || op.cap !== undefined || op.taper_mm !== undefined || op.straighten)) reject({ code: 'INVALID_OP', message: `${poly.id} is a filled polygon: edit_copper only moves it (move) or puts it on another layer (layer); to change its shape, erase it and draw it again.` });
   const board = placedOf(d);
   if (op.layer) trackLayer(board, op.layer);
   const did: string[] = [];
@@ -902,7 +905,12 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
     did.push(snapped ? `45° corners set: ${snapped} piece(s) off 45° bent, the other corners kept${turned ? ` (${turned} ${other}, the way asked for was not clear)` : ''}` : 'every piece runs at 45° already');
   }
   if (op.width_mm !== undefined) {
-    for (const t of tracks) t.width = op.width_mm;
+    for (const t of tracks) {
+      t.width = op.width_mm;
+      // (a taper to a width it no longer narrows to goes)
+      if (t.taper) t.taper = t.taper.filter((x) => x.to < t.width - 1e-9);
+      if (t.taper && !t.taper.length) delete t.taper;
+    }
     did.push(`width ${op.width_mm} mm`);
   }
   if (op.layer) {
@@ -916,6 +924,10 @@ export function editCopper(d: Design, op: Extract<EditOp, { op: 'edit_copper' }>
       else delete t.caps;
     }
     did.push(`${op.cap} ends`);
+  }
+  if (op.taper_mm !== undefined) {
+    const tapered = tracks.flatMap((t) => taperSteps(dc.tracks.filter((x) => x !== t), t, op.taper_mm!));
+    did.push(op.taper_mm === 0 ? 'tapers at their ends taken away' : tapered.length ? tapered.map((x) => `${x.id} tapers from ${x.from} to ${x.to} mm over ${x.mm} mm`).join(', ') : 'no track of another width ends at their ends: nothing to taper');
   }
   if (op.fill) {
     for (const v of vias) {

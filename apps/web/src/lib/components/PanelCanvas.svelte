@@ -215,7 +215,8 @@
         {#each board.tracks.filter((t) => (t.layer === 'F.Cu') === top) as t, i (i)}
           {@const pc = trackPieces(t)}
           {#if t.fill}<path class="trk poly {top ? 'f' : 'b'}" d={polyPath(t.pts)} />
-          {:else}{#each [pc.round, ...pc.butt] as pts, j (j)}{#if pts.length >= 4}<path class="trk {top ? 'f' : 'b'}" d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} />{/if}{/each}{/if}
+          {:else}{#each [pc.round, ...pc.butt] as pts, j (j)}{#if pts.length >= 4}<path class="trk {top ? 'f' : 'b'}" d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} />{/if}{/each}
+            {#each pc.poly as c, j (j)}<path class="trk poly {top ? 'f' : 'b'}" d={polyPath(c)} />{/each}{/if}
         {/each}
       {/each}
       {#each board.parts as p (p.componentId)}

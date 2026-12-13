@@ -470,6 +470,7 @@
               {#each [pc.round, ...pc.butt] as pts, j (j)}
                 {#if pts.length >= 4}<path d={path(pts)} stroke-width={t.width} style={j ? 'stroke-linecap: butt' : undefined} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm · {layer}" class:hot={lit.has(t.netId)} />{/if}
               {/each}
+              {#each pc.poly as c, j (j)}<path class="poly" d={polyPath(c)} data-net={t.netId} data-tip="{copperId(t) ? `${copperId(t)} · ` : ''}{t.width} mm, tapered · {layer}" class:hot={lit.has(t.netId)} />{/each}
             {/if}
           {/each}
         </g>
@@ -718,12 +719,13 @@
   .in2 > path { stroke: #8e5cd6; }
   .layer.dim > path:not(.zone) { opacity: 0.7; }
   .layer > path.hot { stroke: #fff27a; }
+  /* a filled polygon (Track.fill) or a track's tapered end (Track.taper): filled in its layer's colour */
   .layer > path.poly { stroke: none; }
   .fcu > path.poly { fill: #c9463d; }
   .bcu > path.poly { fill: #3f7fd6; }
   .in1 > path.poly { fill: #c9a13d; }
   .in2 > path.poly { fill: #8e5cd6; }
-  .layer > path.poly.hot { fill: #fff27a; }
+  .layer > path.poly.hot { fill: #fff27a; stroke: none; }
   /* the selected net: a glow under its tracks and vias, a ring round its pads */
   .selnet { pointer-events: none; }
   .selnet path { fill: none; stroke: #fff27a; stroke-opacity: 0.38; stroke-linecap: round; stroke-linejoin: round; }

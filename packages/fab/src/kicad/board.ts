@@ -179,7 +179,7 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
       tracks.push(['gr_poly', ['pts', ...Array.from({ length: c.length / 2 }, (_, j) => at(c[2 * j]!, c[2 * j + 1]!)).flat()], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/polygon`)]]);
       continue;
     }
-    const { round, butt } = trackPieces(t);
+    const { round, butt, poly } = trackPieces(t);
     for (let j = 0; j + 3 < round.length; j += 2) {
       const [x0, y0, x1, y1] = [round[j]!, round[j + 1]!, round[j + 2]!, round[j + 3]!];
       if (Math.hypot(x1 - x0, y1 - y0) < 1e-9) {
@@ -193,6 +193,12 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
     butt.forEach((s, j) => {
       const c = buttCorners(s, t.width);
       tracks.push(['gr_poly', ['pts', ...at(c[0]!, c[1]!), ...at(c[2]!, c[3]!), ...at(c[4]!, c[5]!), ...at(c[6]!, c[7]!)], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/square${j}`)]]);
+    });
+    // a tapered end (Track.taper): KiCad's tracks have one width, so the taper is a filled polygon on the net
+    poly.forEach((c, j) => {
+      const xy: SList[] = [];
+      for (let i = 0; i + 1 < c.length; i += 2) xy.push(...at(c[i]!, c[i + 1]!));
+      tracks.push(['gr_poly', ['pts', ...xy], ['stroke', ['width', 0], ['type', sym('solid')]], ['fill', yn(true)], ['layer', t.layer], ['net', net(t.netId)], ['uuid', uuid(`track/${net(t.netId)}/${t.layer}/${k}/taper${j}`)]]);
     });
   }
   // every via goes through

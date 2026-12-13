@@ -87,6 +87,15 @@ describe('draw_polygon', () => {
     expect(k.board().drawn!.tracks[0]!.pts).toEqual([...L.flat(), 3.5, 7.5].map((v, i) => (i % 2 ? v : v + 0.5)));
   });
 
+  it('neither tapers nor is tapered to: a track ending at its first corner keeps its round end', () => {
+    const k = vbus();
+    ok(k, { op: 'draw_polygon', points: L, net: 'VBUS' });
+    expect(refused(k, { op: 'edit_copper', ids: ['t1'], taper_mm: 1 }).code).toBe('INVALID_OP');
+    const r = ok(k, { op: 'draw_track', net: 'VBUS', from: [3.5, 7.5], to: [3.5, 3], width_mm: 1, taper_mm: 1 });
+    expect(r.results[0]!.effect).toMatch(/nothing to taper/);
+    expect(k.board().drawn!.tracks.every((t) => !t.taper)).toBe(true);
+  });
+
   it('goes into the Gerbers as a region and into KiCad as a filled gr_poly on its net', async () => {
     const k = vbus();
     ok(k, { op: 'draw_polygon', points: L, net: 'VBUS' });

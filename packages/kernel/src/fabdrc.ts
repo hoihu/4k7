@@ -429,13 +429,12 @@ export function holeCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[
     const r = t.width / 2;
     const id = idOf(t) ? { id: idOf(t) } : {};
     // a square end (Track.caps) as the four-cornered piece it is (trackPieces), as copperDrc has it
-    const { round, butt } = trackPieces(t);
+    const { round, butt, poly } = trackPieces(t);
     for (let i = 0; i + 3 < round.length; i += 2) {
       const [ax, ay, bx, by] = [round[i]!, round[i + 1]!, round[i + 2]!, round[i + 3]!];
       put(t.layer, { net: t.netId, shape: { kind: 'seg', ax, ay, bx, by, r }, bb: [Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r], what: copperName(b, 'track', t), ...id });
     }
-    for (const sq of butt) {
-      const pts = buttCorners(sq, t.width);
+    for (const pts of [...butt.map((sq) => buttCorners(sq, t.width)), ...poly]) {
       const xs = pts.filter((_, i) => i % 2 === 0);
       const ys = pts.filter((_, i) => i % 2 === 1);
       put(t.layer, { net: t.netId, shape: { kind: 'poly', pts }, bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], what: copperName(b, 'track', t), ...id });
