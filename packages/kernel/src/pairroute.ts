@@ -222,6 +222,26 @@ function matePads(pos: BoardPad[], neg: BoardPad[]): [BoardPad, BoardPad][] | nu
   return out;
 }
 
+/**
+ * A centre line that ends at `q`, out from the pads' midpoint `m`, carried on to the pads: where it
+ * comes into the virtual pad (`r` round `q`) heading for the pads, straight on to the line of the
+ * pads (the search's last steps in the pad left out); else on from `q` to `m`.
+ */
+function squareOff(pts: Pt[], q: Pt, m: Pt, r: number): Pt[] {
+  let k = pts.length - 1;
+  while (k > 0 && Math.max(Math.abs(pts[k - 1]!.x - q.x), Math.abs(pts[k - 1]!.y - q.y)) <= r) k--;
+  const len = dist(q, m);
+  if (k > 0 && len > 0) {
+    const [p, n] = [pts[k - 1]!, pts[k]!];
+    const d = { x: (n.x - p.x) / dist(p, n), y: (n.y - p.y) / dist(p, n) };
+    if ((d.x * (m.x - q.x) + d.y * (m.y - q.y)) / len > 0.999) {
+      const t = (m.x - p.x) * d.x + (m.y - p.y) * d.y;
+      return [...pts.slice(0, k), { x: p.x + d.x * t, y: p.y + d.y * t }];
+    }
+  }
+  return [...pts, m];
+}
+
 /** The pad pairs in the order of a minimum spanning tree from the first, as edges (i, j). */
 function chainEdges(mid: Pt[]): [number, number][] {
   const out: [number, number][] = [];
@@ -251,12 +271,27 @@ function couple(cx: Ctx, rule: Rule): { tracks: Track[]; vias: Via[] } | { why: 
   const viaPitch = input.rules.viaPad + geo.rules.clearance + 0.02;
   const mid = pairs.map(([p, n]) => ({ x: (p.x + n.x) / 2, y: (p.y + n.y) / 2 }));
   const own: { tracks: Track[]; vias: Via[] } = { tracks: [], vias: [] };
-  for (const [k, [i, j]] of chainEdges(mid).entries()) {
-    const virt = [i, j].map((n): BoardPad => {
+  // where the line ends with `square`: out from the two pads, square to the line joining them, so
+  // the pair comes in straight between them (a pin row's pads leave away from the part's centre)
+  const half = Math.max(...rule.layers.map((l) => (l.width + (l.gap ?? 0)) / 2));
+  const squareEnd = (n: number, other: Pt): Pt => {
+    const [p, q] = pairs[n]!;
+    const m = mid[n]!;
+    const len = dist(p, q);
+    const e = { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
+    const part = input.parts.find((x) => x.pads.includes(p) && x.pads.includes(q));
+    const away = part ? (m.x - part.x) * e.x + (m.y - part.y) * e.y : 0;
+    const s = Math.abs(away) > 0.1 ? Math.sign(away) : Math.sign((other.x - m.x) * e.x + (other.y - m.y) * e.y) || 1;
+    const out = Math.max(len / 2, 2 * half) + 0.5;
+    return { x: m.x + s * e.x * out, y: m.y + s * e.y * out };
+  };
+  const edge = (k: number, i: number, j: number, square: boolean): { tracks: Track[]; vias: Via[] } | { why: string } => {
+    const at = square ? [squareEnd(i, mid[j]!), squareEnd(j, mid[i]!)] : [mid[i]!, mid[j]!];
+    const virt = [i, j].map((n, e): BoardPad => {
       const [p, q] = pairs[n]!;
       const on = (x: BoardPad) => (x.drill ? geo.layers : x.layers);
       const layers = on(p).filter((l) => on(q).includes(l));
-      return { number: `~${k}.${n}`, x: mid[n]!.x, y: mid[n]!.y, w: wide, h: wide, shape: 'rect', netId: stand, layers };
+      return { number: `~${k}.${n}`, x: at[e]!.x, y: at[e]!.y, w: wide, h: wide, shape: 'rect', netId: stand, layers };
     }) as [BoardPad, BoardPad];
     if (!virt[0].layers.length || !virt[1].layers.length) return { why: `the pads of ${name(pn)} and ${name(nn)} share no copper layer` };
     const known = { tracks: [...cx.tracks, ...own.tracks], vias: [...cx.vias, ...own.vias] };
@@ -292,9 +327,22 @@ function couple(cx: Ctx, rule: Rule): { tracks: Track[]; vias: Via[] } | { why: 
     const seenVia = new Set<object>(known.vias);
     const made = r.tracks.filter((t) => t.netId === stand && !seen.has(t));
     const viasMade = r.vias.filter((v) => v.netId === stand && !seenVia.has(v));
-    const chain = chainOf(made, viasMade, mid[i]!, mid[j]!);
+    const chain = chainOf(made, viasMade, at[0]!, at[1]!);
     if (!chain) return { why: 'the centre line the search found does not join up' };
-    const res = derive(cx, rule, chain, [pairs[i]!, pairs[j]!], viaPitch);
+    if (square) {
+      chain.segs[0]!.pts = squareOff(chain.segs[0]!.pts.slice().reverse(), at[0]!, mid[i]!, wide / 2).reverse();
+      chain.segs.at(-1)!.pts = squareOff(chain.segs.at(-1)!.pts, at[1]!, mid[j]!, wide / 2);
+    }
+    return derive(cx, rule, chain, [pairs[i]!, pairs[j]!], viaPitch);
+  };
+  for (const [k, [i, j]] of chainEdges(mid).entries()) {
+    // first as the search ends it; where that does not come out clean (it reaches the pads at an
+    // angle and a track's lead-in cuts its partner's pad), once more square to the pads
+    let res = edge(k, i, j, false);
+    if ('why' in res) {
+      const again = edge(k, i, j, true);
+      if (!('why' in again)) res = again;
+    }
     if ('why' in res) return res;
     own.tracks.push(...res.tracks);
     own.vias.push(...res.vias);
@@ -341,11 +389,32 @@ function lengthen(ch: Chain, at: Short): boolean {
   return true;
 }
 
+/**
+ * Where the centre line turns at a via, the via moved `by` on along the piece after it (or back
+ * along the piece before it), so the line runs straight through it and the pair turns on one layer.
+ */
+function straightThrough(ch: Chain, by: number): void {
+  for (const [s, via] of ch.vias.entries()) {
+    const [a, b] = [tidy(ch.segs[s]!.pts), tidy(ch.segs[s + 1]!.pts)];
+    const [u, w] = [piecesOf(a.slice(-2))[0], piecesOf(b.slice(0, 2))[0]];
+    if (!u || !w || u.ux * w.ux + u.uy * w.uy >= 0.995) continue;
+    const ahead = w.len >= by + 1.3;
+    if (!ahead && u.len < by + 1.3) continue;
+    const [dx, dy] = ahead ? [w.ux * by, w.uy * by] : [-u.ux * by, -u.uy * by];
+    via.x = r3(via.x + dx);
+    via.y = r3(via.y + dy);
+    const at = { x: via.x, y: via.y };
+    ch.segs[s]!.pts = ahead ? [...a, at] : [...a.slice(0, -1), at];
+    ch.segs[s + 1]!.pts = ahead ? [at, ...b.slice(1)] : [at, ...b];
+  }
+}
+
 /** The pair's tracks and vias along a centre line chain, checked against everything else. */
 function derive(cx: Ctx, rule: Rule, chain: Chain, ends: [[BoardPad, BoardPad], [BoardPad, BoardPad]], viaPitch: number): { tracks: Track[]; vias: Via[] } | { why: string } {
   let why = '';
   for (const cut of [true, false]) {
     const ch: Chain = { segs: chain.segs.map((g) => ({ ...g, pts: g.pts.map((q) => ({ ...q })) })), vias: chain.vias.map((v) => ({ ...v })) };
+    straightThrough(ch, 2 * Math.max(viaPitch, ...rule.layers.map((l) => l.width + (l.gap ?? 0))));
     for (let fix = 0; fix < 8; fix++) {
       const res = attempt(cx, rule, ch, ends, viaPitch, cut);
       if (!('why' in res)) return res;
@@ -405,12 +474,14 @@ function attempt(cx: Ctx, rule: Rule, chain: Chain, ends: [[BoardPad, BoardPad],
  */
 export function routeLines(input: RouteInput, passes: number, run: Run): RouteResult {
   const only = input.drawn?.only;
-  // (a single connection asked for, or drawn copper with nothing to route: no lines of its own; with
-  // copper kept or locked, the lines are routed with the rest, round it, as any other net)
-  if (only?.pairs || (input.drawn && !only?.nets) || input.keep || input.locked?.tracks.length) return run(input, passes);
+  const asked = only?.pairs ? new Set(only.pairs.flat()) : null;
+  // (drawn copper with nothing to route: no lines of its own; with copper kept or locked, the lines
+  // are routed with the rest, round it, as any other net)
+  if ((input.drawn && !only?.nets && !asked) || input.keep || input.locked?.tracks.length) return run(input, passes);
   const allPads = input.parts.flatMap((p) => p.pads);
   const withPads = new Set(allPads.flatMap((p) => (p.netId ? [p.netId] : [])));
-  const scope = new Set(only?.nets ?? withPads);
+  // connections asked for pad to pad (route block, from/to): the nets all of whose pads they join
+  const scope = new Set(asked ? [...withPads].filter((n) => allPads.every((p) => p.netId !== n || asked.has(p))) : (only?.nets ?? withPads));
   const drawnNets = new Set([...(input.drawn?.tracks ?? []), ...(input.drawn?.vias ?? [])].map((x) => x.netId));
   const geo: Geometry = { outline: input.outline, cornerRadius: input.cornerRadius, shape: input.shape, cutouts: input.cutouts, layers: input.layers, rules: input.rules };
   const name = (id: string) => input.netNames?.[id] ?? id;
@@ -422,7 +493,7 @@ export function routeLines(input: RouteInput, passes: number, run: Run): RouteRe
   for (const rule of todo) {
     if (rule.nets.some((n) => drawnNets.has(n))) continue;
     if (rule.nets.length === 1) {
-      singles.push(rule);
+      if (!asked) singles.push(rule);
       continue;
     }
     if (rule.nets.length !== 2 || rule.layers.every((l) => l.gap === undefined)) continue;
@@ -468,7 +539,7 @@ export function routeLines(input: RouteInput, passes: number, run: Run): RouteRe
       drawn: {
         tracks: [...(input.drawn?.tracks ?? []), ...list.flatMap((f) => f.tracks)],
         vias: [...(input.drawn?.vias ?? []), ...list.flatMap((f) => f.vias)],
-        only: { nets: [...scope].filter((n) => !done.has(n)) },
+        only: asked ? { pairs: only!.pairs!.filter(([a]) => !done.has(a.netId!)), ...(only!.drops ? { drops: only!.drops } : {}) } : { nets: [...scope].filter((n) => !done.has(n)) },
       },
     };
   };

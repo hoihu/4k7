@@ -1,6 +1,9 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import type { BoardView, Track } from '@4k7/schema';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { draftToCard, registerUserParts, unregisterUserPart } from '@4k7/parts';
+import type { BoardView, Track, Transaction } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
+import { resolveBoard } from '../src/boards.ts';
+import { twoBoards } from './fixtures.ts';
 import { boardRouteInput } from '../src/board.ts';
 import { route, type RouteResult } from '../src/router.ts';
 import { routeLines } from '../src/pairroute.ts';
@@ -249,5 +252,128 @@ describe('lines routed first, and undone when they block', () => {
     expect(r.lines![0]).toMatchObject({ id: 'Z1', coupled: false });
     expect(r.lines![0]!.why).toMatch(/kept together it left 1 connection open \(.* in the way\); routed apart 0 are open/);
     expect(r.failed).toEqual([]);
+  });
+});
+
+/** An MCU with its USB pins side by side on one edge (SOIC-8: D- on 7, D+ on 8). */
+const { card: MCU } = draftToCard({
+  mpn: 'USBMCU-TEST',
+  manufacturer: 'Test Semi',
+  description: 'MCU with USB, SOIC-8',
+  package: { name: 'SOIC-8', family: 'SOIC', pins: 8, pitch_mm: 1.27, body_mm: [3.9, 4.9], span_mm: [6, 4.9] },
+  pins: [
+    { number: '1', name: 'VDD', type: 'pwr_in' },
+    { number: '2', name: 'GND', type: 'pwr_in' },
+    ...['PA0', 'PA1', 'PA2', 'PA3'].map((name, i) => ({ number: String(i + 3), name, type: 'bidir' as const })),
+    { number: '7', name: 'USB_DM', type: 'bidir' },
+    { number: '8', name: 'USB_DP', type: 'bidir' },
+  ],
+});
+registerUserParts([MCU!]);
+afterAll(() => unregisterUserPart(MCU!.id));
+
+/**
+ * A USB connector J5 (VBUS, D-, D+, GND) at the left edge to the MCU U5 at the right, D+/D-
+ * declared a 90 Ω pair, in one block USB, on drawn copper. `rot` 180 turns U5's USB pins to J5
+ * (0 puts them on its far side, D+ above D- there but below it at J5: the pair would cross).
+ * `wall`: a ground track across F.Cu between them, so the pair has to change layer.
+ */
+function usb(opts: { rot?: number; pair?: boolean; wall?: boolean; board?: string; sheet?: string } = {}): Kernel {
+  const k = opts.board ? twoBoards() : new Kernel();
+  const on = opts.board ? { board: opts.board } : {};
+  const sheet = opts.sheet ? { sheet: opts.sheet } : {};
+  ok(k, [
+    { op: 'add_part', part: MCU!.id, refdes: 'U5', ...sheet },
+    { op: 'add_part', part: 'generic:CONN_1x4', refdes: 'J5', ...sheet },
+    { op: 'connect', pins: ['J5.1', 'U5.VDD'], net: 'VBUS' },
+    { op: 'connect', pins: ['J5.2', 'U5.USB_DM'], net: 'USB_DN' },
+    { op: 'connect', pins: ['J5.3', 'U5.USB_DP'], net: 'USB_DP' },
+    { op: 'connect', pins: ['J5.4', 'U5.GND'], net: 'GND' },
+    { op: 'set_net', net: 'VBUS', voltage: 5, external: true },
+    { op: 'set_board', ...on, layers: 4, width_mm: 40, height_mm: 24 },
+    { op: 'set_plane', ...on, layer: 'In2.Cu', net: 'VBUS' },
+    { op: 'place', ref: 'J5', x_mm: 5, y_mm: 12, rot: 0, lock: true },
+    { op: 'place', ref: 'U5', x_mm: 32, y_mm: 12, rot: opts.rot ?? 180, lock: true },
+    ...(opts.pair === false ? [] : [{ op: 'set_impedance', ...on, nets: ['USB_DP', 'USB_DN'], ohms: 90 }]),
+    { op: 'describe', blocks: [{ title: 'USB', refs: ['J5', 'U5'] }] },
+    { op: 'set_copper_mode', ...on, mode: 'drawn', keep: false },
+    ...(opts.wall ? [{ op: 'draw_track', ...on, from: [12, 0.6], to: [12, 23.4], net: 'GND', layer: 'F.Cu', width_mm: 0.3 }] : []),
+  ] as Transaction['ops']);
+  return k;
+}
+const copperOf = (b: BoardView, net: string) => {
+  const id = Object.entries(b.netNames).find(([, n]) => n === net)![0];
+  return { tracks: b.drawn!.tracks.filter((t) => t.netId === id && t.by === 'helper'), vias: b.drawn!.vias.filter((v) => v.netId === id && v.by === 'helper') };
+};
+/** The pair's gaps between x = 9 and 27 (away from the pads), on each layer it runs on. */
+function pairGaps(b: BoardView): number[] {
+  const [p, n] = [copperOf(b, 'USB_DP'), copperOf(b, 'USB_DN')];
+  return p.tracks.flatMap((t) => {
+    const mate = n.tracks.filter((u) => u.layer === t.layer);
+    if (!mate.length) return [];
+    const each = mate.map((u) => gaps(t, u, 9, 27));
+    return each[0]!.map((_, i) => Math.min(...each.map((g) => g[i]!)));
+  });
+}
+/** That the pair was laid as a pair: as many vias each, side by side at the rule's gap over most of the way. */
+function expectPair(b: BoardView) {
+  const [p, n] = [copperOf(b, 'USB_DP'), copperOf(b, 'USB_DN')];
+  expect(p.tracks.length).toBeGreaterThan(0);
+  expect(p.vias.length).toBe(n.vias.length);
+  const gap = b.impedance![0]!.layers[0]!.gap!;
+  const gs = pairGaps(b);
+  expect(gs.length).toBeGreaterThan(40);
+  expect(gs.filter((g) => Math.abs(g - gap) < 0.01).length / gs.length).toBeGreaterThan(0.8);
+  expect(Math.min(...gs)).toBeGreaterThan(gap - 0.002);
+}
+
+describe('the route helper lays a declared pair as a pair (USB connector to an MCU, #405)', () => {
+  it('route with no nets: D+/D- side by side at the rule\'s gap into the MCU\'s pins', () => {
+    const k = usb();
+    const r = ok(k, [{ op: 'route' }]);
+    expect(r.results[0]!.effect).toMatch(/USB_DP\/USB_DN routed as a coupled pair/);
+    const b = k.board();
+    expect(b.unrouted).toEqual([]);
+    expectPair(b);
+    expect(codes(b).filter((c) => c === 'IMP.GAP' || c === 'IMP.PAIR' || c === 'DRC.CLEARANCE')).toEqual([]);
+  });
+
+  it('route block: the pair changes layer together, a via each', () => {
+    const k = usb({ wall: true });
+    const r = ok(k, [{ op: 'route', block: 'USB' }]);
+    expect(r.results[0]!.effect).toMatch(/USB_DP\/USB_DN routed as a coupled pair/);
+    const b = k.board();
+    expect(b.unrouted).toEqual([]);
+    expect(copperOf(b, 'USB_DP').vias.length).toBeGreaterThan(0);
+    expectPair(b);
+  });
+
+  it('leaves the nets that are no pair as they were', () => {
+    const [a, z] = [usb(), usb({ pair: false })];
+    ok(a, [{ op: 'route' }]);
+    const r = ok(z, [{ op: 'route' }]);
+    // (without the rule there is no pair to speak of: D+ and D- are two nets as before)
+    expect(r.results[0]!.effect).not.toMatch(/pair/);
+    const shape = (b: BoardView, net: string) => copperOf(b, net).tracks.map((t) => ({ layer: t.layer, width: t.width, pts: t.pts }));
+    expect(shape(a.board(), 'GND')).toEqual(shape(z.board(), 'GND'));
+  });
+
+  it('falls back to two nets where the pair cannot be laid together, and says why', () => {
+    for (const op of [{ op: 'route' }, { op: 'route', block: 'USB' }]) {
+      const k = usb({ rot: 0 });
+      const r = ok(k, [op as Transaction['ops'][number]]);
+      expect(r.results[0]!.effect).toMatch(/USB_DP\/USB_DN routed apart, open pair: the two tracks would cross/);
+      expect(k.board().unrouted).toEqual([]);
+    }
+  });
+
+  it('on the second board of a design of two', () => {
+    const k = usb({ board: 'LED board', sheet: 'LED' });
+    const r = ok(k, [{ op: 'route', board: 'LED board', block: 'USB' }]);
+    expect(r.results[0]!.effect).toMatch(/USB_DP\/USB_DN routed as a coupled pair/);
+    const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
+    expectPair(led);
+    // (the main board's copper is not touched)
+    expect(k.board({}, resolveBoard(k.draftDesign(), 'Main').id).drawn?.tracks ?? []).toEqual([]);
   });
 });
