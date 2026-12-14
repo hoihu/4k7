@@ -14,7 +14,7 @@
  */
 import { type BoardCutout, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, cutoutDistance, type FabLimits, keepoutDistance, type LaidStatus, type LockedStatus, roundPadDist, type RouteBlockage, type RoutedLine, type Track, type TrackCap, type Via, type Zone } from '@4k7/schema';
 import type { Trunk } from './current.ts';
-import { offPads } from './drc.ts';
+import { neckEnds, offPads } from './drc.ts';
 import { neckReach, polyLength, r3, reversePts, segDist, segmentsOf, segSegDist, trimOverlaps } from './geom.ts';
 import { Heap } from './heap.ts';
 import { keptCopper, type KeptCopper } from './keep.ts';
@@ -932,7 +932,7 @@ function routeOnce(
         const at = blockedOn(ll, cutPts(pts, 0, Math.min(total, w + Math.max(p.w, p.h))), w);
         return fail(`no room for a ${w} mm track out of ${label(pads.indexOf(p))} within ${r2(1.5 * w)} mm of its edge, nor for a neck${at ? `: at (${r2(at.x)}, ${r2(at.y)}) on ${layers[ll]}, ${at.why}` : ''}`, at?.x ?? p.x, at?.y ?? p.y);
       };
-      const pieces: { l: number; pts: number[]; width: number }[] = [];
+      const pieces: { l: number; pts: number[]; width: number; caps?: [TrackCap, TrackCap] }[] = [];
       for (const [ri, run] of runs.entries()) {
         const total = polyLength(run.pts);
         const na = ri === 0 ? neckInto(pa, run.l, run.pts) : { len: 0, width: w };
@@ -948,6 +948,9 @@ function routeOnce(
         pieces.push({ l: run.l, pts: cutPts(run.pts, na.len, total - nb.len), width: w });
         if (nb.len > 0) pieces.push({ l: run.l, pts: cutPts(run.pts, total - nb.len, total), width: nb.width });
       }
+      // and no wider than an end pad where it goes in: on from its edge at the pad's width (issues #497, #498)
+      const necked = neckEnds(pieces, pa, pb, pads, (pc) => layers[pc.l]!);
+      pieces.splice(0, pieces.length, ...necked);
       for (const pc of pieces) {
         if (clear(pc.l, pc.pts, pc.width)) continue;
         const at = blockedOn(pc.l, pc.pts, pc.width);
@@ -964,7 +967,7 @@ function routeOnce(
         // where it narrows into a neck, the wide piece's end is cut square (no round bubble round the neck)
         const caps = (['round', 'round'] as const).map((c, end) => {
           const next = pieces[i + (end ? 1 : -1)];
-          return next && next.l === pc.l && next.width < pc.width - 1e-9 ? 'square' : c;
+          return (next && next.l === pc.l && next.width < pc.width - 1e-9) || pc.caps?.[end] === 'square' ? 'square' : c;
         }) as [TrackCap, TrackCap];
         tracks.push({ netId: t.netId, layer: layers[pc.l]!, width: pc.width, pts, ...(caps.includes('square') ? { caps } : {}) });
         for (const [ax, ay, bx, by] of segmentsOf(pts)) stampSeg(pc.l, net, ax, ay, bx, by, pc.width);

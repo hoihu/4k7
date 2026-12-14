@@ -378,7 +378,8 @@ describe('loads and the split (set_net loads)', () => {
     ]);
     expect(net(k)).toMatchObject({ basis: 'split', status: 'ok' });
     expect(net(k).why).toBeUndefined();
-    expect(track(k, 't2')).toMatchObject({ basis: 'split', status: 'ok' });
+    // (t2 the neck of the 1 mm track into C2.1, 0.9 mm across; t3 the stub to R1)
+    expect(track(k, 't3')).toMatchObject({ basis: 'split', status: 'ok' });
     expect(find(k.board(), 'DRC.CURRENT_UNVERIFIED')).toEqual([]);
   });
 

@@ -2,6 +2,7 @@
  * One pass of the router, the way down to a plane (router.ts): the sites reserved for a pour's pads
  * before the signals, and the drops (a short track and a via) of what does not reach its plane.
  */
+import { PAD_WIDTH_TOL } from './drc.ts';
 import { G, inArea, MAX_STUB, now, OUTER, type PassGrid, type Plane, simplify, trunkPads } from './routegrid.ts';
 import { type PassPours } from './routepours.ts';
 import { type PassSearch } from './routesearch.ts';
@@ -36,7 +37,8 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
   const ends = trunkPads(input);
   const offTrunk = (netId: string, from: number[]) => !!input.trunks?.[netId] && !from.some((idx) => ends.has(idx));
   const dropClass = (netId: string, from: number[]) => {
-    const takes = (w: number) => from.every((idx) => Math.min(pads[idx]!.w, pads[idx]!.h) >= w * 0.9);
+    // (no wider than the pad, as every track into a pad: issues #497, #498)
+    const takes = (w: number) => from.every((idx) => Math.min(pads[idx]!.w, pads[idx]!.h) >= w - PAD_WIDTH_TOL - 1e-9);
     // (a drop from pads off the net's trunk, none its source's or a load's: the class width)
     const own = offTrunk(netId, from) ? undefined : input.netWidths?.[netId];
     if (own) return own <= rules.track || takes(own) ? trackClass(own) : widths.reduce((best, x, i) => (i !== 2 && x <= own && takes(x) && x > widths[best]! ? i : best), 0);
