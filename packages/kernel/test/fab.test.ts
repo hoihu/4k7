@@ -254,5 +254,6 @@ describe('fab DRC', () => {
       const fab = m.board().diagnostics.filter((x) => x.code.startsWith('DRC.FAB') && x.severity === 'error');
       expect(fab.map((x) => x.message), p.id).toEqual([]);
     }
-  });
+    // routes the buck once per 2-layer preset (about 2 s here, past 5 s once on a CI runner)
+  }, 30_000);
 });
