@@ -48,10 +48,11 @@ so a part off the grid (a capacitor at …60, drawn before the layout kept to th
   spot that puts its pin ends on the grid, so its wires move with them. Only a symbol turned by 45°
   (a bridge's diodes) has pins off it. The check `SCH.OFF_GRID` names each part with pin
   ends off that grid, once per part, with the pins and by how much (same grid test, `gridOff`); it
-  changes nothing. It runs only on a sheet drawn as arranged and ships as a note (info), because the
-  auto-layout does not keep to the grid yet (on the buck fixture every part stands 80 mil off in x,
-  wires still straight between them): on every auto-drawn sheet it would name every part. Wire
-  corners off the grid are not checked.
+  changes nothing. It runs only on a sheet drawn as arranged, where a turn or flip in place or a
+  drawing from before the layout kept to the grid can leave a part off it, and ships as a note
+  (info). An auto-drawn sheet is not checked: the layout keeps to the grid, and the one exception,
+  a bridge's 45° diodes, would be named on every sheet with a bridge. Wire corners off the grid
+  are not checked.
   a two-pin part placed on its own stands apart, wired to its neighbours where that draws cleanly
   and connected by labels where not (§2c). The layout flows every part nobody placed around the placed ones.
 - **`get_schematic`** tells the agent each page's paper and where every symbol stands, so it can
