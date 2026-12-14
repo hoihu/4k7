@@ -5,8 +5,9 @@ import { draw, gerbers, readGerber } from '../src/index.ts';
 import { resolveBoard } from '../../kernel/src/boards.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
-// A strip of a pour narrower than the fab's minimum track is left out of the F.Cu Gerber; the rest
-// of the pour is as it was. Issue #465. See docs/design/fab-rules.md (pour slivers).
+// A strip of a pour narrower than the pour's minimum width (0.25 mm, with or without a fab profile)
+// is left out of the F.Cu Gerber; the rest of the pour is as it was. Issue #465. See
+// docs/design/layout.md §5.1 (a pour's minimum width) and docs/design/fab-rules.md (pour slivers).
 const ok = (k: Kernel, ...o: unknown[]) => {
   const r = k.transact({ summary: 'sliver', ops: o as never });
   expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
@@ -37,34 +38,38 @@ function copper(b: BoardView, box: number[], all: number[]): { inside: number; o
   return { inside, outside };
 }
 
+/** The board as it was before pours had a minimum width: the polygon cuts that take the narrow copper out are left off. */
+const untrimmed = (b: BoardView): BoardView => ({ ...b, zones: b.zones.map((z) => (z.shape ? { ...z, shape: { ...z.shape, cuts: z.shape.cuts.filter((c) => c.k !== 'poly') } } : z)) });
+
 describe('pour slivers are left out of the Gerber', () => {
-  it('a 0.1 mm strip against a 0.2 mm minimum (Eurocircuits 4C) is gone, the rest of the pour is unchanged', () => {
+  it('a 0.1 mm strip is gone, with a fab profile (Eurocircuits 4C) and without one; the rest of the pour is unchanged', () => {
     const [k, bare] = [buck(), buck()];
     ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
     ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
-    // the strip: y 4.575 to 4.675 over the track; the cuts may reach a pixel (0.025 mm) past it
+    // the strip: y 4.575 to 4.675 over the track; the cuts may reach 0.005 mm past it
     const [strip, near, all] = [[2.5, 4.58, 9.5, 4.67], [1.5, 4.5, 10.5, 4.75], [0, 4, 12, 9]];
-    const was = copper(bare.board(), strip, all);
-    const now = copper(k.board(), strip, all);
+    const was = copper(untrimmed(bare.board()), strip, all);
     expect(was.inside).toBeGreaterThan(0.5);
-    expect(now.inside).toBe(0);
-    const [w, n] = [copper(bare.board(), near, all), copper(k.board(), near, all)];
-    expect(n.outside).toBeCloseTo(w.outside, 2);
+    for (const b of [k.board(), bare.board()]) {
+      expect(copper(b, strip, all).inside).toBe(0);
+      const [w, n] = [copper(untrimmed(b), near, all), copper(b, near, all)];
+      expect(n.outside).toBeCloseTo(w.outside, 1);
+    }
 
     // a 0.4 mm strip stays
     ok(k, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
     ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
     expect(gerbers(k.board(), 'x').find((f) => f.name === 'x-F_Cu.gbr')!.content).toBe(gerbers(bare.board(), 'x').find((f) => f.name === 'x-F_Cu.gbr')!.content);
+    expect(copper(k.board(), [2.5, 4.3, 9.5, 4.65], all).inside).toBeGreaterThan(2);
   });
 
   it('on the LED board of a design with two boards', () => {
-    const [k, bare] = [twoBoards(), twoBoards()];
+    const k = twoBoards();
     const on = { board: 'LED board' };
-    ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, on));
-    ok(bare, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, on));
-    const led = (x: Kernel) => x.board({}, resolveBoard(x.draftDesign(), 'LED board').id);
+    ok(k, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, on));
+    const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
     const strip = [4.6, 3.58, 7.5, 3.67]; // (J3.1's pad reaches to x 4.35)
-    expect(copper(led(bare), strip, [0, 3, 11, 8]).inside).toBeGreaterThan(0.2);
-    expect(copper(led(k), strip, [0, 3, 11, 8]).inside).toBe(0);
+    expect(copper(untrimmed(led), strip, [0, 3, 11, 8]).inside).toBeGreaterThan(0.2);
+    expect(copper(led, strip, [0, 3, 11, 8]).inside).toBe(0);
   });
 });

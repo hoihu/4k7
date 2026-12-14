@@ -23,6 +23,7 @@ import { CORNER, cornerAt, type Item, padNet, placeParts, rotate, settingsPlanes
 import { testPointLabel } from './testpoints.ts';
 import { route, type RouteInput, type RouteProgress } from './router.ts';
 import { capsuleCuts, padCutsNow, regrowDeadCuts, solidVias, squareSpokes } from './routepours.ts';
+import { trimPours } from './pourwidth.ts';
 
 /**
  * A drop via's spot on the board, from its offset to the pad's centre in the footprint's own frame
@@ -499,7 +500,9 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     ...(copper.stopped ? { stopped: true } : {}),
     ...(copper.reused ? { reused: copper.reused } : {}),
   };
-  // pour copper narrower than the fab makes is left out before anything reads or checks the pours (fab-rules.md)
+  // pour copper narrower than a pour is left (layout.md §5.1), then narrower than the fab makes (fab-rules.md), is
+  // taken out before anything reads or checks the pours
+  trimPours(routed);
   const slivers = dropSlivers(routed);
   // the polarity marks again, clear of the vias the routing put down
   const marked = placeMarks(routed);

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BoardView, Zone } from '@4k7/schema';
 import type { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
-import { pourSlivers } from '../src/fabdrc.ts';
+import { dropSlivers, pourSlivers } from '../src/fabdrc.ts';
+import { trimPours } from '../src/pourwidth.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
 // A pour's copper narrower than the fab etches (a strip between its edge and another net's
@@ -32,51 +33,58 @@ const trackUnderPourEdge = (net: string, x0: number, x1: number, y: number, stri
 };
 
 describe('DRC.POUR_SLIVER: pour copper narrower than the fab makes is dropped', () => {
-  it('drops a 0.1 mm strip of the GND pour above another net\'s track (Eurocircuits 4C: 0.2 mm) and says so, not a 0.4 mm one', () => {
-    const k = buck();
+  it('a 0.1 mm strip of the GND pour above another net\'s track is gone with or without a fab profile (the pour\'s minimum width), a 0.4 mm one stays', () => {
+    const [k, bare] = [buck(), buck()];
     ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
-    const b = k.board();
-    const [x, ...rest] = slivers(b);
-    expect(rest).toEqual([]);
-    expect(x).toMatchObject({ severity: 'info', entities: ['net:GND'] });
-    expect(x!.at!.y).toBeCloseTo(4.625, 1);
-    expect(x!.at!.x).toBeGreaterThan(2);
-    expect(x!.at!.x).toBeLessThan(10);
-    expect(x!.message).toMatch(/^The GND pour on F\.Cu had a sliver of copper narrower than Eurocircuits makes \(0\.2 mm\); it is left out of the pour and its Gerber \(the biggest about 0\.1\d* mm wide near /);
-    expect(left(b)).toEqual([]);
-    // the same pour without a fab profile: the shape gains only cuts over the strip (y 4.575 to 4.675, along the track and its round ends)
-    const bare = buck();
     ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
-    const was = gndPour(bare.board()).shape!;
-    const now = gndPour(b).shape!;
-    expect(now.cuts.slice(0, was.cuts.length)).toEqual(was.cuts);
-    const added = now.cuts.slice(was.cuts.length);
-    expect(added.length).toBeGreaterThan(0);
-    for (const c of added) {
-      if (c.k !== 'rect') throw new Error(c.k);
-      expect(c.y).toBeGreaterThan(4.575 - 0.06);
-      expect(c.y + c.h).toBeLessThan(4.675 + 0.06);
-      expect(c.x).toBeGreaterThan(1.6);
-      expect(c.x + c.w).toBeLessThan(10.4);
+    for (const b of [k.board(), bare.board()]) {
+      // a dead-end strip carries nothing: it goes with the pour's other narrow copper, without a finding
+      expect(slivers(b)).toEqual([]);
+      expect(left(b)).toEqual([]);
+      // the shape gains only polygon cuts over the strip (y 4.575 to 4.675, along the track and its round ends)
+      const added = gndPour(b).shape!.cuts.filter((c) => c.k === 'poly');
+      expect(added.length).toBeGreaterThan(0);
+      for (const c of added) {
+        if (c.k !== 'poly') throw new Error(c.k);
+        for (let i = 0; i < c.pts.length; i += 2) {
+          expect(c.pts[i]!).toBeGreaterThan(0.9);
+          expect(c.pts[i]!).toBeLessThan(11.1);
+          expect(c.pts[i + 1]!).toBeGreaterThan(4.575 - 0.06);
+          expect(c.pts[i + 1]!).toBeLessThan(4.675 + 0.3);
+        }
+      }
     }
-
     ok(k, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
     ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
     const wide = k.board();
     expect(slivers(wide)).toEqual([]);
+    expect(gndPour(wide).shape!.cuts.filter((c) => c.k === 'poly')).toEqual([]);
     expect(gndPour(wide).shape).toEqual(gndPour(bare.board()).shape);
   });
 
-  it('is left as it is without a fab profile, and a profile that makes 0.1 mm keeps the 0.1 mm strip', () => {
-    const k = buck();
-    ok(k, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
-    const bare = k.board();
-    expect(slivers(bare)).toEqual([]);
-    expect(left(bare)).toHaveLength(1);
-    ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/8C' });
-    const fine = k.board();
-    expect(slivers(fine)).toEqual([]);
-    expect(gndPour(fine).shape).toEqual(gndPour(bare).shape);
+  it('a neck the fill runs through stays in the pour, and is dropped and named where the fab makes nothing that narrow', () => {
+    // a 10 mm square pour in two halves joined by a neck 0.16 mm wide along y = 5, the grid's cells through it
+    const cellsOf = (x0: number, y0: number, x1: number, y1: number) => [x0 - 0.05, y0 - 0.05, x1 - x0 + 0.1, y1 - y0 + 0.1];
+    const zone: Zone = {
+      netId: 'gnd',
+      layer: 'F.Cu',
+      rects: [...cellsOf(0.1, 0.1, 3.9, 9.9), ...cellsOf(6.1, 0.1, 9.9, 9.9), ...cellsOf(4, 5, 6, 5)],
+      shape: { outline: [0, 0, 10, 10], cuts: [{ k: 'rect', x: 4, y: 0, w: 2, h: 4.92 }, { k: 'rect', x: 4, y: 5.08, w: 2, h: 4.92 }], adds: [] },
+    };
+    const board = (track?: number) => ({ zones: [zone], parts: [], vias: [], tracks: [], planes: [], netNames: { gnd: 'GND' }, ...(track ? { fab: { house: 'Eurocircuits', limits: { track } } } : {}) }) as unknown as BoardView;
+    const bare = board();
+    trimPours(bare);
+    expect(bare.zones[0]).toBe(zone);
+    expect(dropSlivers(bare)).toEqual([]);
+    const made = board(0.2);
+    trimPours(made);
+    expect(made.zones[0]).toBe(zone);
+    const [x, ...rest] = dropSlivers(made);
+    expect(rest).toEqual([]);
+    expect(x).toMatchObject({ code: 'DRC.POUR_SLIVER', severity: 'info', entities: ['net:GND'] });
+    expect(x!.at!.y).toBeCloseTo(5, 1);
+    expect(x!.message).toMatch(/^The GND pour on F\.Cu had a sliver of copper narrower than Eurocircuits makes \(0\.2 mm\); it is left out of the pour and its Gerber \(the biggest about 0\.1\d* mm wide near /);
+    expect(left(made)).toEqual([]);
   });
 
   it('the routed boards with a fab profile have no slivers', () => {
@@ -93,7 +101,8 @@ describe('DRC.POUR_SLIVER: pour copper narrower than the fab makes is dropped', 
     ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, 'LED board'));
     expect(slivers(k.board())).toEqual([]);
     const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
-    expect(slivers(led).map((d) => d.message)).toEqual([expect.stringMatching(/^The GND pour on F\.Cu had a sliver .* left out/)]);
+    expect(slivers(led)).toEqual([]);
+    expect(gndPour(led).shape!.cuts.some((c) => c.k === 'poly')).toBe(true);
     expect(left(led)).toEqual([]);
   });
 
