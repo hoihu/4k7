@@ -217,6 +217,17 @@ describe('neighbouring pins on one supply', () => {
     expect(overlaps(k)).toEqual([]);
   });
 
+  it('come from the new pin layout on a part placed on the grid: a label of the pin that stood there goes', () => {
+    const k = kernel(withLeft([['8'], ['9'], null, ['1', '2'], ['3'], ['4'], ['5'], ['6'], ['7']]));
+    expect(byUser(k, [{ op: 'place_symbol', ref: 'U1', page: 1, x: 7000, y: 3500 }]).status).toBe('ok');
+    // SDA's and SCL's labels stood on GPIO0 and GPIO1; IOVDD and USB_VDD stand there now
+    expect(byUser(k, [{ op: 'set_symbol', ref: 'U1', layout: mcu.symbolLayout }]).status).toBe('ok');
+    const s = sheetOf(k);
+    expect(atU1(s, '+3V3')).toHaveLength(1);
+    expect(s.labels.filter((l) => l.text === 'SDA').map((l) => [l.x, l.y])).toContainEqual([pin(s, 'GPIO0').x, pin(s, 'GPIO0').y]);
+    expect(connectivity(k.committedDesign(), k.state().view.sheets).shorts).toEqual([]);
+  });
+
   it('do not join across a pin of another net, or an unconnected one', () => {
     const k = kernel(withLeft([['1', '2'], ['8'], ['3'], ['9'], ['4'], ['5'], ['6'], ['7']]));
     const s = sheetOf(k);

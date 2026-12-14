@@ -39,13 +39,20 @@ authority to say where components go; the editor wires them up. So, as for the b
 
 - **`place_symbol`** pins a part's symbol centre on a page (mils from the paper's top-left), at
   the nearest spot where its pin ends land on the 100-mil grid: the result is snapped, not the move,
-  so a part the layout left off the grid (a capacitor at …60) comes onto it when it is moved (a
-  turn or flip where it stands leaves it there). The check `SCH.OFF_GRID` names each part with pin
+so a part off the grid (a capacitor at …60, drawn before the layout kept to the grid) comes onto it
+  when it is moved (a turn or flip where it stands leaves it there). The auto-layout keeps to the
+  same grid: within a cell (an IC with its small parts, a regulator in power flow, a chain) the
+  parts stand on it relative to each other (column widths `satWidth` and the decoupling rows in
+  whole 100 mil), and wherever a cell, a line of cells or a block is moved onto its page
+  (`moveOnGrid` in layout.ts, with place_symbol's `onGrid`) the move is the one nearest the wanted
+  spot that puts its pin ends on the grid, so its wires move with them. Only a symbol turned by 45°
+  (a bridge's diodes) has pins off it. The check `SCH.OFF_GRID` names each part with pin
   ends off that grid, once per part, with the pins and by how much (same grid test, `gridOff`); it
-  changes nothing. It runs only on a sheet drawn as arranged and ships as a note (info), because the
-  auto-layout does not keep to the grid yet (on the buck fixture every part stands 80 mil off in x,
-  wires still straight between them): on every auto-drawn sheet it would name every part. Wire
-  corners off the grid are not checked. An IC or connector takes the small parts at its pins with it, still wired;
+  changes nothing. It runs only on a sheet drawn as arranged, where a turn or flip in place or a
+  drawing from before the layout kept to the grid can leave a part off it, and ships as a note
+  (info). An auto-drawn sheet is not checked: the layout keeps to the grid, and the one exception,
+  a bridge's 45° diodes, would be named on every sheet with a bridge. Wire corners off the grid
+  are not checked.
   a two-pin part placed on its own stands apart, wired to its neighbours where that draws cleanly
   and connected by labels where not (§2c). The layout flows every part nobody placed around the placed ones.
 - **`get_schematic`** tells the agent each page's paper and where every symbol stands, so it can

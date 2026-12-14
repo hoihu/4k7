@@ -18,7 +18,8 @@ const gndPour = (b: BoardView) => b.zones.find((z) => b.netNames[z.netId] === 'G
 const left = (b: BoardView) => [...pourSlivers([gndPour(b)], 0.2).values()].flatMap((f) => f.slivers);
 /**
  * A track of `net` (0.25 wide, 0.2 clearance: cut from y − 0.325 to y + 0.325) along y, and a GND pour
- * on F.Cu whose top edge is `strip` above that cut: a strip that wide is left above the track.
+ * on F.Cu whose top edge is `strip` above that cut: a strip that wide is left above the track. The
+ * pour is 3 mm deep, so its bottom edge stays clear of the buck's pads.
  */
 const trackUnderPourEdge = (net: string, x0: number, x1: number, y: number, strip: number, board?: string) => {
   const on = board ? { board } : {};
@@ -26,7 +27,7 @@ const trackUnderPourEdge = (net: string, x0: number, x1: number, y: number, stri
     { op: 'set_copper_mode', mode: 'drawn', keep: false, ...on },
     { op: 'erase_copper', all: true, ...on },
     { op: 'draw_track', net, from: [x0, y], to: [x1, y], ...on },
-    { op: 'set_plane', layer: 'F.Cu', net: 'GND', rect: { x_mm: x0 - 1, y_mm: y - 0.325 - strip, width_mm: x1 - x0 + 2, height_mm: 4 }, ...on },
+    { op: 'set_plane', layer: 'F.Cu', net: 'GND', rect: { x_mm: x0 - 1, y_mm: y - 0.325 - strip, width_mm: x1 - x0 + 2, height_mm: 3 }, ...on },
   ];
 };
 

@@ -129,6 +129,6 @@ describe('the assembly without a hand place: as before', () => {
     const first = { board: 'b_1', name: 'Main', x: 0, y: 0, z: 0, rot: 0, flipped: false, by: 'the first board' };
     expect(k.assembly()).toEqual([first, { board: 'b_2', name: 'LED board', x: 32, y: 0, z: 0, rot: 0, flipped: false, by: 'beside the others (no stack mate places it)' }]);
     ok(k, [{ op: 'mate', a: 'J2', b: 'J3', kind: 'stack', height_mm: 11 }]);
-    expect(k.assembly()).toEqual([first, { board: 'b_2', name: 'LED board', x: 15.4, y: 0, z: 11, rot: 0, flipped: true, by: 'stacked on J2 ↔ J3', height_mm: 11 }]);
+    expect(k.assembly()).toEqual([first, { board: 'b_2', name: 'LED board', x: 14.7, y: 0, z: 11, rot: 0, flipped: true, by: 'stacked on J2 ↔ J3', height_mm: 11 }]);
   });
 });

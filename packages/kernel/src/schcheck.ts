@@ -138,7 +138,7 @@ function supplyChecks(ctx: Ctx, sheet: SheetView) {
  * A symbol's pin ends stand on the 100-mil grid, so wires to them run straight into IC pins and
  * rails: one finding per symbol, naming the pins off it and by how much. place_symbol fixes it (it
  * snaps the pin ends, the same gridOff); the check changes nothing itself. Only on a sheet drawn as
- * arranged: the auto-layout does not keep to the grid yet, and would be named on every part.
+ * arranged: the auto-layout keeps to the grid but for a bridge's 45° diodes, which it would name.
  */
 function offGridChecks(ctx: Ctx, sheet: SheetView) {
   for (const s of sheet.symbols) {

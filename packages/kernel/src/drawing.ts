@@ -701,6 +701,8 @@ function fixConnections(d: Design, sd: SheetDrawing): void {
     const n = (on.find((w) => w.netId === l.netId) ?? on[0])?.netId ?? pins.find((p) => p.pin.x === l.x && p.pin.y === l.y)?.net;
     const net = n ? d.nets[n] : undefined;
     if (!net) return [];
+    // on a pin of another net while its own still is one (set_symbol put another pin there): it goes, and that pin is drawn afresh
+    if (!on.length && net.id !== l.netId && d.nets[l.netId]) return [];
     const kind: LabelView['kind'] = deco(net, 0, 0, 'right').kind;
     if (kind === l.kind) return [{ ...l, netId: net.id }];
     // the net became a supply (or stopped being one): drawn the way such a net is
@@ -1095,7 +1097,7 @@ export function moveSymbol(d: Design, sheetId: string, comp: Component, unit: st
  * The move nearest `by` that puts the most of these pin coordinates on the grid (a symbol whose pins
  * keep to its own grid puts all of them there); undefined for a symbol without pins.
  */
-function onGrid(by: number, at: number[]): number | undefined {
+export function onGrid(by: number, at: number[]): number | undefined {
   let best: { move: number; on: number } | undefined;
   for (const a of at) {
     const move = Math.round((a + by) / GRID) * GRID - a;

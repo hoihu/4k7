@@ -67,8 +67,11 @@ describe('the route helper ends tracks on pad centres without steps', () => {
     const main = routed(k, 'Main');
     clean(main);
     // (FB stepped 0.01 mm on U1's pad across its long side; GND's drop from U1.7 ended in a 0.03 mm
-    // step under its via, the via 0.03 mm off the pad's line)
-    expect(avoidableJogs(main)).toEqual([]);
+    // step under its via, the via 0.03 mm off the pad's line). One step stays since the schematic,
+    // and so the placement seeded from it, keeps to the 100-mil grid (#461): COMP enters U1.6 across
+    // its end with a 0.04 mm step, as sliding its last corner onto the pad's line would leave that
+    // corner 0.04 mm past the pad's end, nearer its edge than alignEnd allows (routetracks.ts)
+    expect(avoidableJogs(main)).toEqual(['t9 n_j [16.1,17.64,16.1,17.6,16.2,17.7,16.9,17.7,18,18.8,18,21]']);
     expect(offAxis(main)).toEqual([]);
     const led = routed(k, 'LED board');
     clean(led);
