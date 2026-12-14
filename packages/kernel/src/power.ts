@@ -60,11 +60,11 @@ export interface PowerSource {
  * The switch nodes of switching regulators: nets on an IC's pin named SW, LX or PH (SW1, LX2 …),
  * whatever type the card gives that pin (often a plain output): net id → the regulator's component id.
  */
-export function switchNodes(d: Design): Map<string, string> {
+export function switchNodes(d: Design, withDnp = false): Map<string, string> {
   const out = new Map<string, string>();
   for (const c of Object.values(d.components)) {
     const card = cardOf(d, c.part);
-    if (!card || card.category !== 'ic' || c.dnp) continue;
+    if (!card || card.category !== 'ic' || (c.dnp && !withDnp)) continue;
     for (const p of card.pins) {
       const net = c.pins[p.number];
       if (net && p.type !== 'pwr_in' && /^(SW|LX|PH)\d*$/i.test(p.name) && !out.has(net)) out.set(net, c.id);
@@ -82,9 +82,23 @@ export function switchNodes(d: Design): Map<string, string> {
  * (its SW pin a plain output, the switch node without a voltage), also when the walk reaches it
  * another way too (two sources then); the walk goes on from that rail, never back into the switch
  * node, and never into a ground net (a TVS to ground does not feed it). One entry per part.
+ *
+ * A part marked DNP (set_dnp) is left out of the BOM and the pick-and-place, not out of the board:
+ * a hand-soldered input connector still feeds its net, and the copper must carry that current
+ * whenever the part is fitted (hoihu/4k7#494). So a net none of the fitted parts feeds gets its
+ * sources from the walk with the DNP parts in; a net a fitted part feeds keeps that one (a DNP part
+ * beside it is an assembly option, not a second source).
  */
 export function powerSources(d: Design): Map<string, PowerSource[]> {
+  const out = walkSources(d, false);
+  for (const [net, list] of walkSources(d, true)) if (!out.get(net)?.length) out.set(net, list);
+  return out;
+}
+
+/** powerSources from the fitted parts, or (`withDnp`) from every part. */
+function walkSources(d: Design, withDnp: boolean): Map<string, PowerSource[]> {
   const out = new Map<string, PowerSource[]>();
+  const fitted = (componentId: string) => withDnp || !d.components[componentId]?.dnp;
   const add = (net: string, s: Omit<PowerSource, 'pins'>, pin: string) => {
     const list = out.get(net) ?? out.set(net, []).get(net)!;
     const had = list.find((x) => x.componentId === s.componentId);
@@ -95,7 +109,7 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
   const seeds = new Set<string>();
   for (const c of Object.values(d.components)) {
     const card = cardOf(d, c.part);
-    if (!card || c.dnp) continue;
+    if (!card || !fitted(c.id)) continue;
     for (const p of card.pins) {
       const net = c.pins[p.number];
       if (!net) continue;
@@ -104,11 +118,11 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
     }
   }
   const edges = seriesEdges(d);
-  const sw = switchNodes(d);
+  const sw = switchNodes(d, withDnp);
   const ground = (net: string) => !!d.nets[net] && isGroundNet(d.nets[net]);
   // a TVS or Zener to ground does not feed ground (nor the rails beyond it), an inductor from a
   // rail does not feed its switch node
-  const series = (e: SeriesEdge) => e.category !== 'resistor' && !d.components[e.componentId]?.dnp && !ground(e.to) && !(e.category === 'inductor' && sw.has(e.to));
+  const series = (e: SeriesEdge) => e.category !== 'resistor' && fitted(e.componentId) && !ground(e.to) && !(e.category === 'inductor' && sw.has(e.to));
   const depth = powerWalk(d, seeds, edges, series);
   // the far pin of a series part whose other end is nearer the supply
   for (const [net, list] of edges) {
@@ -122,7 +136,7 @@ export function powerSources(d: Design): Map<string, PowerSource[]> {
   // the rails fed by an inductor from a switch node, also those the walk reached another way (a
   // second source then); the walk goes on from those it did not reach
   const fed = new Set<string>();
-  const fromSw = (e: SeriesEdge) => e.category === 'inductor' && sw.has(e.to) && !d.components[e.componentId]?.dnp;
+  const fromSw = (e: SeriesEdge) => e.category === 'inductor' && sw.has(e.to) && fitted(e.componentId);
   for (const [net, list] of edges) {
     if (sw.has(net) || !d.nets[net] || ground(net)) continue;
     for (const e of list) if (fromSw(e)) (add(net, { componentId: e.componentId, why: 'series' }, e.pin), depth.has(net) || fed.add(net));
