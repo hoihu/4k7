@@ -129,7 +129,18 @@ placer puts the small parts round them.
   result says where it went. `auto: true` lets it flow again, and a block that leaves the
   description takes its entry with it. On a sheet the agent arranged (§2a) it draws the block afresh
   where it is put, together and wired, and says what it runs into; frames are drawn round the blocks
-  whose parts stand together, and parts added later go next to their block.
+  whose parts stand together, and parts added later go next to their block. The parts the user
+  placed stay where they stand; the rest of the block is drawn by the same layout as on a sheet the
+  layout draws, so a regulator in it is drawn in power flow there too.
+- **A regulator with its own pin layout** (an imported one, its pins sided by role, `symbolLayout`)
+  is drawn in power flow when it has a switch node, sensed output or feedback pin (SW, LX, VOS,
+  VOUT, FB) and its layout puts a supply input on the left and a power output on the right; the
+  sides are its layout's (`flow.ts planFlow`). Before 2026-12-14 any part with a layout was drawn
+  the ordinary way, so an imported buck's inductor stood off to the side, its input caps below it
+  and a supply symbol at each input pin (hoihu/4k7#457). In power flow, pins next to the input pin
+  on the input net (a second supply input, an enable tied to it) are joined to it by a bar beside
+  the IC, with no supply symbol of their own. Left: a rail symbol at a pin just below the switch
+  pin on the right (VOS) still rises across the switch node's wire to the inductor.
 - **Levers inside a block**: `left_of` / `right_of` between two of its ICs or connectors,
   `arrangement` `mirrored` / `unmirrored` on an IC or connector (kept beside a regulator's
   `power_flow` / `compact`), `up` / `down` on a small part at a pin, `set_symbol layout` to order an
