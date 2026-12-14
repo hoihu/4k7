@@ -190,17 +190,6 @@ function autoNetName(d: Design): string {
   for (let i = 1; ; i++) if (!used.has(`N$${i}`)) return `N$${i}`;
 }
 
-/** Move every pin of `from` onto `to` and delete `from`. */
-export function mergeNet(d: Design, from: Net, to: Net): void {
-  for (const c of Object.values(d.components)) {
-    for (const [pin, net] of Object.entries(c.pins)) if (net === from.id) c.pins[pin] = to.id;
-  }
-  to.attrs = { ...from.attrs, ...to.attrs };
-  // (an impedance rule of the net goes with it)
-  for (const b of [d.board, ...Object.values(d.boards ?? {}).map((e) => e.settings)]) for (const r of b?.impedance ?? []) r.nets = r.nets.map((id) => (id === from.id ? to.id : id));
-  delete d.nets[from.id];
-}
-
 export interface NetPin {
   comp: Component;
   pin: PartPin;

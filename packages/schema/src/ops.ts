@@ -139,6 +139,12 @@ export const SetNetOp = z.object({
   draw_as: z.enum(['label', 'wire']).nullable().optional().describe('Force how the schematic draws this net, now and after every later change, on each sheet it is on (the sheet\'s drawing becomes yours, as with place_symbol, and auto_draw redraws it but does not hand it back while a net on it is forced). label: a label or supply symbol at every pin, no wire between them. wire: wires and no label; a label stays only where no wire can go (another page or sheet, no clear path), and a supply keeps one symbol per drawn piece. null: no longer forced, drawn afresh: wires where they draw cleanly, labels where not. While it is forced, wire (draw_as label), label (draw_as wire) and erase on the net are refused. The app\'s net panel sets it: the user\'s choice, so change it only when asked'),
 });
 
+export const MergeNetsOp = z.object({
+  op: z.literal('merge_nets'),
+  from: netName.describe('The net that goes, e.g. "+4V5_LED": every pin of it joins into, and so does everything that hangs on it'),
+  into: netName.describe('The net it joins, e.g. "VBUS": it keeps its name and its attributes'),
+}).describe('Make two nets one: the step after taking out a regulator, a 0 Ω link or a jumper that kept them apart (its output becomes its input\'s net). Every pin of from goes onto into, with what hangs on the net: the schematic\'s wires, labels and supply symbols (they show into), on every board its drawn tracks and vias, laid and locked connections, via groups (drop, pad, stitching), mounting holes, planes and pours, and impedance rules; the spec\'s, waivers\' and layout rules\' references to it; the loads its pins draw join into\'s. A layer with a plane of each: one is kept, the full plane over an area plane, else into\'s. into\'s other attributes (voltage, max_current, track_mm, …) win; the effect lists each that differed, and what from had, so set_net into where the joined net needs another (its current is now both nets\'). The router\'s copper was routed for the nets before: route the board again. Refused for an unknown net or the same net twice. On a design of several boards a net that now spans boards needs a mate (ERC.BOARD_CROSSING). To move only some pins: disconnect, then connect');
+
 export const AddSheetOp = z.object({
   op: z.literal('add_sheet'),
   name: z.string().min(1),
@@ -1209,6 +1215,7 @@ export const EditOp = z.discriminatedUnion('op', [
   SwapPinsOp,
   NoConnectOp,
   SetNetOp,
+  MergeNetsOp,
   AddSheetOp,
   MoveToSheetOp,
   RemoveSheetOp,

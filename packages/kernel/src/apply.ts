@@ -12,6 +12,7 @@ import { setEnclosureBrief, setEnclosureGraphic, setEnclosureScript } from './en
 import { importBlock, importBoard } from './importops.ts';
 import { addKeepout, editKeepout, removeKeepout } from './keepout.ts';
 import { removeImpedance, setImpedance, setStackup } from './lineops.ts';
+import { mergeNets } from './netmerge.ts';
 import { addPart, addSheet, clearSheet, connect, constrain, disconnect, moveToSheet, noConnect, remove, removeSheet, rename, setDnp, setNet, setParam, swapPins } from './netops.ts';
 import { editPads, renamePart, setFootprint, setMating, setPackageDefaults, setPinDescriptions, setPolarity, setSymbol, setValueSeries } from './partops.ts';
 import { autoDraw, describe, placeBlock, placeSymbol, setPaper, snapToGrid } from './sheetops.ts';
@@ -145,6 +146,8 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return noConnect(d, op.pins);
     case 'set_net':
       return setNet(d, op);
+    case 'merge_nets':
+      return mergeNets(d, op);
     case 'add_sheet':
       return addSheet(d, op.name);
     case 'move_to_sheet':

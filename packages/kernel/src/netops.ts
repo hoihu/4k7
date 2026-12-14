@@ -5,7 +5,8 @@ import { closestPackages, isBoxSymbol, isTwoPin, packageChoice, packageOf, packa
 import { approxEqual, ASSEMBLY_HOUSES, type BoardSettings, type Component, type CalcGiven, type Constraint, DEFAULT_BOARD, FIRST_BOARD, type Design, type EditOp, type OpResult, parseQuantity, type PartCard, type PlaneArea, type SwapGroup } from '@4k7/schema';
 import { keepPlacement } from './board.ts';
 import { boardList, boardOf, multiBoard, onBoard, resolveBoard, settingsOf } from './boards.ts';
-import { allocRefdes, cardOf, closest, createNet, datasheetPage, findComponent, findNet, isAutoNet, mergeNet, natCmp, nextId, paramsOf, type PinHandle, pinLabel, reject, requireCard, resolveComponent, resolvePins, resolveUnitRef } from './doc.ts';
+import { absorbNet } from './netmerge.ts';
+import { allocRefdes, cardOf, closest, createNet, datasheetPage, findComponent, findNet, isAutoNet, natCmp, nextId, paramsOf, type PinHandle, pinLabel, reject, requireCard, resolveComponent, resolvePins, resolveUnitRef } from './doc.ts';
 import { isDrawn } from './drawing.ts';
 import { drawNet } from './netdraw.ts';
 import { sheetByName } from './sheets.ts';
@@ -256,14 +257,14 @@ export function connect(d: Design, refs: string[], netName?: string): OpResult {
     if (curId) {
       const cur = d.nets[curId]!;
       if (isAutoNet(cur)) {
-        mergeNet(d, cur, target);
+        absorbNet(d, cur, target);
         merged.push(cur.name);
         continue;
       }
       reject({
         code: 'PIN_ALREADY_CONNECTED',
-        message: `${pinLabel(h)} is already on net ${cur.name}. Disconnect it first, or connect to ${cur.name} instead.`,
-        fixHints: [{ op: 'disconnect', pins: [pinLabel(h)] }],
+        message: `${pinLabel(h)} is already on net ${cur.name}. To make all of ${cur.name} part of ${target.name} (a regulator or 0 Ω link between them taken out), merge_nets { from: "${cur.name}", into: "${target.name}" }: its copper, planes and labels go along. To move only this pin, disconnect it first, or connect to ${cur.name} instead.`,
+        fixHints: [{ op: 'disconnect', pins: [pinLabel(h)] }, { op: 'merge_nets', from: cur.name, into: target.name }],
       });
     }
     h.comp.pins[h.pin.number] = target.id;
@@ -384,9 +385,13 @@ export function setNet(d: Design, op: Extract<EditOp, { op: 'set_net' }>): OpRes
     const other = findNet(d, op.rename);
     if (other && other.id !== net.id) {
       if (!isAutoNet(net)) {
-        reject({ code: 'NET_NAME_TAKEN', message: `Net ${op.rename} already exists. Connect the pins to it instead of renaming.` });
+        reject({
+          code: 'NET_NAME_TAKEN',
+          message: `Net ${other.name} already exists. To make ${net.name} part of it, with its copper, planes and labels: merge_nets { from: "${net.name}", into: "${other.name}" }. To move only some pins: disconnect them, then connect them to ${other.name}.`,
+          fixHints: [{ op: 'merge_nets', from: net.name, into: other.name }],
+        });
       }
-      mergeNet(d, net, other);
+      absorbNet(d, net, other);
       changes.push(`merged into ${other.name}`);
       net = other;
     } else {
