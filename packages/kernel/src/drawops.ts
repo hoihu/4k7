@@ -81,8 +81,15 @@ export function wireOp(d: Design, op: Extract<EditOp, { op: 'wire' }>): OpResult
   if (A.sheet !== B.sheet) reject({ code: 'INVALID_OP', message: `${la} and ${lb} are on different sheets; their net connects them by name. Put a label at each (label).` });
   const sd = A.sd;
   // the closest pair of pins of the two references, on one page
-  const pairs = A.spots.flatMap((a) => B.spots.map((b) => ({ a, b, dist: Math.abs(a.pin.x - b.pin.x) + Math.abs(a.pin.y - b.pin.y) }))).filter((p) => p.dist > 0);
+  // (a pin is not paired with itself; two pins of the net on one point touch, which joins them already)
+  const pairs = A.spots
+    .flatMap((a) => B.spots.map((b) => ({ a, b, dist: Math.abs(a.pin.x - b.pin.x) + Math.abs(a.pin.y - b.pin.y) })))
+    .filter((p) => p.dist > 0 || p.a.h.comp.id !== p.b.h.comp.id || p.a.pin.number !== p.b.pin.number);
   pairs.sort((p, q) => p.dist - q.dist);
+  if (pairs[0]?.dist === 0) {
+    const { a, b } = pairs[0];
+    return { op: 'wire', effect: `${pinLabel(a.h)} and ${pinLabel(b.h)} touch, which joins them on the drawing already; nothing drawn`, ids: [A.sheet] };
+  }
   const pair = pairs.find((p) => pageAt(sd.pages, p.a.pin) === pageAt(sd.pages, p.b.pin));
   if (!pair) reject({ code: 'INVALID_OP', message: `${la} and ${lb} are on different pages. A wire stays on its page: put a label at each (label), or move one part onto the other's page first (place_symbol).` });
   const { a, b } = pair!;
