@@ -81,7 +81,7 @@ export const SetParamOp = z.object({
 export const SetDnpOp = z.object({
   op: z.literal('set_dnp'),
   refs: z.array(componentRef).min(1),
-  dnp: z.boolean().describe('true: do not populate (the part stays in the schematic and on the board, with its pads and copper, but is left out of the BOM, the pick-and-place file, the stock and cost checks, and does not count for a datasheet requirement); false: fit it again'),
+  dnp: z.boolean().describe('true: do not populate (the part stays in the schematic and on the board, with its pads and copper, but is left out of the BOM, the pick-and-place file, the stock and cost checks, and does not count for a datasheet requirement; the current check still counts it, as a source and as a load, as it does a hand-soldered input connector); false: fit it again'),
 }).describe('Mark components as do-not-populate (DNP), or fit them again: an optional part such as a 0 Ω strap, a spare pull-up or a matching network left open. The schematic shows DNP by the value.');
 
 export const RenameOp = z.object({
@@ -125,7 +125,7 @@ export const SetNetOp = z.object({
     .min(1)
     .nullable()
     .optional()
-    .describe('What the net\'s pins draw: the current check then splits the net\'s current over its copper from where it comes in to these pins (a stub to a pull-up carries its milliamps, not max_current) and checks each track for its share (DRC.TRACK_CURRENT). Replaces the list; null clears it. Loads that never draw at the same time: give each its scenario. A pad with add_vias drop amps counts as stated already (a load here for the same pad wins). Loads under max_current leave the rest unplaced (it may flow anywhere). With one source and the loads stated, the router lays track_mm only on the way from the source to the loads; branches to other pins get the power/signal width'),
+    .describe('What the net\'s pins draw: the current check then splits the net\'s current over its copper from where it comes in to these pins (a stub to a pull-up carries its milliamps, not max_current) and checks each track for its share (DRC.TRACK_CURRENT). Replaces the list; null clears it. Loads that never draw at the same time: give each its scenario. A pad with add_vias drop amps counts as stated already (a load here for the same pad wins), except a capacitor\'s pad and a pad of the net\'s source (where its current comes in, e.g. a connector\'s supply pin): their drop amps size the vias only. Loads under max_current leave the rest unplaced (it may flow anywhere). With one source and the loads stated, the router lays track_mm only on the way from the source to the loads; branches to other pins get the power/signal width'),
   track_mm: z.number().positive().nullable().optional().describe('Track width for this net on the board (mm); null = the rules\' signal/power width. For current: about 0.3 mm per amp on 1 oz outer copper (10 °C rise). With board: its width on that board only (null: the net\'s again)'),
   board: designWideBoardRef.describe('Several boards: track_mm is this net\'s width on this board only (name or id), over the net\'s own; without it track_mm is the net\'s width on every board without its own'),
   route_first: z.boolean().nullable().optional().describe('Board: the router routes this net before the others, in every pass, so it gets the short, clean ways (a switching node, a clock, the high-current path); null = as any other'),
@@ -1148,7 +1148,7 @@ export const AddViasOp = z.object({
   ref: componentRef.optional().describe('pad, drop: the component, e.g. "U1"'),
   pad: z.string().min(1).optional().describe('pad, drop: the pad (pin) number, e.g. "9" or "EP"'),
   at: z.array(z.object({ x_mm: z.number(), y_mm: z.number() })).min(1).optional().describe('points, drop: via centres (mm from the board\'s top-left corner; drop: as the part stands now, each within 2 mm of its pad and at least half a via plus the clearance off it); tie: the spot, one point (on the net\'s copper on both layers: inside its pour or on its wide track, over its plane)'),
-  amps: z.number().positive().max(100).optional().describe('tie: the current it carries (A), sets how many vias; drop: the current through the pad, to check the vias given carry it; default the net\'s max_current'),
+  amps: z.number().positive().max(100).optional().describe('tie: the current it carries (A), sets how many vias; drop: the current through the pad, to check the vias given carry it; default the net\'s max_current. It is also the load the current check takes as drawn at that pad (unless set_net loads names the pad), except on a capacitor\'s pad or the net\'s source (a connector\'s supply pin, a regulator\'s output): there it sizes the vias only'),
   ...viaArea,
   along: netName.optional().describe('fence: instead of an area, run along both sides of this net\'s tracks (a coplanar RF line or a pair, stitching the ground beside it to the plane below), at its gap to the ground plus half a via; pitch_mm under a twentieth of the wavelength (calc impedance with f gives it)'),
   pitch_mm: z.number().positive().optional().describe('Centre to centre (default: pad 1.0, grid 3.0, fence 2.0 mm); the datasheet\'s layout example gives it for thermal vias, a fence wants under a tenth of the wavelength'),

@@ -1453,8 +1453,12 @@ the session either way. `get_board_image` shows it as the view does; `overlay: "
 amps: 0.35 }]` (`NetAttrs.loads`; each pin on the net, more than 0 A, `null` clears; a name on several
 pins shares the current between them) says what the net's pins draw, from their datasheets. A pad
 with `add_vias kind: "drop"` and `amps` counts as a load already, so the agent never states one
-current twice; where a stated load names the same pad, the stated load wins (a drop on the source's
-own pad changes nothing). The sources are inferred, never asked (`power.ts`, the power walk that
+current twice; where a stated load names the same pad, the stated load wins. Not on a capacitor's pad
+(it draws no DC) or on a pad of the net's own source (a connector's supply pin, an inductor feeding
+the rail, a regulator's output): there `amps` sizes the drop's vias only (2026-12-14, #493: on a 2 A
+VBUS a bulk cap's drop at 2 A, as `DRC.BULK_CAP_VIAS` suggests, two 22 µF caps at 1 A and the USB-C
+connector's second VBUS pin at 1 A made 6.776 A of loads, the trunk was flagged for 3.3 A and the
+connector's via for 2.46 A). The sources are inferred, never asked (`power.ts`, the power walk that
 `powerChecks` uses too, moved out of `checks.ts`): a net's `pwr_out` pins, a connector's pins on an
 external net, and the far pin of an inductor, ferrite bead, fuse or diode whose other end is nearer
 the supply (not a resistor: that is a divider or a pull-up more often than a rail). A rail the walk
@@ -1466,7 +1470,14 @@ goes on from the rail, never back into the switch node (a catch diode from SW to
 a "rail"). The walk never enters a ground net either, and that inductor counts also where the walk
 reaches the rail another way (2026-12-13, #450: a TVS on the input and one on +4V5_LED joined both
 to GND, so the walk went VBUS → GND → +4V5_LED, the rail's TVS became its source and SW got the
-inductor; a real second feed, a diode from another supply, now gives two sources). With exactly one
+inductor; a real second feed, a diode from another supply, now gives two sources). A part marked
+DNP (`set_dnp`) is left out of the BOM and the pick-and-place, not out of the board: the copper must
+carry its current whenever it is fitted, so a net no fitted part feeds takes its sources from the walk
+with the DNP parts in (2026-12-14, #494: the USB-C input, hand-soldered and so marked DNP, left VBUS
+without a source; its stated loads no longer split, the trunk was lost and 105 `DRC.NECK`, 5
+`DRC.VIA_CURRENT` and a `DRC.CURRENT_UNVERIFIED` followed). A net a fitted part feeds keeps that one: a
+DNP part beside it is an assembly option, not a second source. Loads on DNP parts count as stated
+(they always did). With exactly one
 source (one part: its pads joined), the net's copper graph above becomes a resistor network: each
 track piece between the points where something meets it at w·t/(ρ·L) (ρ = 1.72e-8 Ω·m, t the
 layer's copper), each via's barrel (π · drill · 25 µm, the board's thickness long), pads and each

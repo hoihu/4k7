@@ -14,7 +14,7 @@ const ok = (k: Kernel, ops: Transaction['ops']) => {
 };
 
 /** PWR (track_mm 1.2, 2 A) enters at J9.1, R9.1 draws the 2 A; R8.1 (an 0603, no load stated) hangs off J9 on its own branch. */
-function board(k: Kernel, opts: { board?: string; loads: boolean; drawn?: boolean }) {
+function board(k: Kernel, opts: { board?: string; loads: boolean; drawn?: boolean; dnp?: boolean }) {
   const on = opts.board ? { board: opts.board } : {};
   const sheet = opts.board ? { sheet: 'LED' } : {};
   ok(k, [
@@ -31,6 +31,8 @@ function board(k: Kernel, opts: { board?: string; loads: boolean; drawn?: boolea
     ...(opts.drawn ? [{ op: 'set_copper_mode', ...on, mode: 'drawn', keep: false } as const] : []),
     { op: 'route', ...on },
   ] as Transaction['ops']);
+  // (after routing: drawn copper stays as it was laid with J9 fitted)
+  if (opts.dnp) ok(k, [{ op: 'set_dnp', refs: ['J9'], dnp: true }]);
 }
 
 const pwr = (b: BoardView) => Object.entries(b.netNames).find(([, n]) => n === 'PWR')![0];
@@ -51,7 +53,7 @@ function lengths(b: BoardView) {
   return { wide, narrow };
 }
 
-function cases(make: (loads: boolean, drawn?: boolean) => BoardView) {
+function cases(make: (loads: boolean, drawn?: boolean, dnp?: boolean) => BoardView) {
   for (const drawn of [false, true]) {
     describe(drawn ? 'drawn copper (the route helper)' : 'router copper', () => {
       it('loads stated: the branch to R8 at the class width, the way to the load at 1.2 mm; the current check stays clean', () => {
@@ -68,6 +70,15 @@ function cases(make: (loads: boolean, drawn?: boolean) => BoardView) {
         expect(b.current!.nets.find((n) => n.netId === pwr(b))).toMatchObject({ basis: 'split' });
       });
 
+      it('the source connector marked DNP afterwards (hand-soldered): still its source, no DRC.NECK on the branch (hoihu/4k7#494)', () => {
+        const b = make(true, drawn, true);
+        expect(b.parts.find((p) => p.refdes === 'J9')?.dnp).toBe(true);
+        const branch = b.tracks.filter((t) => t.netId === pwr(b) && t.width < 1.2 && length(t.pts) > 3);
+        expect(branch.length).toBeGreaterThan(0);
+        expect(b.diagnostics.filter((x) => /^DRC\.(TRACK_CURRENT|NECK|CURRENT_UNVERIFIED|VIA_CURRENT)$/.test(x.code) && /\bPWR\b/.test(x.message))).toEqual([]);
+        expect(b.current!.nets.find((n) => n.netId === pwr(b))).toMatchObject({ basis: 'split' });
+      });
+
       it('no loads stated: the net runs at 1.2 mm all along, as before (necked only at the pads)', () => {
         const { wide, narrow } = lengths(make(false, drawn));
         expect(wide).toBeGreaterThan(32);
@@ -78,16 +89,16 @@ function cases(make: (loads: boolean, drawn?: boolean) => BoardView) {
 }
 
 describe('a net with stated loads is wide only on the way to them', () => {
-  cases((loads, drawn) => {
+  cases((loads, drawn, dnp) => {
     const k = new Kernel();
-    board(k, { loads, drawn });
+    board(k, { loads, drawn, dnp });
     return k.board({}, resolveBoard(k.draftDesign(), 'Main').id);
   });
 
   describe('on the second board of twoBoards()', () => {
-    cases((loads, drawn) => {
+    cases((loads, drawn, dnp) => {
       const k = twoBoards();
-      board(k, { board: 'LED board', loads, drawn });
+      board(k, { board: 'LED board', loads, drawn, dnp });
       return k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
     });
   });
