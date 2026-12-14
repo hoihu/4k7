@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findFabPreset, type BoardPad, type BoardPart, type BoardRules, type BoardView, type Track, type Zone } from '@4k7/schema';
+import { findFabPreset, zoneContains, type BoardPad, type BoardPart, type BoardRules, type BoardView, type Track, type Zone } from '@4k7/schema';
 import { acidDrc, deadCopperDrc, neckDrc, thermalDrc } from '../src/drc.ts';
 import { fabCopperDrc, fabPlacementDrc } from '../src/fabdrc.ts';
 import { route } from '../src/router.ts';
@@ -55,7 +55,7 @@ describe('silkscreen text', () => {
 });
 
 describe('thermal-relief spokes', () => {
-  const zone = (adds: NonNullable<Zone['shape']>['adds'], netId = 'GND'): Zone => ({ netId, layer: 'F.Cu', rects: [0.5, 0.5, 19, 9], shape: { outline: [0.5, 0.5, 19.5, 9.5], cuts: [], adds } });
+  const zone = (spokes: Zone['spokes'], netId = 'GND'): Zone => ({ netId, layer: 'F.Cu', polys: [[0.5, 0.5, 19.5, 0.5, 19.5, 9.5, 0.5, 9.5]], spokes });
   const gnd = (more: Partial<BoardView>) => view({ parts: [part('C1', [pad('1', 5, 5, 1, 1, 'GND')])], planes: [{ netId: 'GND', layer: 'F.Cu', auto: false }], ...more });
   const spoke = (dx: number, dy: number) => ({ pts: [5, 5, 5 + dx, 5 + dy], w: 0.3 });
 
@@ -71,7 +71,7 @@ describe('thermal-relief spokes', () => {
     const z = zone([]);
     expect(thermalDrc(gnd({ zones: [z], planes: [{ netId: 'GND', layer: 'F.Cu', auto: false, style: { thermal: false } }] }))).toEqual([]);
     expect(thermalDrc(gnd({ zones: [z], tracks: [track('GND', [5, 5, 8, 5])] }))).toEqual([]);
-    expect(thermalDrc(gnd({ zones: [{ ...z, rects: [10, 0.5, 9, 9] }] }))).toEqual([]);
+    expect(thermalDrc(gnd({ zones: [{ ...z, polys: [[10, 0.5, 19, 0.5, 19, 9.5, 10, 9.5]] }] }))).toEqual([]);
   });
 
   it('flags spokes thinner than the fab makes', () => {
@@ -97,7 +97,7 @@ describe('acid traps', () => {
     expect(trap({ tracks: [track('A', [5, 5, 10, 5]), track('A', [5, 5, 1, 9])] })).toEqual([]); // 135°
     const two = [track('A', [5, 5, 10, 5]), track('A', [5, 5, 10, 10])];
     expect(trap({ tracks: two, parts: [part('J2', [pad('1', 5.6, 5.25, 0.6, 0.6, 'A')])] })).toEqual([]); // a pad in the wedge
-    expect(trap({ tracks: two, zones: [{ netId: 'A', layer: 'F.Cu', rects: [5.2, 5.1, 3, 3] }] })).toEqual([]);
+    expect(trap({ tracks: two, zones: [{ netId: 'A', layer: 'F.Cu', polys: [[5.2, 5.1, 8.2, 5.1, 8.2, 8.1, 5.2, 8.1]], spokes: [] }] })).toEqual([]);
     expect(trap({ tracks: two, parts: [part('J1', [pad('1', 5, 5, 1, 1, 'A')])] })).toEqual([]);
     // another net's tracks, or the other layer, are no wedge of this net
     expect(trap({ tracks: [track('A', [5, 5, 10, 5]), { ...track('A', [5, 5, 10, 10]), layer: 'B.Cu' }] })).toEqual([]);
@@ -144,7 +144,7 @@ describe('dead copper', () => {
     ({ componentId: refdes, refdes, x: 0, y: 0, rot: 0, pads: pads.map(([x, y, netId], i) => pad(String(i + 1), x, y, 1, 1, netId)), courtyard: { x: 0, y: 0, w: 1, h: 1 } }) as unknown as BoardPart;
   const wall = (walled = true) =>
     route({ outline: { w: 20, h: 10 }, layers: ['F.Cu'], rules: RULES, parts: [...(walled ? [part2('P', [[14, 0.5, 'A'], [14, 9.5, 'A']])] : []), part2('G', [[4, 5, 'GND']])], powerNets: new Set(), planes: [{ netId: 'GND', layer: 'F.Cu' }], ...(walled ? { keep: { tracks: [track('A', [14, 0.5, 14, 9.5])], vias: [] } } : {}) });
-  const covers = (z: Zone, x: number, y: number) => z.rects.some((_, i) => i % 4 === 0 && x >= z.rects[i]! && x <= z.rects[i]! + z.rects[i + 2]! && y >= z.rects[i + 1]! && y <= z.rects[i + 1]! + z.rects[i + 3]!);
+  const covers = zoneContains;
 
   it('leaves out the pour island that touches no copper of its net, and says so', () => {
     const r = wall();

@@ -122,7 +122,9 @@ the app asks the kernel for it when it builds the document (a `get_bring_up` que
 ### 5.1 The router
 
 `router.ts` keeps its structure (coarse corridor A*, fine A* on a 0.1 mm grid, 8 directions and vias,
-pours last). What changed:
+pours last). Since 2026-12-14 the pours are made as polygons from the finished copper, not on the
+grid (§20), a pass takes over the ways of the pass before that still hold (§21), and a track leaves
+a fine-pitch pad on the pad's centre line (§22). What changed:
 
 - **Negotiated congestion.** After a pass that leaves connections open, each open one is probed: the
   same search, with the other nets' tracks and vias passable at a price (pads, keep-outs and the
@@ -162,9 +164,9 @@ pours last). What changed:
   is, and so does the join to pads (`trackTakesPad`, keep.ts: the round part within half the width,
   a square end or a taper as its shape, so a `draw_rect` ending short of a pad does not join it).
   Not yet: the route helper's track meeting the end of a thinner one drawn by hand (it joins
-  copper along a track or by a via, rarely end to end). A pour's cut round another net's track takes its true
-  copper (`trackCuts`, routepours.ts: the round pieces a stroke, a square end, a taper's trapezoid
-  and a polygon each the shape itself and a band of the clearance round its outline), so the pour
+  copper along a track or by a via, rarely end to end). A pour is cut round another net's track by its true
+  copper (`trackPaths`, pours.ts, §20: the round pieces as a stroke, a square end, a taper's
+  trapezoid and a polygon each as the shape it is, grown by the clearance), so the pour
   comes as near a square end as the clearance allows, not round where the copper is not; the selected
   net's glow, the agent's focus glow and the current heat map draw the same shapes (`trackShape`,
   `glowShape`, apps/web).
@@ -227,8 +229,9 @@ pours last). What changed:
 - **Antipads from the drill** (2026-11-30). A plane or pour is cut round another net's via or plated
   pad by its pad plus the clearance, and at least as far as the fab's distance from the hole's wall
   (`holeToCopperInner` of a via, `pthToCopperInner` of a component hole on inner layers;
-  `viaHoleToTrack` / `pthHoleToTrack` on outer ones; 0.25 mm without them), in the raster and the exact
-  shape alike (`routepours.ts`, `RouteInput.holeCopper` from the board's fab profile). A pad that is
+  `viaHoleToTrack` / `pthHoleToTrack` on outer ones; 0.25 mm without them), in the pour as it is made
+  (`fillPours`, pours.ts, §20) and in the router's estimate of it on the grid (routepours.ts) alike
+  (`RouteInput.holeCopper` from the board's fab profile). A pad that is
   not round keeps its cut, with a circle (a slot's capsule) round the hole where that reaches further.
   0.4 / 0.3 vias at 0.1 mm clearance on JLCPCB now cut 0.35 mm round the centre, not 0.3; the default
   0.6 / 0.3 vias at 0.2 mm keep 0.5. The limits enter the copper's key only where they cut more than a
@@ -241,71 +244,51 @@ pours last). What changed:
 - **Split planes keep 0.3 mm** (2026-12-12). The gap round an area plane (`set_plane` `under` or
   `rect`) to the plane it lies in is its `set_plane_style gap_mm`, else the board's clearance but at
   least 0.3 mm (`PLANE_SPLIT_GAP`, `planeAreaGap` in schema): the clearance suits fine-pitch signals,
-  a split between two supplies wants more. `PLANE.GAP_NARROW` (a warning, waivable) names a split
+  a split between two supplies wants more. The plane it lies in is made without the area's rectangle
+  grown by that gap (§20). `PLANE.GAP_NARROW` (a warning, waivable) names a split
   between two nets on one layer under 0.3 mm (an explicit narrower gap), with the layer, both nets and
   the gap. `get_board` planes list `gap_mm` (area planes) and `clearance_mm` in effect, defaults included.
 - **Vias join their plane solid** (2026-11-30). A plane or pour gives a thermal relief (a ring with
   four spokes, `set_plane_style thermal` and `spoke_mm`) only to its own net's pads; its own vias join
-  it solid on every layer, in the raster and the exact shape alike, as KiCad's zone filler does. A via
+  it solid on every layer, as KiCad's zone filler does. A via
   is not soldered, so a relief only added resistance, and where its pad is missing on an inner layer
-  it left about 0.06 mm of copper round the hole held by four spokes (the file check's ring). Planes
-  kept from 0.7.0 or earlier lose those rings and spokes when the board is built (`solidVias`, as
-  `capsuleCuts` does), without routing again; other nets' cuts stay.
-- **Spokes end square inside the pour** (2026-12-14, issues #495, #496). A relief's spokes
-  (`ZoneShape.adds`) run from the pad's centre one grid cell (0.1 mm) past the ring into the pour.
+  it left about 0.06 mm of copper round the hole held by four spokes (the file check's ring). The
+  relief ring is cut round the plane's pads only (§20): not round its vias, not round a pad with
+  vias in it, and round none where the plane is styled `thermal: false`.
+- **Spokes end square inside the pour** (2026-12-14, issues #495, #496). A relief's spokes run from
+  the pad's centre 0.1 mm past the ring into the pour.
   Up to 0.7.0 they were round-ended strokes, so each reached half its width further: past a strip of
   pour narrower than that and into another net's clearance (a 0603's GND pad between two 0.127 mm
   tracks 1.1 mm off its centre, at a 0.127 mm clearance: 0.06 mm to each, in the Gerbers). Now a
-  spoke is cut off square at its end (`square: true`, drawn as its four corners by the Gerber, the
-  views and the sliver raster), and `planeShape` keeps it only where the grid has room along its
-  middle (as before) and its whole copper lies in the pour: inside the outline and the clip polygon,
-  clear of every cut other than the relief rings (`spokeClear`). The cuts are other nets' copper with
-  their clearance, the edge, keep-outs and dead islands, so a spoke never comes nearer another net
-  than the pour does. Planes kept from 0.7.0 or earlier get their spokes squared and checked the same
-  way when the board is built (`squareSpokes`, a ring being a cut centred on a pad of the plane's
-  net), without routing again. `DRC.CLEARANCE` measures each spoke's copper as it is (`copperDrc`),
-  and the production files' read-back holds copper of two nets to the clearance too (`FAB.CLEARANCE`,
-  fab-check.md). The KiCad export writes no pours, so no spokes either.
-- **Dead islands cut whole** (2026-12-10). The fill is worked out on the 0.1 mm grid, whose cells keep
-  `margin` (0.075 mm) further from other copper than the exact shape (`ZoneShape`) does, so the exact
-  shape reaches past an island's cells into the band round it. A dead island (pour copper that touches
-  nothing of its net, `Zone.removed`) was cut as rows of its cells grown by one cell, which left that
-  band behind: 0.07 mm strips beside a row of pads, specks along a diagonal track, up to 0.15 mm at
-  0.1 mm rules, in the drawing and in the Gerbers. Now every cell of the clearance nearer to a dead
-  island than to the kept fill (up to 1 mm, a tie kept) is cut with it (`deadIslandCuts`), so the cut's
-  edge lies inside the other copper's clearance. Planes kept from 0.7.0 or earlier have their row cuts
-  read back and cut again when the board is built (`regrowDeadCuts`), without routing again.
-- **A pour's minimum width** (2026-12-14). The exact shape is the outline less the cuts, so it kept
-  copper the grid never filled, wherever two clearances came close: a finger 0.18 mm wide between
-  the clearances of two pads of a row, open to the pour at one end; a strip between the clearances
-  of two parallel tracks; the point where two clearances meet at 45°. None of it joins anything, it
-  was in the drawing and in the Gerbers, and the fab's sliver rule (fab-rules.md) took out only what
-  was narrower than the fab's narrowest track, as rows of pixels. Now a pour is left no narrower
-  than `POUR_MIN_WIDTH`, 0.25 mm (KiCad's default; the fab's narrowest track where that is more),
-  with or without a fab profile (`trimPours`, pourwidth.ts, when the board is built: no routing
-  again, `Zone.rects` and the stored copper untouched). With A the shape's copper and Aw the copper
-  a 0.25 mm disc covers (A opened by the disc, in polygons: clipper2), A less Aw goes, as polygon
-  cuts, except:
-  - a neck: a narrow piece that joins two wider pieces holding cells of the fill, or one such piece
-    and copper of the net that reaches no wider copper itself (a via, a pad, a track's end, a
-    spoke), and that the fill runs through (a cell's centre in it, or the step from a cell to the
-    next across it). The router joined the net through it, so it stays, however narrow; where it is
-    narrower than the fab makes, `DRC.POUR_SLIVER` then drops and names it;
-  - a piece under 0.01 mm² that hangs on copper that stays (the pour's square corners stay square;
-    the point of a 45° corner is larger and goes).
-
-  What then holds no cell of the fill, a speck by itself, goes too. Where a finger met the pour the
-  disc leaves an arc bulging into the gap; the copper between that arc and its chord is cut as well,
-  so the edge runs straight across the finger's mouth from one clearance to the other.
-  The grid is what the router joined the net by, so the cuts are checked against it: cells the grid
-  joins that lay in one piece of copper before (the pour's with its net's pads, spokes, vias and
-  tracks) must still lie in one. Where they would not (a cell beside a pad's corner lies in the
-  square corner of the pad's cut, and the fill steps over it), necks are kept whether or not the
-  fill runs through them, then every narrow piece the fill runs through or that joins two wider
-  ones, and a pour for which even that fails is left as it was. A pour without a fill on the grid
-  is not trimmed. The trimmed cuts are kept by what they were made from, so a board built again
-  with the pour unchanged does not work them out again (about 0.4 s per pour on a 67 × 70 mm
-  board, against 23 s to route it). Not yet: a width per plane (`set_plane_style`); the cut round a
+  spoke is a rectangle, cut off square at its end, and it is kept only where all of its copper beyond
+  the pad lies clear of other nets, the edge and the keep-outs, and its end stands in the pour, which
+  is at least the minimum width wide there (`fillPours`, §20). So a spoke never comes nearer another
+  net than the pour does, and one that would end in a strip too narrow to be pour is not made: that
+  0603 pad keeps two spokes, not four. The kept spokes are part of the pour's polygons (and listed
+  in `Zone.spokes`), so the views and the Gerber draw them with it, and `DRC.CLEARANCE` measures them
+  with it and names the spoke (`copperDrc`). The production files' read-back holds copper of two nets
+  to the clearance too (`FAB.CLEARANCE`, fab-check.md). The KiCad export writes no pours, so no
+  spokes either.
+- **Dead islands left out** (2026-12-10; as polygons since §20). A piece of a pour that touches no
+  copper of its net (no pad, track or via of it) is left out, and the pieces of 1 mm² and more are
+  counted (`Zone.removed`; `DRC.DEAD_COPPER` says how many and where the biggest was). While the fill
+  was worked out on the grid and cut out of a separate exact shape, a dead island left the band
+  between its cells and the other copper's clearance behind: 0.07 mm strips beside a row of pads,
+  specks along a diagonal track. A pour's pieces are polygons now, and a piece is left out whole.
+- **A pour's minimum width** (2026-12-14). Wherever two clearances came close, a pour kept whatever
+  copper fitted between them: a finger 0.18 mm wide between the clearances of two pads of a row,
+  open to the pour at one end; a strip between the clearances of two parallel tracks; the point
+  where two clearances meet at 45°. None of it joins anything, it was in the drawing and in the
+  Gerbers, and the fab's sliver rule (fab-rules.md) took out only what was narrower than the fab's
+  narrowest track. Now a pour is left no narrower than `POUR_MIN_WIDTH`, 0.25 mm (KiCad's default;
+  the fab's narrowest track where that is more, `RouteInput.pourMinWidth`), with or without a fab
+  profile: when the pour is made, its copper is opened by a disc that wide (shrunk by half the
+  width and grown back), so what no such disc covers is not there (§20). There is no exception: a
+  neck narrower than that between two wider pieces goes too, and the two pieces are joined only if
+  other copper of the net joins them. (Until §20 a neck the router had joined the net through on
+  its grid stayed, however narrow, and `DRC.POUR_SLIVER` named it where it was narrower than the
+  fab makes; that check is gone.) A convex corner of a pour comes out round, at a radius of half
+  the width (0.125 mm). Not yet: a width per plane (`set_plane_style`); the cut round a
   rectangular pad has square corners, further from the pad's corner than the clearance.
 - **A local pour before the plane** (2026-12-11). A pad of a net with an inner plane and a local
   pour on its own outer layer (`set_plane under`/`rect`, holding other pads of the net) joins that
@@ -376,12 +359,17 @@ the beginning.
 ### 5.4 The copper is kept
 
 The router's result is stored in the design (`BoardSettings.copper`, `StoredCopper`): tracks, vias,
-pours, which pads each pad's copper joins, and the open connections with their blockers, under a key
+which pads each pad's copper joins, and the open connections with their blockers, under a key
 of the placement, rules, planes and net widths. A board is routed once, not every time it is shown,
 and a project opens routed. It is a cache, not a change: written by the app when the board worker
 finishes (`Kernel.keepCopper`, to the working copy and to the committed design if its board is the
 same), left out of the changeset diff, ignored once the key differs, and written to the file on one
 line (`canonicalJson`) so it does not dominate the file or its git diffs. The buck: 13 KB → 20 KB.
+
+The pours are not stored (since 2026-12-14, §20; before, they were kept with the copper as `zones`,
+which a file written then still holds and which is no longer read). They are made from the kept
+tracks and vias and the board as it is now whenever the board is built (`pourZones` in board.ts,
+remembered by what they are made from).
 
 Found on the way: the placement key hashed the board rules in their key order, and a design read back
 from its file has them sorted, so every routed project opened as "routing out of date". Keys are now
@@ -407,6 +395,8 @@ bench), so the copper is checked against the edge as it is instead.
   a plane: one);
 - the rest is grouped by the pads it joins; a group joining no pad goes, and one joining a single
   pad unless it is that pad's drop to its plane.
+
+Only tracks and vias are kept. The pours are made anew for the copper the route ends with (§20).
 
 The router stamps the kept copper before anything else is routed (not into the map the probe uses:
 a kept net can still be let go), joins its pads, counts its drops for the pads they serve (so
@@ -913,7 +903,9 @@ to a pad may still slide (only a move that brings it nearer the edge is refused)
 pad's long side with a sub-jog step on the pad ends in one 45° or square piece inside the pad. On
 the buck FB no longer steps 0.01 mm onto R2's pad; on twoBoards() the GND drop from U1.7 had its via
 0.03 mm off the pad's line. A step stays only where the two ends admit no track without a short
-piece (pad centres 0.07 mm off one line), and `DRAW.JOG` names it.
+piece (pad centres 0.07 mm off one line), and `DRAW.JOG` names it. A track that leaves a fine-pitch
+pad by its escape keeps to the pad's centre line instead, and a small step just before a pad big
+enough goes into the pad (§22).
 Last, the route op tidies what it laid as `edit_copper align_to_pad` and `straighten` would
 (`tidyDrops` in copperops.ts, issue #462), for the helper's new copper only: a new via whose tracks
 are all new and end at its centre, with a track from a pad, moves across onto that pad's axis or a
@@ -1056,7 +1048,7 @@ every open connection). Hovering a drawn track or via shows its id.
 (`keptCopper(…, asDrawn)`: nothing checked or dropped, pieces joining no pad included, stamped as
 obstacles) and the scope it may lay copper for (`only`: nets, or pairs of pads). Out of scope it
 lays nothing: no connections, no drops to planes (`mayDrop`), so the board view of drawn copper
-is one pass that only fills the pours and works out connectivity. Open connections are counted
+is one pass without a search, then the pours made for that copper and what it joins (§20). Open connections are counted
 between the pieces each net's copper is in (`openBetween`), not the router's spanning tree, so a
 net drawn in another order than the tree's is not reported open.
 
@@ -1101,13 +1093,14 @@ change (`C1: voltage=50V; package 0603 → 0805 (50V rating): …`), and where t
 current (kept for this placement, or drawn) the transaction lays it once more and adds the
 `DRC.SHORT`, `DRC.CLEARANCE` and `DRC.VIA_IN_PAD` findings at that part's land to `introduced`
 (those that were not there before), also where `set_footprint` changes the pads under the same
-package name. An edit that changes no package and no pad lays nothing. The planes kept with the
-copper are cut again round every pad of another net whose cut no longer covers it (a USB-C shell's
-slotted pad widened 1.0 → 1.1 mm left the In2 plane 0.11 mm from it), as `planeShape` cuts it, and
-their fill's rectangles leave the box round that cut (`padCutsNow`), without routing again.
+package name. An edit that changes no package and no pad lays nothing. The planes are not kept with
+the copper: they are made again from the kept tracks and vias and the pads as they are now (§20),
+so a plane keeps its clearance round a pad that changed, without routing again (while planes were
+stored, a USB-C shell's slotted pad widened 1.0 → 1.1 mm left the In2 plane 0.11 mm from it until
+the stored shape was mended).
 `get_board` answers from that kept copper too, as `get_diagnostics` and `propose` do (it used to say
-"not computed here" with no findings until the board was routed or shown). A pour's finding is
-placed at the middle of its fill rectangle, which can be a long row: away from the pad it names.
+"not computed here" with no findings until the board was routed or shown). A finding between a pour
+and other copper is placed at that other copper.
 
 Bench (`bench/drawn.ts`, the 128-part board of `bench/board.ts`, 3 clusters):
 
@@ -1405,7 +1398,7 @@ unknown part. No buttons: the user asks, the agent adds it.
 
 | What | How |
 |---|---|
-| Pours and planes (also inner planes) | `region` clears the cells in it, `planeShape` cuts the exact polygon (`ZoneCut` `poly`); islands the cut leaves are dropped as always. The Gerber writes the cut as a clear-polarity region in that layer's copper file; the keep-out itself is not artwork. |
+| Pours and planes (also inner planes) | `fillPours` takes the polygon out of where the pour may be (§20); pieces that leaves joined to no copper of the net are left out as always. The router's estimate on the grid clears the cells in it (`region`, routepours.ts). In the Gerber the keep-out is where the pour's polygons have no copper (a hole in a pour is written as a clear-polarity region); the keep-out itself is not artwork. |
 | The router | Tracks: cells within half a track width of it are closed on its layers (the attached part's own pads stay reachable). Vias: `viaBlocked` (a via goes through every layer). Kept copper that lies in a new keep-out is not taken over (`keep.ts`). |
 | Drawn copper | `draw_track`, `draw_pair` and `draw_via` are refused (`KEEPOUT_HIT`) with where and a fix hint; `edit_copper` is judged after the move (the effect's check). |
 | The placer | A keep-out that holds parts off is a blocker like a cutout's box, on the sides its layers name (both outer layers: a through-hole part counts on either); the attached part is exempt; `refine_placement` and `try_placements` keep out of it too. |
@@ -1455,7 +1448,8 @@ number of the check (findings, `get_net`'s widths, `get_current_map`'s basis) an
 placement key: it changes findings, not copper.
 
 **The copper graph** (per net with a current, only where it has vias). On each layer its tracks,
-pads, vias and each connected piece of its pours (`Zone.rects`, islands joined where they touch)
+pads, vias and each connected piece of its pours (on a 0.1 mm grid, `zoneRects` in schema: the cells
+whose centre lies in the pour's polygons, §20; islands joined where they touch)
 are joined where they touch (a pour reaches a pad or via up to 0.5 mm off, the relief ring); a
 through-hole pad joins its layers. The via groups are the edges between the layers. A via group is
 checked where it is a cut: without it, the copper falls apart into pieces on both sides that carry
@@ -1650,7 +1644,7 @@ key: setting `max_current` lays nothing again until the net is routed again.
 **Relief joints** (2026-11-21, `DRC.SPOKE_CURRENT`). A pad or via of a net with a current that
 joins its pour through thermal-relief spokes (a ring with four spokes, drawn back where no other
 net is in the way) is often the narrowest copper on the current's way. Its capacity is the spokes
-that connect (the zone's added copper starting at its centre, on every pour it joins) times one
+that connect (the pour's spokes starting at its centre, `Zone.spokes`, on every pour it joins) times one
 spoke's, on the same curve as a track: the spoke's width, the layer's copper from the stack-up, the
 allowed rise (four 0.25 mm spokes on 35 µm carry about 3.5 A at 10 °C). Never checked: a pad or via
 joined solid (a plane with `thermal: false`, a pad with vias in it, every via, so
@@ -1912,3 +1906,208 @@ by id); no filter holds every part. Two kinds:
 Both are warnings, waivable like any soft check, and per board (a rule holds the parts of each board's
 focus). The design summary lists the rules in words. Left for later: a detour ratio per net (the numbers of
 `get_net_quality`), per-board rules, rules on the schematic.
+
+## 20. Pours as polygons (2026-12-14)
+
+**Before.** A pour (`Zone`) existed three times. The router filled it on its 0.1 mm grid (the cells,
+`rects`), and what a net joined through its pour was decided there. Beside the cells stood an exact
+shape for the views and the Gerbers: an outline rectangle, a list of cuts (other nets' copper with
+the clearance, the relief rings, the dead islands) and the spokes added back. And that shape was
+trimmed after the routing, first to the pour's minimum width, then by the fab's sliver rule. All of
+it was stored with the routed copper, and five functions mended stored shapes when a board was built
+(a slotted pad's cut, vias joined solid, dead islands, square spokes, a pad changed by
+`set_footprint`). Most geometry faults of the last releases came from the grid and the exact shape
+disagreeing: the shape reaching past the cells into strips and fingers the grid never filled, a
+spoke ending beyond the pour, a plane left as it was after a pad under it changed.
+
+**Now** a pour is made once, as polygons, from the copper as it lies: `fillPours(input, tracks,
+vias)` in `packages/kernel/src/pours.ts`, polygon arithmetic with clipper2 (`clipper2-ts`, a
+dependency already), no grid. For each plane on a layer the board has:
+
+1. *Where it may be.* The board's outline less the edge clearance (the plane's own where
+   `set_plane_style` asks for more), less the cutouts with that clearance and the keep-outs that
+   forbid pours on the layer (§13). An area plane only inside its rectangle; the other planes of the
+   layer that go round an area, without its rectangle grown by its gap (§5.1, split planes).
+2. *Less the other nets' copper* on the layer, grown by the plane's clearance: pads (a rectangular
+   pad's cut keeps square corners), tracks as the copper they are (square ends, tapers, drawn
+   polygons), vias. A plated hole is cut at least the fab's distance from its wall (§5.1, antipads),
+   a line at a set impedance by its own gap on the layers it runs on (impedance.md §6). On top of
+   the clearance comes 0.004 mm of slack: an arc is a polygon whose edges lie up to 0.002 mm off it,
+   and the result is kept to the µm.
+3. *Less the relief ring* round each pad of its own net (the clearance, at least 0.25 mm): not round
+   its vias, not round a pad with vias in it, and none where the plane is styled `thermal: false`.
+4. *Opened by a disc of the minimum width*, 0.25 mm (`POUR_MIN_WIDTH`) or the fab's narrowest track
+   where that is more: shrunk by half the width and grown back. Nothing narrower is left, so no
+   sliver pass follows, and a convex corner of a pour gets a radius of 0.125 mm.
+5. *Plus the spokes.* Four per relieved pad, each a square-ended rectangle from the pad's centre to
+   0.1 mm past the ring (as wide as `set_plane_style spoke_mm` says, else the signal track's width
+   held between 0.3 and 0.4 mm; on its pad no wider than the pad). A spoke
+   is kept where all of its copper beyond the pad lies in what step 2 left, clear of other nets, and
+   its end stands in the pour of step 4.
+6. *Its pieces.* Those that touch copper of the net (a pad, a track, a via) stay. The others are
+   left out, and those of 1 mm² and more are counted (`Zone.removed`, `DRC.DEAD_COPPER`). A pour that
+   touches nothing keeps its largest piece and is marked `floating` (`DRC.FLOATING_PLANE`). A pour
+   whose largest piece is under 1 mm² is not made.
+
+So the pour keeps its clearance by construction, and what it joins is what its polygons touch.
+`copperDrc` still measures it, independently of the filler (below).
+
+**The type.** `Zone` is `{ netId, layer, polys, spokes, removed?, floating? }`. `polys` are closed
+polygons (flat x, y lists) filled by the even-odd rule: a piece's outline, the holes in it, copper
+inside a hole. They neither cross nor touch. `spokes` lists the kept spokes (from the pad's centre
+outward, with their width) for what asks about them (`DRC.THERMAL_SPOKES`, `DRC.SPOKE_CURRENT`,
+`DRC.FAB_SPOKE`); their copper is in `polys`. Helpers in schema (`board.ts`): `zoneContains` (a
+point), `zoneBox`, `zonePath` (SVG path data) and `zoneRects`, the pour on a grid for what reads it
+cell by cell: the cells whose centre lies in the copper, as rectangles, remembered per pour.
+
+**Never stored.** Pours are made whenever the board is built (`layoutBoard`, board.ts). A board just
+routed gets them with the router's result. For copper the design keeps (§5.4) they are made from
+that copper and the board as it is now, and remembered by what they are made from (a `Memo`), so a
+board built again unchanged does not fill them again. `StoredCopper` has no `zones` any more, and
+the `zones` of a file written before are not read. A pad that `set_footprint` changed can
+therefore no longer leave a stale plane, and the five functions that mended stored shapes are gone.
+
+**Copper routed before is routed again** (`COPPER_FORMAT` 3, board.ts). Copper routed up to 0.7.0
+could join a pad to its net through a passage of the pour narrower than the minimum width, which no
+longer exists, and it recorded what was joined from the router's grid. Such copper is not kept: a
+board routed before is routed again when it is opened (the bench board takes 13 s), and its
+production files are to be exported again. Copper drawn by the agent or the user is not the
+router's and stays as it lies; its pours are made anew like any other.
+
+**What a net with a plane joins** is decided from the polygons, not from the grid. For each such net
+`fillPours` puts together its copper on every layer (pads, tracks, vias and the pour; a via and a
+drilled pad are on every layer) and returns the pads of each piece (`groups`). The router's `result`
+(router.ts) takes these as the truth for those nets and lists their open connections from them
+(`openBetween`). While it routes, the router still estimates each pour on its grid (`region`,
+routepours.ts: where a pad drops, what waits for the pour). The estimate errs on the narrow side: a
+cell now keeps half the minimum width (0.125 mm, before 0.075 mm) beyond the clearance, so a disc
+of the minimum width fits round its centre and what joins on the grid joins in the polygons.
+
+**What follows from it.**
+
+- A neck or finger narrower than the minimum width always goes. Before, a neck the router had
+  joined the net through on its grid stayed, however narrow. Two pieces such a neck joined are now
+  two pieces, each kept if it touches copper of the net, and a connection that ran only through the
+  neck is open and listed.
+- `DRC.POUR_SLIVER` no longer exists: the fab's narrowest track is the minimum width where it is
+  more than 0.25 mm (fab-rules.md).
+- A spoke exists only where a pour at least the minimum width wide lies beyond the ring. In the
+  geometry of issue #495 (a 0603 pad between two tracks 1.1 mm off its centre) the pad keeps two
+  spokes, not four; `DRC.THERMAL_SPOKES` counts them as they are.
+
+**Who reads the polygons.**
+
+- The Gerber writer (`packages/fab/src/gerber.ts`: `pourDepths`, `nested`) draws each polygon as a
+  region, dark at an even nesting depth and clear at an odd one (a region has no holes), from the
+  outermost in. All pours of a layer come before its pads, vias and tracks, a plane before those it
+  goes round, so a clear polygon erases no copper drawn before it.
+- The 2D view draws one even-odd path per pour (`zonePath`). The mask per pour, and the cells drawn
+  in its place while the view moved (a mask is drawn again on every frame, slow in Safari), are
+  gone. The 3D view triangulates the polygons (`pourGeometry`, three-body.ts).
+- `drc.ts` measures a pour's polygons against other nets' copper and against another net's pour on
+  the layer (`inPour`, `pourGap`, `pourPairs`): `DRC.CLEARANCE` and `DRC.SHORT` as for any copper,
+  named as the thermal spoke where that is the pour's copper nearest.
+- The current analysis (§14), the lines' check (impedance.md), `get_neighbourhood`,
+  `get_region_ascii` and `get_region_svg` read the pour on a 0.1 mm grid (`zoneRects`).
+- The KiCad export writes a zone's outline and settings and no fill, as before (kicad-export.md).
+
+**Measured** on the bench (`packages/kernel/bench/board.ts`, 128 parts, 67 × 70 mm): a pour is
+filled in 80–120 ms and has about 20,000 points. The old trimming alone took about 0.4 s per pour.
+The code: routepours.ts 682 → 192 lines, pourwidth.ts (387 lines) deleted, pours.ts 292 lines new,
+fabdrc.ts 719 → 431.
+
+**Not done.** A minimum width per plane (`set_plane_style`). The cut round a rectangular pad keeps
+square corners, further from the pad's corner than the clearance. For copper the design keeps and a pad
+whose shape `set_footprint` changed afterwards, the pours are made for the pad as it is now, but
+which pads are joined and what is open is still as the route found it (`StoredCopper.groups`,
+`open`) until the board is routed again; the read-back of the production files (fab-check.md)
+holds the copper against the netlist either way. A pour still
+counts as one node in the current analysis (§14).
+
+## 21. Passes that keep what still holds (2026-12-14)
+
+**Before.** Every pass of a route (§5.1) started from nothing and searched a way for every
+connection, also for the many that came out the same as in the pass before.
+
+**Now** a pass still routes the whole board in its order, but a connection takes the way it took in
+the pass before, without a search, where that way still holds (`ways` in `routeNets`, `again` in
+`routeConn`, router.ts). It holds when:
+
+- it starts and ends on the same pads' copper, where a way may end;
+- a track of its width class fits on every step of it as the search asks (a diagonal step's two
+  neighbours, a via's spot);
+- it meets no copper of its own net on the way (a search would end there);
+- no history cost was added along it since: a net in the way of an open connection searches again,
+  which is how the negotiation moves it.
+
+Only what the connections before it displaced is searched anew. The ways are forgotten when the
+passes change to the grid style or start afresh. This is within one route: copper kept from one
+`route` to the next is §5.5.
+
+Three smaller things, all in every pass:
+
+- The probe that says what blocks an open connection (§5.1) weighs its distance estimate by 2
+  (`PROBE_GREED`). Its way need not be the cheapest to say what is in the way, and it looks at far
+  fewer states.
+- A cell's distance to a shape is worked out once for all width classes when the clearance maps are
+  stamped (`stamp`, routegrid.ts), not once per class.
+- The exact clearance check (`clearOf`, routetracks.ts) skips what lies farther from a segment's
+  box than it must keep.
+
+The last two give identical routes.
+
+**Tried and not kept.**
+
+- Keeping the copper of the pass before and letting go only of the nets in the way of an open
+  connection: twice as fast on two bench boards, but the tracks came out 25 % longer on one, and a
+  synthetic board took three times as long.
+- One clearance field in place of the maps per width class: the profile showed stamping at about
+  10 % of the time, and the search's inner loop would have paid for it.
+
+**Measured** (single runs differ; sums over the boards):
+
+| | before | after |
+|---|---|---|
+| Six bench boards (`bench/board.ts`, 2 and 4 layers, 1 to 3 clusters) | 33.8 s, one connection open | about 23 s, every connection routed |
+| Twelve synthetic boards (`bench/route.ts`, SEED 1–6, 2 and 4 layers) | 377 s, 7 connections open | 232 to 242 s in two runs, 6 open |
+
+## 22. Out of a pad on its centre line (2026-12-14)
+
+**Before.** A track left a fine-pitch pad by its escape stub (`escapes`, routegrid.ts): along the
+pad's centre line to a point beyond its end, then a short piece to the nearest grid point. A pad's
+centre line is rarely on the 0.1 mm grid, so that piece ran at no angle of the grid (for example
+0.15 mm long and 0.01 mm across), and where the track then ran on, a small step followed. On the
+bench boards that was about 20 segments per board not at 0, 45 or 90°, and most of the 35–45 small
+steps (under 0.3 mm between two parallel runs).
+
+**Now** the track keeps to the pad's centre line and its first corner takes up the difference
+(`escapeEntry`, routetracks.ts):
+
+- where the path turns at the escape's grid point, the corner moves onto the centre line;
+- where it runs straight on, that run moves onto the centre line and its far corner slides along
+  the next piece.
+
+Only with exact clearance for the copper that moves. Failing that, two pieces: at 45° onto the grid
+row, then along it. Failing that too, as before.
+
+**A step hidden in a pad** (`hideStep`). Two pads rarely lie on one line of the grid, so a track
+between them has a small step somewhere. Where the step lies just before a rectangular pad big
+enough to hide it, the run goes straight on into the pad, and one piece at 45°, wholly on the pad's
+copper, takes it to the centre. The run then enters the pad beside its centre line, by at most what
+`DRC.PAD_OFF_CENTRE` allows (0.1 mm, or a tenth of the pad across; §5.1). Only with exact clearance.
+
+**Measured** on four bench boards (2 layers with 1, 2 and 3 clusters, 4 layers with 3), counting
+only what is not hidden inside a pad or via:
+
+| | before | after |
+|---|---|---|
+| Segments off the grid's angles | 8 / 21 / 22 / 22 | 0 on each |
+| Small steps | 15 / 34 / 43 / 37 | 10 / 20 / 31 / 25 |
+| Segments under 0.1 mm | 10 / 10 / 16 / 10 | 3 / 3 / 8 / 2 |
+
+What is left are steps the geometry needs (two parallel diagonals into a pad) and stair-steps the
+search makes along a row of pads.
+
+**Not done.** The other fix-ups at a track's end stay as they are (`alignEnd`, §9; `joinTrack`,
+`squareJoin` and `dejog`, routetracks.ts). T-joins at 45° that `squareJoin` cannot turn square
+remain: 2 `DRC.ACID_TRAP` on the largest 2-layer bench board, as before.

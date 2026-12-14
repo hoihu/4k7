@@ -142,9 +142,3 @@ export const polyPath = (pts: number[]) => pts.reduce((d, v, i) => (i % 2 ? `${d
 export const linePath = (pts: number[]) => pts.reduce((s, v, i) => s + (i % 2 ? `,${v}` : `${i ? ' L' : 'M'}${v}`), '');
 /** A flat x, y list as SVG points. */
 export const points = (pts: number[]) => pts.reduce((d, v, i) => (i % 2 ? `${d},${v}` : `${d}${i ? ' ' : ''}${v}`), '');
-/** A pour's cells (x, y, w, h each) as one path. */
-export const zonePath = (r: number[]) => {
-  let d = '';
-  for (let i = 0; i + 3 < r.length; i += 4) d += `M${r[i]},${r[i + 1]}h${r[i + 2]}v${r[i + 3]}h${-r[i + 2]!}z`;
-  return d;
-};

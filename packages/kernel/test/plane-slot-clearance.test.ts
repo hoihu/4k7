@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { roundPadDist, type BoardPad, type BoardView, type Diagnostic, type Zone, type ZoneCut } from '@4k7/schema';
+import { padCapsule, zoneContains, type BoardPad, type BoardView, type Diagnostic, type Zone } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
+import { segSegDist } from '../src/geom.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
 // An inner plane keeps the clearance round another net's slotted (oval) pad after set_footprint widens
@@ -58,50 +59,13 @@ function setup(board?: 'LED board') {
 
 const shellPad = (b: BoardView): BoardPad => b.parts.find((p) => p.refdes === 'J5')!.pads.find((p) => p.number === '2')!;
 
-/** Whether the point lies in the cut (a stroke: its segment grown by half its width). */
-function inCut(c: ZoneCut, x: number, y: number): boolean {
-  if (c.k === 'circle') return Math.hypot(x - c.x, y - c.y) <= c.d / 2 + 1e-6;
-  if (c.k === 'rect') return x >= c.x - 1e-6 && y >= c.y - 1e-6 && x <= c.x + c.w + 1e-6 && y <= c.y + c.h + 1e-6;
-  if (c.k === 'stroke') {
-    for (let i = 0; i + 3 < c.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [c.pts[i]!, c.pts[i + 1]!, c.pts[i + 2]!, c.pts[i + 3]!];
-      const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
-      const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2)) : 0;
-      if (Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)) <= c.w / 2 + 1e-6) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * The plane's copper nearest the pad, measured from its exact shape: points round the pad's capsule
- * at growing distances, the first one no cut takes out (within `upTo`, else upTo).
- */
-function shapeGap(z: Zone, p: BoardPad, upTo = 0.5): number {
-  for (let d = 0.005; d <= upTo; d += 0.005) {
-    const r = Math.min(p.w, p.h) / 2 + d;
-    const [hx, hy] = [p.w / 2 - Math.min(p.w, p.h) / 2, p.h / 2 - Math.min(p.w, p.h) / 2];
-    for (let a = 0; a < 360; a += 3) {
-      const [ux, uy] = [Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)];
-      // a point on the capsule grown by d: the end circle's centre on the side of the direction
-      const [x, y] = [p.x + Math.sign(ux) * hx + r * ux, p.y + Math.sign(uy) * hy + r * uy];
-      if (!z.shape!.cuts.some((c) => inCut(c, x, y))) return d;
-    }
-  }
-  return upTo;
-}
-
-/** The fill's rectangles nearest the pad (what the board's DRC measures). */
-function rectGap(z: Zone, p: BoardPad): number {
+/** The plane's copper nearest the pad: from its polygons' edges to the pad's capsule (0 with copper on the pad). */
+function gap(z: Zone, p: BoardPad): number {
+  if (zoneContains(z, p.x, p.y)) return 0;
+  const c = padCapsule(p);
   let best = Infinity;
-  for (let i = 0; i + 3 < z.rects.length; i += 4) {
-    const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
-    const cx = Math.max(x, Math.min(p.x, x + w));
-    const cy = Math.max(y, Math.min(p.y, y + h));
-    // (the nearest point of the rectangle to the pad's centre line, then to its capsule)
-    for (const [px, py] of [[cx, cy], [Math.max(x, Math.min(p.x, x + w)), Math.max(y, Math.min(p.y - p.h / 2 + p.w / 2, y + h))], [Math.max(x, Math.min(p.x, x + w)), Math.max(y, Math.min(p.y + p.h / 2 - p.w / 2, y + h))]] as const) best = Math.min(best, roundPadDist(p, px, py));
-  }
-  return best;
+  for (const q of z.polys) for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) best = Math.min(best, segSegDist(q[j]!, q[j + 1]!, q[i]!, q[i + 1]!, c.ax, c.ay, c.bx, c.by) - c.r);
+  return Math.max(0, best);
 }
 
 const clearances = (ds: Diagnostic[]) => ds.filter((x) => x.code === 'DRC.CLEARANCE' || x.code === 'DRC.SHORT');
@@ -116,7 +80,7 @@ describe('an inner plane round a slotted pad that set_footprint widens (#384)', 
         const inner = before.zones.filter((z) => z.layer.startsWith('In') && z.netId !== shellPad(before).netId);
         expect(inner.length).toBeGreaterThan(0);
         const c = before.rules.clearance;
-        for (const z of inner) expect(shapeGap(z, shellPad(before))).toBeGreaterThanOrEqual(c - 0.005);
+        for (const z of inner) expect(gap(z, shellPad(before))).toBeGreaterThanOrEqual(c);
 
         ok(k, { ...footprint(1.3) });
         const b = view();
@@ -125,9 +89,14 @@ describe('an inner plane round a slotted pad that set_footprint widens (#384)', 
         // the copper kept, not routed again
         expect(b.routing).toBe('done');
         expect(b.newCopper).toBeUndefined();
-        for (const z of b.zones.filter((z) => z.layer.startsWith('In') && z.netId !== pad.netId)) {
-          expect(shapeGap(z, pad), `${z.layer} shape`).toBeGreaterThanOrEqual(c - 0.005);
-          expect(rectGap(z, pad), `${z.layer} fill`).toBeGreaterThanOrEqual(c - 1e-6);
+        // (the plane filled again round the pad as it is now: the clearance, and no more than the 6 µm the filler's arcs take)
+        const planes = b.zones.filter((z) => z.layer.startsWith('In') && z.netId !== pad.netId);
+        expect(planes.length).toBe(inner.length);
+        for (const z of planes) {
+          expect(gap(z, pad), z.layer).toBeGreaterThanOrEqual(c);
+          expect(gap(z, pad), z.layer).toBeLessThan(c + 0.006);
+          // round the oval's ends, not its box: copper off a corner of the box
+          expect([-1, 1].some((sx) => [-1, 1].some((sy) => zoneContains(z, pad.x + sx * (pad.w / 2 + c / 2), pad.y + sy * (pad.h / 2 + c / 2)))), z.layer).toBe(true);
         }
         expect(clearances(b.diagnostics)).toEqual([]);
         expect(clearances(k.diagnostics())).toEqual([]);
@@ -150,24 +119,6 @@ describe('an inner plane round a slotted pad that set_footprint widens (#384)', 
         const r = ok(k, footprint(1.3));
         const found = clearances(r.introduced).filter((x) => x.entities.includes('J5'));
         expect(found.map((x) => x.message)).toEqual([expect.stringMatching(/0\.10 mm from J5\.2|J5\.2 .* is 0\.10 mm from/)]);
-      });
-
-      it('get_board reports the plane too close to the pad as propose does', () => {
-        const { k, id, on } = setup(board);
-        // the kept plane's fill made to reach 0.08 mm from the shell pad (the clearance cut left as it was)
-        const d = k.draftDesign();
-        const s = (id && board ? d.boards![id]!.settings : d.board)!;
-        const b0 = k.board({}, id);
-        const pad = shellPad(b0);
-        const z = s.copper!.zones.find((z) => z.layer === 'In1.Cu' && z.netId !== pad.netId)!;
-        const copper = { ...s.copper!, zones: s.copper!.zones.map((q) => (q !== z ? q : { ...q, rects: [...q.rects, pad.x + pad.w / 2 + 0.08, pad.y - 0.2, 0.2, 0.4] })) };
-        k.keepCopper(copper);
-        // (get_board asked first, as the agent does before propose: no view of the board computed yet)
-        const g = boardDrc(k, on);
-        const propose = clearances(k.diagnostics());
-        expect(propose.length).toBeGreaterThan(0);
-        expect(propose[0]!.message).toMatch(/J5\.2 \(.*\) is 0\.08 mm from GND pour on In1\.Cu/);
-        expect(g.drc.filter((x) => /J5\.2 \(.*\) is 0\.08 mm from GND pour on In1\.Cu/.test(x))).toHaveLength(propose.length);
       });
     });
   }

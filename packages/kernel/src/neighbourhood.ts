@@ -1,4 +1,4 @@
-import { buttCorners, padCapsule, trackPieces, type BoardPad, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
+import { buttCorners, padCapsule, trackPieces, zoneRects, type BoardPad, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
 
 /**
  * get_neighbourhood: every piece of copper, courtyard and keep-out within r mm of a pad, a track,
@@ -167,7 +167,8 @@ export function neighbourhood(
   for (const z of b.zones) {
     if (!on(z.layer)) continue;
     const shapes: Shape[] = [];
-    for (let i = 0; i + 3 < z.rects.length; i += 4) shapes.push({ pts: rect(z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!), r: 0 });
+    const rects = zoneRects(z);
+    for (let i = 0; i + 3 < rects.length; i += 4) shapes.push({ pts: rect(rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!), r: 0 });
     items.push({ info: { kind: 'pour', net: name(z.netId), layer: z.layer }, shapes });
   }
   for (const k of b.keepouts) {

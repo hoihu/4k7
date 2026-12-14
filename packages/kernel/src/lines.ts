@@ -22,6 +22,7 @@ import {
   type PlaneStyle,
   type Stackup,
   type Track,
+  zoneRects,
 } from '@4k7/schema';
 import { idOf, polyLength, r3, segDist, segmentsOf } from './geom.ts';
 import { analyse, gapFor, sideGapFor, widthFor, type Section } from './impedance.ts';
@@ -276,8 +277,9 @@ export function impedanceDrc(b: BoardView, focus?: Set<string>, quiet: Set<strin
     for (const z of b.zones) {
       if (z.layer !== layer) continue;
       const k = zoneNet.push(z.netId) - 1;
-      for (let q = 0; q + 3 < z.rects.length; q += 4) {
-        const [x, y, w, h] = [z.rects[q]!, z.rects[q + 1]!, z.rects[q + 2]!, z.rects[q + 3]!];
+      const rects = zoneRects(z, G);
+      for (let q = 0; q + 3 < rects.length; q += 4) {
+        const [x, y, w, h] = [rects[q]!, rects[q + 1]!, rects[q + 2]!, rects[q + 3]!];
         for (let j = Math.max(0, Math.round((y + G / 2) / G)); j <= Math.min(H - 1, Math.round((y + h - G / 2) / G)); j++) {
           for (let i = Math.max(0, Math.round((x + G / 2) / G)); i <= Math.min(W - 1, Math.round((x + w - G / 2) / G)); i++) m[j * W + i] = k;
         }

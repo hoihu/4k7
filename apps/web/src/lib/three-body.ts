@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { boardBodies, type Body3D } from '@4k7/parts';
 import { enclosureFacts } from '@4k7/fab';
-import { boardPolygon, cutoutPolygon, trackPieces, zoneAddPiece, type BoardPlace, type BoardView } from '@4k7/schema';
+import { boardPolygon, cutoutPolygon, figureDepths, pointBounds, trackPieces, zoneContains, type BoardPlace, type BoardView } from '@4k7/schema';
 
 export type ViewPreset = 'iso' | 'isoBelow' | 'top' | 'bottom' | 'front';
 
@@ -70,6 +70,7 @@ export function resources() {
     pcb: new THREE.MeshStandardMaterial({ color: 0x1f6b3c, roughness: 0.55, metalness: 0.05 }),
     mask: new THREE.MeshStandardMaterial({ color: 0x1d5a33, roughness: 0.55, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     cuUnderMask: new THREE.MeshStandardMaterial({ color: 0x2f7f4c, roughness: 0.5, metalness: 0.1 }),
+    pour: new THREE.MeshStandardMaterial({ color: 0x2f7f4c, roughness: 0.5, metalness: 0.1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     pad: new THREE.MeshStandardMaterial({ color: 0xd6aa55, roughness: 0.3, metalness: 0.85 }),
     hole: new THREE.MeshBasicMaterial({ color: 0x07090c }),
     barrel: new THREE.MeshStandardMaterial({ color: 0xd6aa55, roughness: 0.3, metalness: 0.85, side: THREE.DoubleSide }),
@@ -354,72 +355,69 @@ function silkTexture(graphics: BoardView['graphics'], b: BoardView, side: 'top' 
   return tex;
 }
 
-/** A pour's exact shape drawn into an alpha texture (white = copper), ~25 px/mm. */
-function zoneTexture(z: BoardView['zones'][number], w: number, h: number, drills: Drill[] = []): THREE.CanvasTexture | null {
-  const k = Math.min(25, 4096 / Math.max(w, h));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(w * k));
-  canvas.height = Math.max(1, Math.round(h * k));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.scale(k, k);
-  ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#fff';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const stroke = (pts: number[], width: number) => {
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(pts[0]!, pts[1]!);
-    for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i]!, pts[i + 1]!);
-    if (pts.length === 2) ctx.lineTo(pts[0]! + 1e-3, pts[1]!);
-    ctx.stroke();
-  };
-  if (z.shape) {
-    const [x0, y0, x1, y1] = z.shape.outline;
-    if (z.shape.clip) {
-      // a shaped board: the pour fills the outline polygon
-      const c = z.shape.clip;
-      ctx.beginPath();
-      ctx.moveTo(c[0]!, c[1]!);
-      for (let i = 2; i < c.length; i += 2) ctx.lineTo(c[i]!, c[i + 1]!);
-      ctx.closePath();
-      ctx.fill();
-    } else ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.globalCompositeOperation = 'destination-out';
-    for (const c of z.shape.cuts) {
-      if (c.k === 'circle') {
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, c.d / 2, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (c.k === 'rect') ctx.fillRect(c.x, c.y, c.w, c.h);
-      else if (c.k === 'poly') polyFill(ctx, c.pts);
-      else stroke(c.pts, c.w);
-    }
-    ctx.globalCompositeOperation = 'source-over';
-    for (const a of z.shape.adds) {
-      const piece = zoneAddPiece(a);
-      if ('poly' in piece) polyFill(ctx, piece.poly);
-      else stroke(piece.stroke, piece.w);
-    }
-  } else {
-    for (let i = 0; i + 3 < z.rects.length; i += 4) ctx.fillRect(z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!);
+/** The part of a convex polygon on one side of the line a→b (`keep`: 1 or −1; a point on the line counts). */
+function sideOf(poly: number[], ax: number, ay: number, bx: number, by: number, keep: number): number[] {
+  const out: number[] = [];
+  const side = (x: number, y: number) => keep * ((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const [x0, y0, x1, y1] = [poly[j]!, poly[j + 1]!, poly[i]!, poly[i + 1]!];
+    const [s0, s1] = [side(x0, y0), side(x1, y1)];
+    if (s0 >= 0 !== s1 >= 0) out.push(x0 + (s0 / (s0 - s1)) * (x1 - x0), y0 + (s0 / (s0 - s1)) * (y1 - y0));
+    if (s1 >= 0) out.push(x1, y1);
   }
-  // no copper over a drilled hole
-  ctx.globalCompositeOperation = 'destination-out';
-  for (const d of drills) {
-    if (d.slot) {
-      polyFill(ctx, oval(d.x, d.y, d.slot.w, d.slot.h));
-      continue;
-    }
-    ctx.beginPath();
-    ctx.arc(d.x, d.y, d.d / 2, 0, Math.PI * 2);
-    ctx.fill();
+  return out;
+}
+
+/** A convex polygon less a convex hole round (cx, cy): itself where it does not reach into the hole, else its pieces outside each side of the hole. */
+function lessHole(poly: number[], hole: number[], cx: number, cy: number): number[][] {
+  const pieces: number[][] = [];
+  let rest = poly;
+  for (let i = 0, j = hole.length - 2; i < hole.length && rest.length >= 6; j = i, i += 2) {
+    const [ax, ay, bx, by] = [hole[j]!, hole[j + 1]!, hole[i]!, hole[i + 1]!];
+    if (Math.hypot(bx - ax, by - ay) < 1e-9) continue;
+    const inside = Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+    pieces.push(sideOf(rest, ax, ay, bx, by, -inside));
+    rest = sideOf(rest, ax, ay, bx, by, inside);
   }
-  ctx.globalCompositeOperation = 'source-over';
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
-  return tex;
+  return rest.length >= 6 ? pieces : [poly];
+}
+
+/**
+ * A pour's copper as a flat sheet of triangles at board (x, y). Its polygons fill by the even-odd
+ * rule: one nested an even number deep is a piece's outline, those one deeper inside it its holes.
+ * `holes` (convex, round x, y) are the drilled holes of its net: no copper over them.
+ */
+function pourGeometry(z: BoardView['zones'][number], holes: { x: number; y: number; poly: number[] }[]): THREE.BufferGeometry {
+  const depth = figureDepths(z.polys);
+  const ring = (p: number[]) => Array.from({ length: p.length / 2 }, (_, i) => new THREE.Vector2(p[2 * i]!, p[2 * i + 1]!));
+  const gaps = new Map<number[], number[][]>();
+  z.polys.forEach((p, i) => depth[i]! % 2 === 0 && gaps.set(p, []));
+  z.polys.forEach((p, i) => {
+    if (depth[i]! % 2 === 0) return;
+    // (the middle of a side lies inside its outline even where the two meet at a corner)
+    const [mx, my] = [(p[0]! + p[2]!) / 2, (p[1]! + p[3]!) / 2];
+    const outer = z.polys.find((o, j) => depth[j] === depth[i]! - 1 && zoneContains({ polys: [o] }, mx, my));
+    if (outer) gaps.get(outer)!.push(p);
+  });
+  const cuts = holes.map((h) => ({ ...h, box: pointBounds([h.poly]) }));
+  const pos: number[] = [];
+  for (const [outer, inner] of gaps) {
+    const [contour, rings] = [ring(outer), inner.map(ring)];
+    const faces = THREE.ShapeUtils.triangulateShape(contour, rings);
+    const pts = [contour, ...rings].flat(); // (read after triangulating: it drops a repeated end point)
+    for (const f of faces) {
+      const tri = f.flatMap((k) => [pts[k]!.x, pts[k]!.y]);
+      const [x0, y0, x1, y1] = pointBounds([tri]);
+      let parts = [tri];
+      for (const c of cuts) if (c.box[0] < x1 && c.box[2] > x0 && c.box[1] < y1 && c.box[3] > y0) parts = parts.flatMap((q) => lessHole(q, c.poly, c.x, c.y));
+      // each part is convex: a fan of triangles
+      for (const q of parts) for (let i = 2; i + 3 < q.length; i += 2) pos.push(q[0]!, 0, q[1]!, q[i]!, 0, q[i + 1]!, q[i + 2]!, 0, q[i + 3]!);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** Meshes of one package body, in its own coordinates (origin = package centre, board surface at 0). */
@@ -682,22 +680,13 @@ export function boardGroup(b: BoardView, bodies: Map<string, Body3D>, res: Res, 
   instanced(res.cyl, res.cuUnderMask, joints);
   for (const geo of slabs) group.add(new THREE.Mesh(geo, res.cuUnderMask));
 
-  /* copper pours (under the solder mask): the exact shape as a texture on a thin sheet */
+  /* copper pours (under the solder mask): a thin sheet of their polygons, just outside the board surface, under the tracks */
   for (const z of b.zones) {
     if (z.layer !== 'F.Cu' && z.layer !== 'B.Cu') continue;
-    const bottom = z.layer === 'B.Cu';
-    const tex = zoneTexture(z, w, h, drills);
-    if (!tex) continue;
-    if (bottom) tex.flipY = false;
-    const mat = new THREE.MeshStandardMaterial({ color: 0x2f7f4c, roughness: 0.5, metalness: 0.1, alphaMap: tex, alphaTest: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-    sheet.rotation.x = bottom ? Math.PI / 2 : -Math.PI / 2;
-    // just outside the board surface, under the tracks
-    sheet.position.set(w / 2, bottom ? -THICKNESS - CU * 0.3 : CU * 0.3, h / 2);
-    sheet.userData.dispose = () => {
-      tex.dispose();
-      mat.dispose();
-    };
+    // only its own net's pads stand in a pour's copper; the cut a hair wider than the hole, under the pad's ring
+    const own = b.parts.flatMap((p) => p.pads.filter((pad) => pad.drill && pad.netId === z.netId));
+    const sheet = new THREE.Mesh(pourGeometry(z, own.map((pad) => ({ x: pad.x, y: pad.y, poly: oval(pad.x, pad.y, (pad.slot?.w ?? pad.drill!) + 0.02, (pad.slot?.h ?? pad.drill!) + 0.02) }))), res.pour);
+    sheet.position.y = z.layer === 'B.Cu' ? -THICKNESS - CU * 0.3 : CU * 0.3;
     group.add(sheet);
   }
 

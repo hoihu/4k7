@@ -5,7 +5,7 @@
  * pour from a pad is fine.
  */
 import { describe, expect, it } from 'vitest';
-import type { BoardView, Transaction } from '@4k7/schema';
+import { zoneRects, type BoardView, type Transaction } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
 import { buck, twoBoards } from './fixtures.ts';
@@ -90,9 +90,11 @@ describe('DRAW.DANGLING on a pour', () => {
     const b = view(k);
     const gnd = gndOf(b);
     const z = b.zones.find((x) => x.netId === gnd && x.layer === 'F.Cu')!;
+    // (the biggest rectangle of the pour's copper on a 0.1 mm grid)
+    const rects = zoneRects(z);
     let best = 0;
-    for (let i = 4; i + 3 < z.rects.length; i += 4) if (z.rects[i + 2]! * z.rects[i + 3]! > z.rects[best + 2]! * z.rects[best + 3]!) best = i;
-    const [x, y, w, h] = z.rects.slice(best, best + 4) as [number, number, number, number];
+    for (let i = 4; i + 3 < rects.length; i += 4) if (rects[i + 2]! * rects[i + 3]! > rects[best + 2]! * rects[best + 3]!) best = i;
+    const [x, y, w, h] = rects.slice(best, best + 4) as [number, number, number, number];
     expect(Math.min(w, h)).toBeGreaterThan(1);
     const [cx, cy] = [x + w / 2, y + h / 2];
     const lone = ok(k, [{ op: 'draw_track', net: 'GND', from: [cx - 0.4, cy], to: [cx + 0.4, cy] }]).results[0]!.ids!.find((s) => /^t\d+$/.test(s))!;

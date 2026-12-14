@@ -1,105 +1,83 @@
 import { describe, expect, it } from 'vitest';
-import { insidePolygon, type BoardView, type Zone, type ZoneCut } from '@4k7/schema';
+import { EndType, FillRule, JoinType, areaD, differenceD, inflatePathsD, unionD } from 'clipper2-ts';
+import { zoneContains, type BoardPad, type BoardPart, type BoardRules, type BoardView, type Track, type Zone } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
-import { POUR_MIN_WIDTH, trimPours } from '../src/pourwidth.ts';
+import { resolveBoard } from '../src/boards.ts';
+import { POUR_MIN_WIDTH, fillPours } from '../src/pours.ts';
+import { buck, twoBoards } from './fixtures.ts';
 
-// A pour's copper narrower than its minimum width (0.25 mm) is taken out of its exact shape where
-// the fill on the router's grid does not join anything through it: a finger between the clearances
-// of two pads, a strip between two tracks, a speck. A neck the fill runs through stays.
-// See docs/design/layout.md §5.1.
+// A pour's copper is nowhere narrower than its minimum width (0.25 mm, or the fab's narrowest track
+// where that is more): a finger between the clearances of two pads, a strip between two tracks, a
+// neck. What lies behind a neck that went is a piece of its own: it stays where it touches copper
+// of the net. See docs/design/layout.md §20.
 const ok = (k: Kernel, ...o: unknown[]) => {
   const r = k.transact({ summary: 'pour width', ops: o as never });
   expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
 };
-/** Whether a pour's exact shape has copper at a point (its spokes aside). */
-const copperAt = (z: Zone, x: number, y: number) => {
-  const sh = z.shape!;
-  const [x0, y0, x1, y1] = sh.outline;
-  if (x < x0 || y < y0 || x > x1 || y > y1) return false;
-  const cut = (c: ZoneCut) => {
-    if (c.k === 'rect') return x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h;
-    if (c.k === 'circle') return Math.hypot(x - c.x, y - c.y) < c.d / 2;
-    if (c.k === 'poly') return insidePolygon(c.pts, x, y) > 0;
-    for (let i = 0; i + 3 < c.pts.length; i += 2) {
-      const [ax, ay, bx, by] = [c.pts[i]!, c.pts[i + 1]!, c.pts[i + 2]!, c.pts[i + 3]!];
-      const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)));
-      if (Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)) < c.w / 2) return true;
-    }
-    return false;
-  };
-  return !sh.cuts.some(cut);
-};
-/** The cells of the grid from x0, y0 to x1, y1 (cell centres, mm) as one rectangle of Zone.rects. */
-const cellsOf = (x0: number, y0: number, x1: number, y1: number) => [x0 - 0.05, y0 - 0.05, x1 - x0 + 0.1, y1 - y0 + 0.1];
-const trim = (z: Zone, extra: Partial<BoardView> = {}) => {
-  const b = { zones: [z], parts: [], vias: [], tracks: [], ...extra } as unknown as BoardView;
-  trimPours(b);
-  return b.zones[0]!;
-};
-/** A 10 mm square pour cut from x 4 on (to x 6, or to the edge) but for a slot `w` wide along y = 5. */
-const slotted = (w: number, through: boolean, rects: number[]): Zone => {
-  const to = through ? 2 : 6;
-  const cuts: ZoneCut[] = [
-    { k: 'rect', x: 4, y: 0, w: to, h: 5 - w / 2 },
-    { k: 'rect', x: 4, y: 5 + w / 2, w: to, h: 5 - w / 2 },
-  ];
-  return { netId: 'gnd', layer: 'F.Cu', rects, shape: { outline: [0, 0, 10, 10], cuts, adds: [] } };
-};
-const left = cellsOf(0.1, 0.1, 3.9, 9.9);
-const right = cellsOf(6.1, 0.1, 9.9, 9.9);
+
+/**
+ * The copper a pour would lose were it opened by a disc `w` wide (what of it is narrower than w):
+ * the area of the biggest piece lost, mm². A square corner loses 0.003 mm² to a 0.24 mm disc.
+ */
+function narrower(z: Zone, w: number): number {
+  const whole = unionD(z.polys.map((p) => Array.from({ length: p.length / 2 }, (_, i) => ({ x: p[2 * i]!, y: p[2 * i + 1]! }))), [], FillRule.EvenOdd, 4);
+  const grow = (d: number, of: typeof whole) => inflatePathsD(of, d, JoinType.Round, EndType.Polygon, 2, 4, 0.0005);
+  const lost = differenceD(whole, grow(w / 2, grow(-w / 2, whole)), FillRule.NonZero, 4);
+  return Math.max(0, ...lost.map((p) => Math.abs(areaD(p))));
+}
+
+const RULES: BoardRules = { clearance: 0.2, track: 0.25, powerTrack: 0.5, viaDrill: 0.3, viaPad: 0.6, edgeClearance: 0.5 };
+const gndPad = (x: number, y: number): BoardPart => ({ componentId: `G${x}`, refdes: `G${x}`, x: 0, y: 0, rot: 0, pads: [{ number: '1', x, y, w: 1, h: 1, shape: 'rect', layers: ['F.Cu'], netId: 'GND' } satisfies BoardPad], courtyard: { x: 0, y: 0, w: 1, h: 1 } }) as unknown as BoardPart;
+const track = (netId: string, pts: number[]): Track => ({ netId, layer: 'F.Cu', width: 0.25, pts });
+/** A GND pour on F.Cu of a 10 mm square board, its pad at the left (and at the right, with `right`), round the tracks given. */
+const pour = (tracks: Track[], more: { right?: boolean; pourMinWidth?: number } = {}) =>
+  fillPours({ outline: { w: 10, h: 10 }, layers: ['F.Cu'], rules: RULES, parts: [gndPad(2, 5), ...(more.right ? [gndPad(8, 5)] : [])], planes: [{ netId: 'GND', layer: 'F.Cu' }], ...(more.pourMinWidth ? { pourMinWidth: more.pourMinWidth } : {}) }, tracks, []).zones[0]!;
+// a track's cut reaches 0.125 + 0.2 mm (and the filler's 4 µm) from its middle
+const CUT = 0.329;
+/** A track of net A bent round a finger of the pour `w` wide along y = 5, open at x 4 and shut at x 8. */
+const finger = (w: number) => [track('A', [4, 5 - w / 2 - CUT, 8 + w / 2 + CUT, 5 - w / 2 - CUT, 8 + w / 2 + CUT, 5 + w / 2 + CUT, 4, 5 + w / 2 + CUT])];
+/** Two tracks from the top and the bottom edge that leave a neck of the pour `w` wide at (6, 5), between their round ends. */
+const neck = (w: number) => [track('A', [6, 0, 6, 5 - w / 2 - CUT]), track('B', [6, 5 + w / 2 + CUT, 6, 10])];
 
 describe('a pour is left no narrower than its minimum width', () => {
-  it('takes out a 0.2 mm dead-end finger, whether the grid filled it or not, and leaves the pour beside it', () => {
-    for (const rects of [left, [...left, ...cellsOf(4, 5, 9.9, 5)]]) {
-      const z = trim(slotted(0.2, false, rects));
-      for (const x of [4.2, 5, 7, 9.5]) expect(copperAt(z, x, 5), `x ${x}`).toBe(false);
-      // the edge runs straight across the finger's mouth: copper up to x 4 above, below and at the mouth
-      for (const y of [1, 4.7, 5, 5.3, 9]) expect(copperAt(z, 3.98, y), `y ${y}`).toBe(true);
-      expect(z.shape!.cuts.slice(2).every((c) => c.k === 'poly')).toBe(true);
-    }
+  it('takes out a 0.2 mm dead-end finger and leaves the pour beside it; a 0.3 mm one stays', () => {
+    const z = pour(finger(0.2));
+    for (const x of [4.2, 5, 7, 7.9]) expect(zoneContains(z, x, 5), `x ${x}`).toBe(false);
+    // copper up to the finger's mouth, and on both sides of the track
+    for (const [x, y] of [[3.4, 5], [3.4, 4.5], [3.4, 5.5], [6, 4], [6, 6], [9, 5]] as const) expect(zoneContains(z, x, y), `${x}, ${y}`).toBe(true);
+    expect(narrower(z, 0.24)).toBeLessThan(0.005);
+    const wide = pour(finger(0.3));
+    for (const x of [4.2, 5, 7, 7.9]) expect(zoneContains(wide, x, 5), `x ${x}`).toBe(true);
+    expect(narrower(wide, 0.24)).toBeLessThan(0.005);
+    // (the opening is a measure: it finds the finger were it left in)
+    expect(narrower(wide, 0.34)).toBeGreaterThan(0.5);
   });
 
-  it('keeps a 0.2 mm neck the fill runs through from one part of the pour to the other', () => {
-    const neck = slotted(0.2, true, [...left, ...right, ...cellsOf(4, 5, 6, 5)]);
-    const z = trim(neck);
-    for (const x of [3, 4.2, 5, 5.8, 7]) expect(copperAt(z, x, 5), `x ${x}`).toBe(true);
-    expect(z).toBe(neck);
+  it('takes out a 0.2 mm neck: the pour behind it stays with a pad of its net in it, and is left out with none', () => {
+    const joined = pour(neck(0.2), { right: true });
+    expect(zoneContains(joined, 6, 5)).toBe(false);
+    expect(narrower(joined, 0.24)).toBeLessThan(0.005);
+    expect(zoneContains(joined, 3, 2)).toBe(true);
+    expect(zoneContains(joined, 9, 2)).toBe(true);
+    expect(joined.removed).toBeUndefined();
+    const dead = pour(neck(0.2));
+    expect(zoneContains(dead, 3, 2)).toBe(true);
+    expect(zoneContains(dead, 9, 2)).toBe(false);
+    expect(dead.removed).toMatchObject({ islands: 1 });
+    expect(dead.removed!.at.x).toBeGreaterThan(6);
+    // a neck of 0.3 mm carries the pour through
+    const through = pour(neck(0.3));
+    for (const [x, y] of [[6, 5], [9, 2], [3, 2]] as const) expect(zoneContains(through, x, y), `${x}, ${y}`).toBe(true);
+    expect(through.removed).toBeUndefined();
   });
 
-  it('takes out a 0.2 mm strip between two parts the fill does not run through, and a strip under 0.1 mm even where it would', () => {
-    const z = trim(slotted(0.2, true, [...left, ...right]));
-    for (const x of [4.2, 5, 5.8]) expect(copperAt(z, x, 5), `x ${x}`).toBe(false);
-    // nothing but the strip joined the right part, yet its cells are the fill's: it stays
-    expect(copperAt(z, 7, 5)).toBe(true);
-    // (a cell keeps 0.075 mm to every cut: no fill runs through 0.06 mm; cells claimed there change nothing wider)
-    const fine = trim(slotted(0.06, true, [...left, ...right]));
-    expect(copperAt(fine, 5, 5)).toBe(false);
-  });
-
-  it('keeps a finger that a via of the pour\'s net stands in, and a strip as wide as the minimum', () => {
-    const z = slotted(0.2, false, [...left, ...cellsOf(4, 5, 9.9, 5)]);
-    const via = { netId: 'gnd', x: 9, y: 5, drill: 0.3, pad: 0.6 };
-    const kept = trim(z, { vias: [via] } as never);
-    for (const x of [4.2, 7, 8.9]) expect(copperAt(kept, x, 5), `x ${x}`).toBe(true);
-    const wide = slotted(POUR_MIN_WIDTH + 0.02, false, left);
-    expect(trim(wide)).toBe(wide);
-  });
-
-  it('takes out a speck no cell of the fill lies in, and leaves a pour without a grid fill alone', () => {
-    // a 0.3 mm square of copper left inside a 2 mm cut-out
-    const ring: ZoneCut[] = [
-      { k: 'rect', x: 4, y: 4, w: 2, h: 0.85 },
-      { k: 'rect', x: 4, y: 5.15, w: 2, h: 0.85 },
-      { k: 'rect', x: 4, y: 4.8, w: 0.85, h: 0.4 },
-      { k: 'rect', x: 5.15, y: 4.8, w: 0.85, h: 0.4 },
-    ];
-    const speck: Zone = { netId: 'gnd', layer: 'F.Cu', rects: [...cellsOf(0.1, 0.1, 9.9, 3.8), ...cellsOf(0.1, 6.2, 9.9, 9.9), ...cellsOf(0.1, 3.9, 3.8, 6.1), ...cellsOf(6.2, 3.9, 9.9, 6.1)], shape: { outline: [0, 0, 10, 10], cuts: ring, adds: [] } };
-    expect(copperAt(speck, 5, 5)).toBe(true);
-    const z = trim(speck);
-    expect(copperAt(z, 5, 5)).toBe(false);
-    expect(copperAt(z, 3, 5)).toBe(true);
-    const bare = { ...speck, rects: [] };
-    expect(trim(bare)).toBe(bare);
+  it('holds the fab\'s narrowest track where that is more than 0.25 mm', () => {
+    expect(POUR_MIN_WIDTH).toBe(0.25);
+    expect(zoneContains(pour(neck(0.3), { pourMinWidth: 0.4 }), 6, 5)).toBe(false);
+    expect(zoneContains(pour(neck(0.45), { pourMinWidth: 0.4 }), 6, 5)).toBe(true);
+    // (a fab that makes narrower tracks changes nothing)
+    expect(zoneContains(pour(neck(0.2), { pourMinWidth: 0.1 }), 6, 5)).toBe(false);
+    expect(zoneContains(pour(neck(0.3), { pourMinWidth: 0.1 }), 6, 5)).toBe(true);
   });
 });
 
@@ -126,17 +104,81 @@ describe('on a board', () => {
       for (const n of [0, 1]) {
         const [p, q] = [pads[i]![n]!, pads[i + 1]![n]!];
         expect(Math.abs(q.x - p.x - p.w - 0.58)).toBeLessThan(0.002);
-        expect(copperAt(z, (p.x + q.x) / 2, p.y), `between R${i + 1} and R${i + 2}`).toBe(false);
+        expect(zoneContains(z, (p.x + q.x) / 2, p.y), `between R${i + 1} and R${i + 2}`).toBe(false);
       }
     }
     const [first, last] = [pads[0]![0]!, pads[3]![0]!];
-    expect(copperAt(z, first.x - first.w / 2 - 0.5, first.y)).toBe(true);
-    expect(copperAt(z, last.x + last.w / 2 + 0.5, last.y)).toBe(true);
-    expect(copperAt(z, first.x, 8)).toBe(true); // between the two rows of pads
-    expect(z.shape!.adds.length).toBe(8);
+    expect(zoneContains(z, first.x - first.w / 2 - 0.5, first.y)).toBe(true);
+    expect(zoneContains(z, last.x + last.w / 2 + 0.5, last.y)).toBe(true);
+    expect(zoneContains(z, first.x, 8)).toBe(true); // between the two rows of pads
+    expect(z.spokes.length).toBe(8);
+    expect(narrower(z, 0.24)).toBeLessThan(0.005);
     expect(b.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-    // the board built again gives the same pour (the stored shape is not cut twice)
+    // the board built again gives the same pour
     const again = row().board().zones.find((q) => q.layer === 'F.Cu')!;
-    expect(again.shape).toEqual(z.shape);
+    expect(again.polys).toEqual(z.polys);
   });
+
+  /**
+   * A track of `net` (0.25 wide, 0.2 clearance: its cut from y − 0.329) along y, and a GND pour on F.Cu
+   * whose top edge is `strip` above y − 0.325: a strip of pour that wide (less 4 µm) is left above the
+   * track. The pour is 3 mm deep, so its bottom edge stays clear of the buck's pads.
+   */
+  const trackUnderPourEdge = (net: string, x0: number, x1: number, y: number, strip: number, board?: string) => {
+    const on = board ? { board } : {};
+    return [
+      { op: 'set_copper_mode', mode: 'drawn', keep: false, ...on },
+      { op: 'erase_copper', all: true, ...on },
+      { op: 'draw_track', net, from: [x0, y], to: [x1, y], width_mm: 0.25, ...on },
+      { op: 'set_plane', layer: 'F.Cu', net: 'GND', rect: { x_mm: x0 - 1, y_mm: y - 0.325 - strip, width_mm: x1 - x0 + 2, height_mm: 3 }, ...on },
+    ];
+  };
+  const gndPour = (b: BoardView) => b.zones.find((z) => b.netNames[z.netId] === 'GND' && z.layer === 'F.Cu')!;
+  /** Whether the pour has copper in the middle of that strip, at x, and below the track. */
+  const strip = (b: BoardView, x: number, y: number, wide: number) => [zoneContains(gndPour(b), x, y - 0.327 - wide / 2), zoneContains(gndPour(b), x, y + 1)];
+
+  it('a 0.1 mm strip of the GND pour above another net\'s track is gone with or without a fab profile, a 0.4 mm one stays (issue #465)', () => {
+    const [k, bare] = [buck(), buck()];
+    ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
+    ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
+    for (const b of [k.board(), bare.board()]) {
+      expect(strip(b, 6, 5, 0.1)).toEqual([false, true]);
+      // nothing of the pour above the track along all its length, and nothing narrow left where the strip met the pour round the track's ends
+      for (let x = 2.05; x < 10; x += 0.1) expect(zoneContains(gndPour(b), x, 4.625), `x ${x}`).toBe(false);
+      expect(narrower(gndPour(b), 0.24)).toBeLessThan(0.005);
+    }
+    ok(k, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
+    ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.4));
+    expect(strip(k.board(), 6, 5, 0.4)).toEqual([true, true]);
+    expect(narrower(gndPour(k.board()), 0.24)).toBeLessThan(0.005);
+    expect(gndPour(k.board()).polys).toEqual(gndPour(bare.board()).polys);
+  });
+
+  it('a 0.3 mm strip stays, and goes where the fab makes no track under 0.4 mm', () => {
+    const [k, coarse] = [buck(), buck()];
+    ok(coarse, { op: 'set_fab_profile', house: 'Acme', tier: 'heavy copper', source_url: 'https://acme.example/capabilities', limits: { track_mm: 0.4, clearance_mm: 0.2 }, keep_rules: true });
+    ok(k, ...trackUnderPourEdge('SS', 2, 10, 5, 0.3));
+    ok(coarse, ...trackUnderPourEdge('SS', 2, 10, 5, 0.3));
+    expect(strip(k.board(), 6, 5, 0.3)).toEqual([true, true]);
+    expect(strip(coarse.board(), 6, 5, 0.3)).toEqual([false, true]);
+    expect(narrower(gndPour(coarse.board()), 0.39)).toBeLessThan(0.01);
+  });
+
+  it('holds on the second board of a design: the LED board\'s pour', () => {
+    const k = twoBoards();
+    ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, 'LED board'));
+    const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
+    expect(strip(led, 5.5, 4, 0.1)).toEqual([false, true]);
+    expect(narrower(gndPour(led), 0.24)).toBeLessThan(0.005);
+  });
+
+  it('the routed buck has no pour copper narrower than 0.25 mm, on 2 or 4 layers, with a fab profile or none', () => {
+    for (const ops of [[{ op: 'set_board', layers: 2 }], [{ op: 'set_board', layers: 4 }], [{ op: 'set_fab_profile', preset: 'jlcpcb/2l-1oz' }], [{ op: 'set_board', layers: 4 }, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }]]) {
+      const k = buck();
+      ok(k, ...ops, { op: 'route' });
+      const b = k.board();
+      expect(b.zones.length).toBeGreaterThan(0);
+      for (const z of b.zones) expect(narrower(z, 0.24), `${JSON.stringify(ops)}: ${b.netNames[z.netId]} on ${z.layer}`).toBeLessThan(0.005);
+    }
+  }, 30_000);
 });

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
-import type { BoardView, EditOp, ZoneCut } from '@4k7/schema';
+import { zoneBox, zoneContains, type BoardPad, type BoardView, type EditOp, type Zone } from '@4k7/schema';
 import { boardNetDesign, checkBoardFiles, checkCopper, checkFabSet, fabDiagnostics, copperCheckText, gerbers, panelBoard, readExcellon, readFabFiles, readGerber, type NetDesign, type NetPad } from '../src/index.ts';
-import { capsuleCuts } from '../../kernel/src/routepours.ts';
 import { buck as buckFixture } from '../../kernel/test/fixtures.ts';
 
 /* the check on files written by hand: it holds for any writer */
@@ -170,16 +169,19 @@ function usb(rot: 0 | 90 = 0): Kernel {
   return k;
 }
 
-/** The board with its +5V plane cut round J1's slotted shield pads as 0.6.0 cut it: a circle of the slot's narrow side. */
+/** The hole a plane has round a pad of another net: the smallest of its polygons that holds the pad's centre (the plane's outline holds it too). */
+function holeRound(plane: Zone, p: BoardPad): number[] {
+  const size = (poly: number[]) => { const [x0, y0, x1, y1] = zoneBox({ polys: [poly] })!; return (x1 - x0) * (y1 - y0); };
+  return plane.polys.filter((poly) => zoneContains({ polys: [poly] }, p.x, p.y)).sort((u, v) => size(u) - size(v))[0]!;
+}
+
+/** The board with its +5V plane cut round J1's slotted shield pads as 0.6.0 cut it: a circle of the pad's narrow side, grown by the clearance. */
 function circleCut(b: BoardView): BoardView {
   const plane = b.zones.find((z) => z.layer === 'In2.Cu' && b.netNames[z.netId] === '+5V')!;
   const shield = b.parts.find((p) => p.refdes === 'J1')!.pads.filter((p) => p.slot);
-  const old = (cuts: ZoneCut[]): ZoneCut[] =>
-    cuts.map((cut) => {
-      const p = shield.find((q) => cut.k === 'stroke' && cut.pts.length === 4 && Math.abs((cut.pts[0]! + cut.pts[2]!) / 2 - q.x) < 1e-3 && Math.abs((cut.pts[1]! + cut.pts[3]!) / 2 - q.y) < 1e-3);
-      return p && cut.k === 'stroke' ? { k: 'circle', x: p.x, y: p.y, d: Math.round((Math.min(p.w, p.h) + cut.w - Math.min(p.w, p.h)) * 1000) / 1000 } : cut;
-    });
-  return { ...b, zones: b.zones.map((z) => (z === plane ? { ...z, shape: { ...z.shape!, cuts: old(z.shape!.cuts) } } : z)) };
+  const circle = (p: BoardPad) => Array.from({ length: 64 }, (_, i) => [p.x + (Math.min(p.w, p.h) / 2 + b.rules.clearance) * Math.cos((i * Math.PI) / 32), p.y + (Math.min(p.w, p.h) / 2 + b.rules.clearance) * Math.sin((i * Math.PI) / 32)]).flat();
+  const holes = new Map(shield.map((p) => [holeRound(plane, p), p]));
+  return { ...b, zones: b.zones.map((z) => (z === plane ? { ...z, polys: z.polys.map((poly) => (holes.has(poly) ? circle(holes.get(poly)!) : poly)) } : z)) };
 }
 
 const ownCheck = (b: BoardView) => checkFabSet(readFabFiles(gerbers(b, 'x')), boardNetDesign(b), { fresh: true })!;
@@ -201,25 +203,24 @@ describe('the netlist check of the files 4k7 writes', () => {
       const plane = b.zones.find((z) => z.layer === 'In2.Cu' && b.netNames[z.netId] === '+5V')!;
       const shield = b.parts.find((p) => p.refdes === 'J1')!.pads.filter((p) => p.slot);
       expect(shield).toHaveLength(2);
-      // the cut round each: a stroke along the pad's long side, not a circle
+      // the hole round each: the pad's oval grown by the clearance, as long as the pad is, not a circle
       for (const p of shield) {
-        const cut = plane.shape!.cuts.find((c) => c.k === 'stroke' && c.pts.length === 4 && Math.abs((c.pts[0]! + c.pts[2]!) / 2 - p.x) < 1e-3 && Math.abs((c.pts[1]! + c.pts[3]!) / 2 - p.y) < 1e-3);
-        expect(cut, `the cut round J1.${p.number} at rot ${rot}`).toBeDefined();
-        expect(plane.shape!.cuts.some((c) => c.k === 'circle' && Math.abs(c.x - p.x) < 1e-6 && Math.abs(c.y - p.y) < 1e-6)).toBe(false);
+        const hole = zoneBox({ polys: [holeRound(plane, p)] })!;
+        const g = b.rules.clearance;
+        [p.x - p.w / 2 - g, p.y - p.h / 2 - g, p.x + p.w / 2 + g, p.y + p.h / 2 + g].forEach((v, i) => expect(hole[i], `the hole round J1.${p.number} at rot ${rot}`).toBeCloseTo(v, 2));
+        expect(zoneContains(plane, p.x, p.y)).toBe(false);
+        // (its corners are round: the plane's copper comes nearer there than the box's corner)
+        expect(zoneContains(plane, hole[0] + 0.05, hole[1] + 0.05)).toBe(true);
       }
       const c = ownCheck(b);
       expect(c.findings, copperCheckText(c)).toEqual([]);
 
-      // the plane as 0.6.0 cut it (kept so in a design routed then): the check finds the short,
-      // and the board as the kernel builds it from the kept copper has the oval cut again
-      const { zones } = circleCut(b);
-      const broken = ownCheck({ ...b, zones });
+      // the plane as 0.6.0 cut it: the check finds the short
+      const broken = ownCheck(circleCut(b));
       const shorts = broken.findings.filter((f) => f.kind === 'short');
       expect(shorts.length, copperCheckText(broken)).toBeGreaterThan(0);
       expect(shorts[0]!.nets.sort()).toEqual(['+5V', 'GND']);
       expect(shorts[0]!.text).toMatch(/J1\.S[12]/);
-      const mended = capsuleCuts(zones, b.parts.flatMap((p) => p.pads));
-      expect(ownCheck({ ...b, zones: mended }).findings).toEqual([]);
     }
   }, 240_000);
 
@@ -238,23 +239,20 @@ describe('the netlist check of the files 4k7 writes', () => {
     expect(shorts.every((d) => shield.some((p) => Math.hypot(d.at!.x - p.x, d.at!.y - p.y) < 1))).toBe(true);
   }, 120_000);
 
-  it('mends the cut in a design routed before the fix when it opens, without routing again', () => {
+  it('makes the plane anew from the copper kept with a design when it opens, without routing again (a plane kept with it by 0.7 or earlier is not read)', () => {
     const k = usb();
     // (the copper kept with the design, as the app keeps what its board worker routed)
     expect(k.keepCopper(k.board().newCopper!)).toBe(true);
     const d = structuredClone(k.committedDesign());
-    const stored = d.board!.copper!;
-    const plane = stored.zones.find((z) => z.layer === 'In2.Cu')!;
+    // a design routed with 0.6.0 kept its planes with the copper, the circle round each slotted pad among them
+    const plane = k.board().zones.find((z) => z.layer === 'In2.Cu')!;
     const pads = k.board().parts.flatMap((p) => p.pads.filter((q) => q.slot));
-    plane.shape!.cuts = plane.shape!.cuts.map((c) => {
-      const p = pads.find((q) => c.k === 'stroke' && c.pts.length === 4 && Math.abs((c.pts[0]! + c.pts[2]!) / 2 - q.x) < 1e-3);
-      return p && c.k === 'stroke' ? { k: 'circle', x: p.x, y: p.y, d: Math.round((Math.min(p.w, p.h) + c.w - Math.min(p.w, p.h)) * 1000) / 1000 } : c;
-    });
+    (d.board!.copper as unknown as { zones: unknown[] }).zones = [{ netId: plane.netId, layer: plane.layer, rects: [], shape: { outline: [0.5, 0.5, 29.5, 19.5], cuts: pads.map((p) => ({ k: 'circle', x: p.x, y: p.y, d: 1.5 })), adds: [] } }];
     const again = new Kernel();
     again.load(d);
     const b = again.board();
     expect(b.newCopper).toBeUndefined(); // the kept copper, not routed again
-    expect(b.zones.find((z) => z.layer === 'In2.Cu')!.shape!.cuts.filter((c) => c.k === 'circle' && pads.some((p) => Math.abs(c.x - p.x) < 1e-6))).toEqual([]);
+    expect(b.zones).toEqual(k.board().zones);
     expect(ownCheck(b).findings).toEqual([]);
   }, 120_000);
 

@@ -326,7 +326,6 @@ export interface StoredCopper {
   key: string;
   tracks: Track[];
   vias: Via[];
-  zones: Zone[];
   /** Per pad: the group of pads its copper joins (equal numbers: connected). */
   groups: number[];
   /** Connections left open (pad indices), with what blocks them. */
@@ -1174,53 +1173,97 @@ export interface Via {
 }
 
 /**
- * Copper pour or plane of one net on one layer.
- * `shape` is the exact geometry: the outline filled, minus the cutouts (clearances to other
- * nets, thermal-relief rings, removed islands), plus the relief spokes. `rects` is the same
- * area on the router's grid (x, y, w, h flattened), used for checks and the 3D view.
+ * Copper pour or plane of one net on one layer, as it is made: closed polygons (flat x, y lists)
+ * filled by the even-odd rule (a piece's outline, the holes in it, copper inside a hole). Worked
+ * out from the board's copper whenever the board is built (pours.ts in the kernel), never stored:
+ * the views, the Gerbers and the checks all read these polygons. See docs/design/layout.md §20.
  */
 export interface Zone {
   netId: string;
   layer: CopperLayer;
-  rects: number[];
-  shape?: ZoneShape;
-  /** Islands of the pour left out of the fill because they touched no copper of the net: how many, their area (mm²) and where the biggest is. */
+  polys: number[][];
+  /** The thermal-relief spokes that are part of `polys`: from a pad's centre outward (x0, y0, x1, y1), `w` wide, square-ended. */
+  spokes: { pts: number[]; w: number }[];
+  /** Pieces of the pour left out because they touched no copper of the net: how many (of 1 mm² and more), their area (mm²) and where the biggest is. */
   removed?: { islands: number; area: number; at: { x: number; y: number } };
   /** The fill touches no copper of its net at all (no pad, track or via of it reaches it): its area (mm²) and a point in it. Kept, so the plane shows where it was set, but joined to nothing. */
   floating?: { area: number; at: { x: number; y: number } };
 }
 
-export type ZoneCut =
-  | { k: 'circle'; x: number; y: number; d: number }
-  | { k: 'rect'; x: number; y: number; w: number; h: number }
-  | { k: 'stroke'; pts: number[]; w: number }
-  /** A closed polygon (a keep-out's area), flat x, y list. */
-  | { k: 'poly'; pts: number[] };
-
-export interface ZoneShape {
-  /** Filled rectangle x0, y0, x1, y1. */
-  outline: [number, number, number, number];
-  /** Filled only inside this polygon (a free-form or rounded board outline). */
-  clip?: number[];
-  cuts: ZoneCut[];
-  /**
-   * Copper drawn back after the cuts (thermal-relief spokes): a stroke `w` wide along `pts`.
-   * `square`: cut off square at both end points (as a track's square cap), so it ends where it
-   * reaches into the pour; absent, round ends, as planes routed with 0.7.0 or earlier drew their
-   * spokes. See docs/design/layout.md.
-   */
-  adds: ZoneAdd[];
+/** Whether a point lies in a pour's copper (even-odd over its polygons). */
+export function zoneContains(z: Pick<Zone, 'polys'>, x: number, y: number): boolean {
+  let inside = false;
+  for (const p of z.polys) {
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      const [xi, yi, xj, yj] = [p[i]!, p[i + 1]!, p[j]!, p[j + 1]!];
+      if (yi > y !== yj > y && x < xi + ((y - yi) * (xj - xi)) / (yj - yi)) inside = !inside;
+    }
+  }
+  return inside;
 }
 
-export interface ZoneAdd {
-  pts: number[];
-  w: number;
-  square?: true;
+/** The box round a pour's copper (x0, y0, x1, y1), or null for an empty one. */
+export function zoneBox(z: Pick<Zone, 'polys'>): [number, number, number, number] | null {
+  let box: [number, number, number, number] | null = null;
+  for (const p of z.polys) {
+    for (let i = 0; i + 1 < p.length; i += 2) {
+      const [x, y] = [p[i]!, p[i + 1]!];
+      box = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] : [x, y, x, y];
+    }
+  }
+  return box;
 }
 
-/** A spoke's copper as a polygon (square, its four corners) or a round-ended stroke. */
-export function zoneAddPiece(a: ZoneAdd): { poly: number[] } | { stroke: number[]; w: number } {
-  return a.square && a.pts.length === 4 ? { poly: buttCorners(a.pts, a.w) } : { stroke: a.pts, w: a.w };
+/** A pour's copper as SVG path data (to be filled with fill-rule evenodd). */
+export function zonePath(z: Pick<Zone, 'polys'>, digits = 3): string {
+  const n = (v: number) => String(Number(v.toFixed(digits)));
+  return z.polys.map((p) => `M${Array.from({ length: p.length / 2 }, (_, i) => `${n(p[2 * i]!)} ${n(p[2 * i + 1]!)}`).join('L')}Z`).join('');
+}
+
+const zoneCells = new WeakMap<object, Map<number, number[]>>();
+
+/**
+ * A pour on a grid, for what reads it cell by cell (the current's mesh, the text pictures): the
+ * cells of pitch `g` whose centre (a multiple of g) lies in its copper, as rectangles (flat x, y,
+ * w, h), each a run of cells along a row joined with the equal runs below it. Remembered per pour.
+ */
+export function zoneRects(z: Pick<Zone, 'polys'>, g = 0.1): number[] {
+  let byPitch = zoneCells.get(z.polys);
+  if (!byPitch) zoneCells.set(z.polys, (byPitch = new Map()));
+  const had = byPitch.get(g);
+  if (had) return had;
+  const rects: number[] = [];
+  const box = zoneBox(z);
+  if (box) {
+    // the edges by the rows they cross: a row's runs are the pairs of its sorted crossings
+    const [j0, j1] = [Math.ceil(box[1] / g - 1e-9), Math.floor(box[3] / g + 1e-9)];
+    const rows: number[][] = Array.from({ length: Math.max(0, j1 - j0 + 1) }, () => []);
+    for (const p of z.polys) {
+      for (let i = 0, k = p.length - 2; i < p.length; k = i, i += 2) {
+        const [xa, ya, xb, yb] = [p[k]!, p[k + 1]!, p[i]!, p[i + 1]!];
+        if (ya === yb) continue;
+        const [lo, hi] = ya < yb ? [ya, yb] : [yb, ya];
+        for (let j = Math.max(j0, Math.ceil(lo / g)); j <= j1 && j * g < hi; j++) rows[j - j0]!.push(xa + ((j * g - ya) * (xb - xa)) / (yb - ya));
+      }
+    }
+    let open = new Map<string, { i0: number; i1: number; j: number }>();
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    const close = (o: { i0: number; i1: number; j: number }, j: number) => rects.push(r(o.i0 * g - g / 2), r(o.j * g - g / 2), r((o.i1 - o.i0 + 1) * g), r((j - o.j) * g));
+    for (let j = j0; j <= j1 + 1; j++) {
+      const next = new Map<string, { i0: number; i1: number; j: number }>();
+      const xs = j <= j1 ? rows[j - j0]!.sort((a, b) => a - b) : [];
+      for (let q = 0; q + 1 < xs.length; q += 2) {
+        const [i0, i1] = [Math.ceil(xs[q]! / g - 1e-9), Math.floor(xs[q + 1]! / g + 1e-9)];
+        if (i1 < i0) continue;
+        const key = `${i0}:${i1}`;
+        next.set(key, open.get(key) ?? { i0, i1, j });
+      }
+      for (const [key, o] of open) if (!next.has(key)) close(o, j);
+      open = next;
+    }
+  }
+  byPitch.set(g, rects);
+  return rects;
 }
 
 export interface RatsLine {

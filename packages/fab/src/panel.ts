@@ -4,33 +4,15 @@
  * fiducials. Designators get the copy's number ("R1_2"), so the BOM counts the whole panel and
  * the pick-and-place lists every placement on it.
  */
-import { r3, type BoardPart, type BoardView, type HousePlacement, type PanelView, type Zone, type ZoneCut } from '@4k7/schema';
+import { r3, type BoardPart, type BoardView, type HousePlacement, type PanelView, type Zone } from '@4k7/schema';
 import { bom, filledViaFiles, gerbers, pickAndPlace, type FabFile, type FabStamp } from './gerber.ts';
 import { fabNotes } from './fabnotes.ts';
 import { ipc356 } from './ipc356.ts';
 
 const shift = (pts: number[], dx: number, dy: number) => pts.map((v, i) => r3(v + (i % 2 === 0 ? dx : dy)));
 
-function moveCut(c: ZoneCut, dx: number, dy: number): ZoneCut {
-  if (c.k === 'stroke' || c.k === 'poly') return { ...c, pts: shift(c.pts, dx, dy) };
-  return { ...c, x: r3(c.x + dx), y: r3(c.y + dy) };
-}
-
-function moveZone(z: Zone, dx: number, dy: number): Zone {
-  const rects = z.rects.map((v, i) => (i % 4 === 0 ? r3(v + dx) : i % 4 === 1 ? r3(v + dy) : v));
-  if (!z.shape) return { ...z, rects };
-  const [x0, y0, x1, y1] = z.shape.outline;
-  return {
-    ...z,
-    rects,
-    shape: {
-      outline: [r3(x0 + dx), r3(y0 + dy), r3(x1 + dx), r3(y1 + dy)],
-      ...(z.shape.clip ? { clip: shift(z.shape.clip, dx, dy) } : {}),
-      cuts: z.shape.cuts.map((c) => moveCut(c, dx, dy)),
-      adds: z.shape.adds.map((a) => ({ ...a, pts: shift(a.pts, dx, dy) })),
-    },
-  };
-}
+/** A pour moved: its polygons and its spokes (docs/design/layout.md §20). */
+const moveZone = (z: Zone, dx: number, dy: number): Zone => ({ ...z, polys: z.polys.map((p) => shift(p, dx, dy)), spokes: z.spokes.map((s) => ({ ...s, pts: shift(s.pts, dx, dy) })) });
 
 function movePart(p: BoardPart, dx: number, dy: number, n: number): BoardPart {
   const box = <T extends { x: number; y: number }>(r: T): T => ({ ...r, x: r3(r.x + dx), y: r3(r.y + dy) });

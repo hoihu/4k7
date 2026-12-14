@@ -266,8 +266,16 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     }
     // exactly onto the pads' centre lines (the grid only gets within half a step)
     const first = lines[0];
-    if (startPad >= 0 && first) first.pts = keepJoins(first, reversePts(alignEnd(reversePts(simplify(first.pts)), pads[startPad]!, first.l, net, first.width, lines.length === 1 ? dropVia : undefined)));
-    if (endPad >= 0) last.pts = keepJoins(last, alignEnd(simplify(last.pts), pads[endPad]!, last.l, net, last.width));
+    // (out of a pad by its escape: along the pad's centre line, see escapeEntry)
+    const byEscape = (q: number, st: number) => escapes[q]?.state === st;
+    if (startPad >= 0 && first) {
+      const back = reversePts(simplify(first.pts));
+      first.pts = keepJoins(first, reversePts(byEscape(startPad, path[0]!) ? escapeEntry(back, first.l, net, first.width) : alignEnd(back, pads[startPad]!, first.l, net, first.width, lines.length === 1 ? dropVia : undefined)));
+    }
+    if (endPad >= 0) last.pts = keepJoins(last, byEscape(endPad, path.at(-1)!) ? escapeEntry(simplify(last.pts), last.l, net, last.width) : alignEnd(simplify(last.pts), pads[endPad]!, last.l, net, last.width));
+    // a small step left just before a pad goes into the pad (hideStep)
+    if (startPad >= 0 && first) first.pts = keepJoins(first, reversePts(hideStep(reversePts(simplify(first.pts)), pads[startPad]!, first.l, net, first.width)));
+    if (endPad >= 0) last.pts = keepJoins(last, hideStep(simplify(last.pts), pads[endPad]!, last.l, net, last.width));
     // an end on a track of the net (a join): exactly onto that track's centre line
     if (startPad < 0 && first && !(lines.length === 1 && endVia)) first.pts = keepJoins(first, reversePts(joinTrack(reversePts(simplify(first.pts)), first.l, net, first.width)));
     if (endPad < 0 && !endVia) last.pts = keepJoins(last, joinTrack(simplify(last.pts), last.l, net, last.width));
@@ -346,6 +354,82 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       { l, pts: mid, width: wide },
       ...(d1 < s0 - 1e-6 ? [{ l, pts: cutPts(pts, d1, s0), width: narrow }] : []),
     ];
+  };
+  /*
+   * A track that leaves a fine-pitch pad by its escape (routegrid.ts): pts ends ..., W, V, E, P1, A,
+   * with A the pad's centre, P1 on its centre line beyond its end, E the grid point the path began
+   * at. The pad's centre line rarely lies on the grid, so E is a little beside it, and E to P1 was a
+   * short piece at no angle of the grid. Here the track keeps to the centre line instead and its
+   * first corner takes up the difference, every piece at 0, 45 or 90°:
+   *   - the path turns at E: the corner moves onto the centre line (where V's piece meets it);
+   *   - it runs on along the centre line to V: that run moves onto the line, V along its next piece.
+   * Only with exact clearance for the copper that moves. Failing that, P1 to E in two pieces (at
+   * 45° onto E's row, then along it); failing that too, as it was. See docs/design/layout.md §22.
+   */
+  const escapeEntry = (pts: number[], l: number, net: number, width: number): number[] => {
+    const n = pts.length / 2;
+    if (n < 3) return pts;
+    const P = (k: number) => [pts[2 * k]!, pts[2 * k + 1]!] as const;
+    const [[ex, ey], [qx, qy], [ax, ay]] = [P(n - 3), P(n - 2), P(n - 1)];
+    // the centre line: from P1 into the pad (ux, uy), and E's distance beside it
+    const [ux, uy] = [sgn(ax - qx), sgn(ay - qy)];
+    if ((ux !== 0) === (uy !== 0)) return pts;
+    const side = (ex - qx) * uy - (ey - qy) * ux;
+    if (Math.abs(side) < 1e-6) return [...pts.slice(0, 2 * n - 4), ax, ay];
+    /** Where the line through (x, y) along (dx, dy) meets the centre line, or null (parallel). */
+    const onLine = (x: number, y: number, dx: number, dy: number): [number, number] | null => {
+      const det = dx * uy - dy * ux;
+      if (Math.abs(det) < 1e-9) return null;
+      const t = ((ax - x) * uy - (ay - y) * ux) / det;
+      return [x + dx * t, y + dy * t];
+    };
+    /** The corner c beyond the pad's end (as far as P1 is, less a grid step) and ahead of `from` along (dx, dy). */
+    const sound = (c: [number, number], from: readonly [number, number], dx: number, dy: number) => (ax - c[0]) * ux + (ay - c[1]) * uy >= (ax - qx) * ux + (ay - qy) * uy - 0.1 - 1e-6 && (c[0] - from[0]) * dx + (c[1] - from[1]) * dy > 1e-6;
+    if (n >= 4) {
+      const v = P(n - 4);
+      const [dx, dy] = [sgn(ex - v[0]), sgn(ey - v[1])];
+      if (dx === ux && dy === uy) {
+        // straight on from the centre line: the run [V, E] onto it, V sliding along [W, V]
+        const w = n >= 5 ? P(n - 5) : null;
+        const c = w ? onLine(w[0], w[1], sgn(v[0] - w[0]), sgn(v[1] - w[1])) : null;
+        if (w && c && sound(c, w, sgn(v[0] - w[0]), sgn(v[1] - w[1])) && clearOf(net, l, width, [[w[0], w[1], c[0], c[1]], [c[0], c[1], ax, ay]])) return [...pts.slice(0, 2 * n - 8), c[0], c[1], ax, ay];
+      } else if (dx !== -ux || dy !== -uy) {
+        // a turn at E: the corner onto the centre line, on V's piece
+        const c = onLine(v[0], v[1], dx, dy);
+        if (c && sound(c, v, dx, dy) && clearOf(net, l, width, [[v[0], v[1], c[0], c[1]], [c[0], c[1], ax, ay]])) return [...pts.slice(0, 2 * n - 6), c[0], c[1], ax, ay];
+      }
+    }
+    // P1 to E at 45° onto E's row, then along it
+    const along = (qx - ex) * ux + (qy - ey) * uy;
+    const d = Math.abs(side);
+    if (along < d - 1e-6) return pts;
+    const [mx, my] = [ex + ux * (along - d), ey + uy * (along - d)];
+    return clearOf(net, l, width, [[ex, ey, mx, my], [mx, my, qx, qy]]) ? [...pts.slice(0, 2 * n - 4), mx, my, qx, qy, ax, ay] : pts;
+  };
+  /*
+   * Two pads rarely lie on one line of the grid, so a track between them has a small step
+   * somewhere: ..., Z, Y, X, A with A the pad's centre, [Z, Y] and [X, A] one way and [Y, X] a short
+   * piece across. Where the pad is big enough to hide it, the step goes into the pad: the run
+   * [Z, Y] goes straight on into the pad and one piece at 45°, wholly on the pad's copper, takes it
+   * to the centre. The run then enters the pad beside its centre line, by no more than
+   * DRC.PAD_OFF_CENTRE lets a power track (0.1 mm, or a tenth of the pad across). Only with exact
+   * clearance. See docs/design/layout.md §22.
+   */
+  const hideStep = (pts: number[], p: BoardPad, l: number, net: number, width: number): number[] => {
+    const n = pts.length / 2;
+    if (n < 4 || p.shape === 'round') return pts;
+    const P = (k: number) => [pts[2 * k]!, pts[2 * k + 1]!] as const;
+    const [[zx, zy], [yx, yy], [xx, xy], [ax, ay]] = [P(n - 4), P(n - 3), P(n - 2), P(n - 1)];
+    const [ux, uy] = [sgn(ax - xx), sgn(ay - xy)];
+    if ((ux !== 0) === (uy !== 0) || sgn(yx - zx) !== ux || sgn(yy - zy) !== uy || Math.hypot(xx - yx, xy - yy) > 0.3) return pts;
+    // how far the run [Z, Y] lies beside the centre line, and the corner K on it from where 45° reaches the centre
+    const off = (ax - zx) * uy - (ay - zy) * ux;
+    const across = ux ? p.h : p.w;
+    if (Math.abs(off) < 1e-6 || Math.abs(off) > Math.max(0.1, across / 10) + 1e-6) return pts;
+    const [kx, ky] = [ax - off * uy - Math.abs(off) * ux, ay + off * ux - Math.abs(off) * uy];
+    // (hidden: the corner's copper, the track's width round it, lies on the pad)
+    if (Math.abs(kx - p.x) > p.w / 2 - width / 2 + 1e-6 || Math.abs(ky - p.y) > p.h / 2 - width / 2 + 1e-6 || (kx - zx) * ux + (ky - zy) * uy <= 1e-6) return pts;
+    return clearOf(net, l, width, [[zx, zy, kx, ky]]) ? [...pts.slice(0, 2 * n - 6), kx, ky, ax, ay] : pts;
   };
   /*
    * The run [A, B] (points j-1, j) meets pad p across its long side and the rest of the track (from
@@ -684,12 +768,15 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       const len = Math.hypot(bx - ax, by - ay);
       const steps = Math.max(1, Math.ceil(len / 0.01));
       const near = segDist(ax, ay, bx, by);
+      // (the box round the segment: what lies farther from it than it must keep is not measured)
+      const [x0, y0, x1, y1] = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+      const off = (cx: number, cy: number, dx: number, dy: number, r: number) => Math.min(cx, dx) > x1 + r || Math.max(cx, dx) < x0 - r || Math.min(cy, dy) > y1 + r || Math.max(cy, dy) < y0 - r;
       for (let q = 0; q < pads.length; q++) {
         const p = pads[q]!;
         if (padNet[q] === net || (!p.drill && !p.layers.includes(layer))) continue;
         if (Math.abs(p.x - (ax + bx) / 2) > len / 2 + Math.max(p.w, p.h) + 1 || Math.abs(p.y - (ay + by) / 2) > len / 2 + Math.max(p.w, p.h) + 1) continue;
         const d = padDist(p);
-        for (let i = 0; i <= steps; i++) if (d(ax + ((bx - ax) * i) / steps, ay + ((by - ay) * i) / steps) < need) return false;
+        if (!off(p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2, need)) for (let i = 0; i <= steps; i++) if (d(ax + ((bx - ax) * i) / steps, ay + ((by - ay) * i) / steps) < need) return false;
         // a reserved escape stub of another net
         const e = escapesToo ? escapes[q] : null;
         if (e && e.l === l) {
@@ -702,7 +789,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       for (const t of tracks) {
         if (t.layer !== layer || numOf(t.netId) === net) continue;
         const gap = rules.clearance + (width + t.width) / 2 - 1e-3;
-        for (let q = 0; q + 3 < t.pts.length; q += 2) if (segSegDist(ax, ay, bx, by, t.pts[q]!, t.pts[q + 1]!, t.pts[q + 2]!, t.pts[q + 3]!) < gap) return false;
+        for (let q = 0; q + 3 < t.pts.length; q += 2) if (!off(t.pts[q]!, t.pts[q + 1]!, t.pts[q + 2]!, t.pts[q + 3]!, gap) && segSegDist(ax, ay, bx, by, t.pts[q]!, t.pts[q + 1]!, t.pts[q + 2]!, t.pts[q + 3]!) < gap) return false;
       }
       for (const v of vias) if (numOf(v.netId) !== net && near(v.x, v.y) < rules.clearance + (width + v.pad) / 2 - 1e-3) return false;
       for (const c of held) if (c.net !== net && (c.l < 0 || c.l === l) && segSegDist(ax, ay, bx, by, c.ax, c.ay, c.bx, c.by) < rules.clearance + (width + c.w) / 2 - 1e-3) return false;

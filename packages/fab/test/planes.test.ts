@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel } from '@4k7/kernel';
-import type { BoardView, CopperLayer, EditOp } from '@4k7/schema';
+import { zoneBox, zoneContains, type BoardView, type CopperLayer, type EditOp } from '@4k7/schema';
 import { gerbers, panelBoard, readGerber, type FabShape, type Path } from '../src/index.ts';
 import { buckTransaction } from '../../kernel/test/fixtures.ts';
 
@@ -88,7 +88,7 @@ function copperOf(content: string, h: number): (x: number, y: number) => boolean
 
 const layerFile = (b: BoardView, layer: CopperLayer) => gerbers(b, 'x').find((f) => f.name === `x-${layer.replace('.', '_')}.gbr`)!.content;
 
-/** Where the layer's copper is worth a look: round every via and every pad on it, along each plane's outline, and a grid over the board. */
+/** Where the layer's copper is worth a look: round every via and every pad on it, along the box round each plane and beside every corner of its polygons, and a grid over the board. */
 function samples(b: BoardView, layer: CopperLayer): [number, number][] {
   const out: [number, number][] = [];
   const square = (x0: number, y0: number, x1: number, y1: number, step: number) => {
@@ -97,31 +97,32 @@ function samples(b: BoardView, layer: CopperLayer): [number, number][] {
   const near = 0.7;
   for (const v of b.vias) square(v.x - v.pad / 2 - near, v.y - v.pad / 2 - near, v.x + v.pad / 2 + near, v.y + v.pad / 2 + near, 0.071);
   for (const p of b.parts.flatMap((q) => q.pads)) if (p.drill || p.layers.includes(layer)) square(p.x - p.w / 2 - near, p.y - p.h / 2 - near, p.x + p.w / 2 + near, p.y + p.h / 2 + near, 0.071);
-  for (const z of b.zones.filter((q) => q.layer === layer && q.shape)) {
-    const [x0, y0, x1, y1] = z.shape!.outline;
+  for (const z of b.zones.filter((q) => q.layer === layer)) {
+    const [x0, y0, x1, y1] = zoneBox(z)!;
     square(x0 - near, y0 - near, x1 + near, y0 + near, 0.071);
     square(x0 - near, y1 - near, x1 + near, y1 + near, 0.071);
     square(x0 - near, y0 - near, x0 + near, y1 + near, 0.071);
     square(x1 - near, y0 - near, x1 + near, y1 + near, 0.071);
+    for (const p of z.polys) for (let i = 0; i + 1 < p.length; i += 2) out.push([p[i]! - 0.02, p[i + 1]! - 0.02], [p[i]! + 0.02, p[i + 1]! - 0.02], [p[i]! - 0.02, p[i + 1]! + 0.02], [p[i]! + 0.02, p[i + 1]! + 0.02]);
   }
   square(0.013, 0.017, b.outline.w, b.outline.h, 0.29);
   return out;
 }
 
 /**
- * The layer's Gerber against its parts, each written alone: copper exactly where one of its
- * planes (cut and spoked as it is on the board), a pad, a via or a track has it. A point a few µm
- * from an edge may differ (a cut kept to a plane's outline is written as a polygon round its
- * circle), so a difference counts where the points round it differ too.
+ * The layer's Gerber against what it is made from: copper exactly where one of its planes has it
+ * on the board (its polygons, filled even-odd: holes, and copper inside holes) or a pad, a via or
+ * a track (those written alone). A point on an edge may fall either way (the file's numbers are
+ * rounded), so a difference counts where the points round it differ too.
  */
 function mismatches(b: BoardView, layer: CopperLayer): string[] {
   const h = b.outline.h;
   const file = copperOf(layerFile(b, layer), h);
-  const alone = [
-    copperOf(layerFile({ ...b, zones: [] }, layer), h),
-    ...b.zones.filter((z) => z.layer === layer).map((z) => copperOf(layerFile({ ...b, zones: [z], parts: [], vias: [], tracks: [] }, layer), h)),
-  ];
-  const meant = (x: number, y: number) => alone.some((f) => f(x, y));
+  const rest = copperOf(layerFile({ ...b, zones: [] }, layer), h);
+  // (a plane's copper at a point: even-odd over its polygons, each asked only where its box holds the point)
+  const zones = b.zones.filter((z) => z.layer === layer).map((z) => z.polys.map((p) => ({ polys: [p], box: zoneBox({ polys: [p] })! })));
+  const inZone = (z: (typeof zones)[number], x: number, y: number) => z.filter((p) => x >= p.box[0] && x <= p.box[2] && y >= p.box[1] && y <= p.box[3] && zoneContains(p, x, y)).length % 2 === 1;
+  const meant = (x: number, y: number) => rest(x, y) || zones.some((z) => inZone(z, x, y));
   const out: string[] = [];
   for (const [x, y] of samples(b, layer)) {
     if (file(x, y) === meant(x, y)) continue;
@@ -158,17 +159,17 @@ function board(planes: EditOp[], board: EditOp[] = []): BoardView {
 
 /** The spokes of the net's plane on the layer (every copy's on a panel) that come through to its vias and pads in the file, of all of them. */
 function spokes(b: BoardView, layer: CopperLayer, net: string): [number, number] {
-  const adds = b.zones.filter((q) => q.layer === layer && b.netNames[q.netId] === net).flatMap((z) => z.shape!.adds);
+  const all = b.zones.filter((q) => q.layer === layer && b.netNames[q.netId] === net).flatMap((z) => z.spokes);
   const file = copperOf(layerFile(b, layer), b.outline.h);
-  const whole = adds.filter(({ pts: [x0, y0, x1, y1] }) => Array.from({ length: 21 }, (_, i) => i / 20).every((t) => file(x0! + (x1! - x0!) * t, y0! + (y1! - y0!) * t)));
-  return [whole.length, adds.length];
+  const whole = all.filter(({ pts: [x0, y0, x1, y1] }) => Array.from({ length: 21 }, (_, i) => i / 20).every((t) => file(x0! + (x1! - x0!) * t, y0! + (y1! - y0!) * t)));
+  return [whole.length, all.length];
 }
 
 /** The net's vias (every copy's on a panel) its plane joins solid on the layer in the file: copper all round each, 0.1 mm past its pad, of all of them in the plane. */
 function solidVias(b: BoardView, layer: CopperLayer, net: string): [number, number] {
   const zones = b.zones.filter((q) => q.layer === layer && b.netNames[q.netId] === net);
   const file = copperOf(layerFile(b, layer), b.outline.h);
-  const vias = b.vias.filter((v) => b.netNames[v.netId] === net && zones.some((z) => { const [x0, y0, x1, y1] = z.shape!.outline; return v.x > x0 && v.x < x1 && v.y > y0 && v.y < y1; }));
+  const vias = b.vias.filter((v) => b.netNames[v.netId] === net && zones.some((z) => { const [x0, y0, x1, y1] = zoneBox(z)!; return v.x > x0 && v.x < x1 && v.y > y0 && v.y < y1; }));
   const round = (v: (typeof vias)[number]) => Array.from({ length: 16 }, (_, i) => (i * Math.PI) / 8).every((a) => file(v.x + (v.pad / 2 + 0.1) * Math.cos(a), v.y + (v.pad / 2 + 0.1) * Math.sin(a)));
   return [vias.filter(round).length, vias.length];
 }
@@ -180,6 +181,7 @@ describe('planes sharing a layer, in the Gerber', () => {
   it('keeps the full plane joined to its vias and pads where an area plane lies in it (the area\'s clearances cut the spokes)', () => {
     const b = board([full, area]);
     const [whole, all] = spokes(b, 'In2.Cu', '+12V');
+    expect(all).toBeGreaterThan(0);
     expect(whole).toBe(all);
     const [solid, vias] = solidVias(b, 'In2.Cu', '+12V');
     expect(vias).toBeGreaterThan(1);
@@ -192,7 +194,7 @@ describe('planes sharing a layer, in the Gerber', () => {
   it('keeps an area plane listed before the full plane round it (the full plane was set again: it wiped the area out)', () => {
     const b = board([full, area, full]);
     expect(b.planes.map((p) => `${b.netNames[p.netId]}${p.area ? ' area' : ''}@${p.layer}`).filter((p) => p.endsWith('In2.Cu'))).toEqual(['+3V3 area@In2.Cu', '+12V@In2.Cu']);
-    const z = b.zones.find((q) => q.layer === 'In2.Cu' && b.netNames[q.netId] === '+3V3')!.shape!.outline;
+    const z = zoneBox(b.zones.find((q) => q.layer === 'In2.Cu' && b.netNames[q.netId] === '+3V3')!)!;
     const file = copperOf(layerFile(b, 'In2.Cu'), b.outline.h);
     const inArea = Array.from({ length: 81 }, (_, n) => [z[0] + ((z[2] - z[0]) * ((n % 9) + 0.5)) / 9, z[1] + ((z[3] - z[1]) * (Math.floor(n / 9) + 0.5)) / 9] as const);
     expect(inArea.filter(([x, y]) => file(x, y)).length).toBeGreaterThan(60);
@@ -216,7 +218,12 @@ describe('planes sharing a layer, in the Gerber', () => {
       ],
       [{ op: 'set_board', corner_radius_mm: 4 }],
     );
-    expect(b.zones.filter((z) => z.layer === 'F.Cu').every((z) => z.shape?.clip)).toBe(true);
+    // both pours follow the round corners, the edge clearance inside them
+    const [{ w, h }, r] = [b.outline, 4];
+    const corner = (x: number, y: number) => (x < r || x > w - r) && (y < r || y > h - r);
+    const inCorners = b.zones.filter((z) => z.layer === 'F.Cu').map((z) => z.polys.flatMap((p) => Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i]!, p[2 * i + 1]!] as const)).filter(([x, y]) => corner(x, y)));
+    expect(inCorners.map((pts) => pts.length > 0)).toEqual([true, true]);
+    for (const [x, y] of inCorners.flat()) expect(Math.hypot(x - (x < r ? r : w - r), y - (y < r ? r : h - r))).toBeLessThanOrEqual(r - b.rules.edgeClearance + 0.002);
     const [whole, all] = spokes(b, 'F.Cu', 'GND');
     expect(all).toBeGreaterThan(10);
     expect(whole).toBe(all);

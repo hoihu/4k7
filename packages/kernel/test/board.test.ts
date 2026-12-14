@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { boardSummary, cutoutDistance, type Track } from '@4k7/schema';
+import { boardSummary, cutoutDistance, zoneBox, zoneContains, zoneRects, type BoardPad, type Track, type Zone } from '@4k7/schema';
 import { draftToCard, registerUserParts, unregisterUserPart } from '@4k7/parts';
 import { Kernel } from '../src/index.ts';
 import { findBoard } from '../src/boards.ts';
@@ -155,13 +155,49 @@ function segPoint([ax, ay, bx, by]: number[], x: number, y: number): number {
   return Math.hypot(x - (ax! + t * dx), y - (ay! + t * dy));
 }
 
+/** How far a pour's copper stays from a point outside it: to the nearest edge of its polygons. */
+function pourToPoint(z: Pick<Zone, 'polys'>, x: number, y: number): number {
+  let d = Infinity;
+  for (const p of z.polys) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) d = Math.min(d, segPoint([p[j]!, p[j + 1]!, p[i]!, p[i + 1]!], x, y));
+  return d;
+}
+
+/** Whether a point lies on a pad's copper (a round pad as a circle, any other as its box). */
+const onPad = (p: BoardPad, x: number, y: number) => (p.shape === 'round' && p.w === p.h ? Math.hypot(x - p.x, y - p.y) <= p.w / 2 + 1e-6 : Math.abs(x - p.x) <= p.w / 2 + 1e-6 && Math.abs(y - p.y) <= p.h / 2 + 1e-6);
+
+/**
+ * How far a pour's copper stays from a rectangle (x0, y0, x1, y1): the least distance from its
+ * polygons' edges (walked in 0.02 mm steps), 0 where one reaches into it. A spoke starts at its
+ * pad's centre, so the pour's copper on its own pads (`own`) is the pad's, not counted.
+ */
+function pourToRect(z: Pick<Zone, 'polys'>, [x0, y0, x1, y1]: readonly number[], own: BoardPad[] = []): number {
+  let d = Infinity;
+  for (const p of z.polys) {
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      const [ax, ay, bx, by] = [p[j]!, p[j + 1]!, p[i]!, p[i + 1]!];
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.02));
+      for (let k = 0; k <= n; k++) {
+        const [x, y] = [ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n];
+        if (!own.some((q) => onPad(q, x, y))) d = Math.min(d, Math.hypot(Math.max(x0! - x, 0, x - x1!), Math.max(y0! - y, 0, y - y1!)));
+      }
+    }
+  }
+  return d;
+}
+
+/** Four points round a spot, `r` from it on the diagonals (between the spokes of a relief). */
+const diagonals = (x: number, y: number, r: number) => [45, 135, 225, 315].map((a) => [x + r * Math.cos((a * Math.PI) / 180), y + r * Math.sin((a * Math.PI) / 180)] as const);
+/** The pour's relief spokes that start at a spot (a pad's centre). */
+const spokesAt = (z: Pick<Zone, 'spokes'>, x: number, y: number) => z.spokes.filter((a) => Math.abs(a.pts[0]! - x) < 0.002 && Math.abs(a.pts[1]! - y) < 0.002);
+
 function brokenNets(b: ReturnType<Kernel['board']>): string[] {
   type Node = { net: string; layer: string; x0: number; y0: number; x1: number; y1: number; seg?: number[]; r?: number; zone?: boolean };
   const nodes: Node[] = [];
   for (const p of b.parts) for (const pad of p.pads) if (pad.netId) for (const layer of pad.drill ? b.layers : pad.layers) nodes.push({ net: pad.netId, layer, x0: pad.x - pad.w / 2, y0: pad.y - pad.h / 2, x1: pad.x + pad.w / 2, y1: pad.y + pad.h / 2 });
   for (const t of b.tracks) for (let i = 0; i + 3 < t.pts.length; i += 2) nodes.push({ net: t.netId, layer: t.layer, x0: 0, y0: 0, x1: 0, y1: 0, seg: t.pts.slice(i, i + 4), r: t.width / 2 });
   for (const v of b.vias) for (const layer of b.layers) nodes.push({ net: v.netId, layer, x0: v.x - v.pad / 2, y0: v.y - v.pad / 2, x1: v.x + v.pad / 2, y1: v.y + v.pad / 2 });
-  for (const z of b.zones) for (let i = 0; i + 3 < z.rects.length; i += 4) nodes.push({ net: z.netId, layer: z.layer, x0: z.rects[i]!, y0: z.rects[i + 1]!, x1: z.rects[i]! + z.rects[i + 2]!, y1: z.rects[i + 1]! + z.rects[i + 3]!, zone: true });
+  // (a pour as the 0.1 mm cells whose centre lies in its polygons)
+  for (const z of b.zones) for (let r = zoneRects(z), i = 0; i + 3 < r.length; i += 4) nodes.push({ net: z.netId, layer: z.layer, x0: r[i]!, y0: r[i + 1]!, x1: r[i]! + r[i + 2]!, y1: r[i + 1]! + r[i + 3]!, zone: true });
   const inRect = (n: Node, x: number, y: number) => x >= n.x0 - 1e-6 && x <= n.x1 + 1e-6 && y >= n.y0 - 1e-6 && y <= n.y1 + 1e-6;
   const ends = (n: Node) => (n.seg ? [[n.seg[0]!, n.seg[1]!], [n.seg[2]!, n.seg[3]!]] : [[(n.x0 + n.x1) / 2, (n.y0 + n.y1) / 2]]);
   const touch = (a: Node, c: Node) => {
@@ -866,9 +902,9 @@ describe('planes', () => {
     expect(area.area![0]).toBeLessThanOrEqual(u2.x);
     expect(area.area![2]).toBeCloseTo(u2.x + u2.w + 1.5, 3);
     const zone = (net: string) => b.zones.find((z) => b.netNames[z.netId] === net && z.layer === 'In2.Cu')!;
-    expect(zone('+3V3').shape!.outline).toEqual([Math.max(0.5, area.area![0]), area.area![1], area.area![2], area.area![3]]);
+    expect(zoneBox(zone('+3V3'))).toEqual([Math.max(0.5, area.area![0]), area.area![1], area.area![2], area.area![3]].map((v) => expect.closeTo(v, 3)));
     // the full plane goes round the area with the default gap (the clearance, at least 0.3 mm)
-    expect(zone('+12V').shape!.cuts).toContainEqual({ k: 'rect', x: expect.closeTo(area.area![0] - 0.3, 3), y: expect.closeTo(area.area![1] - 0.3, 3), w: expect.closeTo(area.area![2] - area.area![0] + 0.6, 3), h: expect.closeTo(area.area![3] - area.area![1] + 0.6, 3) });
+    expect(pourToRect(zone('+12V'), area.area!)).toBeCloseTo(0.3, 3);
     expect(b.tracks.filter((t) => t.layer === 'In2.Cu')).toEqual([]);
     expect(b.stats.unrouted).toBe(0);
     expect(b.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
@@ -889,10 +925,13 @@ describe('planes', () => {
         { op: 'set_plane', layer: 'In2.Cu', net: '+3V3', rect: { x_mm: 4, y_mm: 4, width_mm: 8, height_mm: 6 } },
       ],
     });
-    const zone = (b: ReturnType<Kernel['board']>, net: string) => b.zones.find((z) => b.netNames[z.netId] === net && z.layer === 'In2.Cu')!.shape!;
+    const zone = (b: ReturnType<Kernel['board']>, net: string) => b.zones.find((z) => b.netNames[z.netId] === net && z.layer === 'In2.Cu')!;
     const before = routed(k);
-    const cut = (b: ReturnType<Kernel['board']>) => zone(b, '+12V').cuts.find((c) => c.k === 'rect' && c.w > 8 && c.h > 6) as { x: number; w: number };
-    expect(cut(before)).toMatchObject({ x: 3.7, w: 8.6 });
+    // how far +12V stays from the area (4, 4 to 12, 10), and from the copper of other nets' vias
+    const gap = (b: ReturnType<Kernel['board']>) => pourToRect(zone(b, '+12V'), [4, 4, 12, 10], b.parts.flatMap((p) => p.pads).filter((p) => p.drill && b.netNames[p.netId!] === '+12V'));
+    const fromVias = (b: ReturnType<Kernel['board']>) => b.vias.filter((v) => b.netNames[v.netId] !== '+12V').map((v) => pourToPoint(zone(b, '+12V'), v.x, v.y) - v.pad / 2);
+    expect(gap(before)).toBeCloseTo(0.3, 3);
+    expect(Math.min(...fromVias(before))).toBeCloseTo(0.2, 2);
     const r = k.transact({
       summary: 'style',
       ops: [
@@ -904,17 +943,18 @@ describe('planes', () => {
     expect(r.status).toBe('ok');
     expect(k.board().routing).toBe('stale');
     const b = routed(k);
-    // the gap: the area plus 1 mm all round is cut from +12V
-    expect(cut(b)).toMatchObject({ x: 3, w: 10 });
+    // the gap: +12V stays 1 mm from the area all round
+    expect(gap(b)).toBeCloseTo(1, 3);
     // +12V pulled back 1.5 mm from the edge, and 0.5 mm clear of other nets' vias
-    expect(zone(b, '+12V').outline.slice(0, 2)).toEqual([1.5, 1.5]);
-    const foreign = b.vias.find((v) => b.netNames[v.netId] !== '+12V')!;
-    expect(zone(b, '+12V').cuts).toContainEqual({ k: 'circle', x: foreign.x, y: foreign.y, d: expect.closeTo(foreign.pad + 1, 3) });
-    // GND joined solid: no relief rings or spokes round its own vias
-    const gnd = b.zones.find((z) => z.layer === 'In1.Cu')!.shape!;
-    expect(gnd.adds).toEqual([]);
+    expect(zoneBox(zone(b, '+12V'))!.slice(0, 2)).toEqual([1.5, 1.5]);
+    expect(Math.min(...fromVias(b))).toBeCloseTo(0.5, 2);
+    // GND joined solid: no relief rings or spokes round its own vias and pads
+    const gnd = b.zones.find((z) => z.layer === 'In1.Cu')!;
+    expect(gnd.spokes).toEqual([]);
     const own = b.vias.find((v) => b.netNames[v.netId] === 'GND')!;
-    expect(gnd.cuts.some((c) => c.k === 'circle' && c.x === own.x && c.y === own.y)).toBe(false);
+    for (const [x, y] of diagonals(own.x, own.y, own.pad / 2 + 0.1)) expect(zoneContains(gnd, x, y)).toBe(true);
+    const pin = b.parts.flatMap((p) => p.pads).find((p) => p.drill && p.netId === gnd.netId)!;
+    for (const [x, y] of diagonals(pin.x, pin.y, Math.max(pin.w, pin.h) / 2 + 0.1)) expect(zoneContains(gnd, x, y)).toBe(true);
     expect(b.stats.unrouted).toBe(0);
     expect(b.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
     expect(brokenNets(b)).toEqual([]);
@@ -1076,37 +1116,12 @@ describe('vias', () => {
         expect(d, `vias ${i} and ${j}`).toBeGreaterThanOrEqual(b.rules.viaPad + b.rules.clearance - 1e-6);
       }
     }
-    const inZone = (z: (typeof b.zones)[number], x: number, y: number) => {
-      for (let i = 0; i < z.rects.length; i += 4) if (x >= z.rects[i]! && x <= z.rects[i]! + z.rects[i + 2]! && y >= z.rects[i + 1]! && y <= z.rects[i + 1]! + z.rects[i + 3]!) return true;
-      return false;
-    };
-    // the exact shape: inside the outline, out of every cut, or on an added spoke
-    const near = (ax: number, ay: number, bx: number, by: number, x: number, y: number) => {
-      const [dx, dy] = [bx - ax, by - ay];
-      const t = dx || dy ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
-      return Math.hypot(x - ax - t * dx, y - ay - t * dy);
-    };
-    const inShape = (z: (typeof b.zones)[number], x: number, y: number) => {
-      const s = z.shape!;
-      if (s.adds.some((a) => near(a.pts[0]!, a.pts[1]!, a.pts[2]!, a.pts[3]!, x, y) <= a.w / 2)) return true;
-      const [x0, y0, x1, y1] = s.outline;
-      if (x < x0 || y < y0 || x > x1 || y > y1) return false;
-      return !s.cuts.some((c) =>
-        c.k === 'circle' ? Math.hypot(x - c.x, y - c.y) < c.d / 2
-        : c.k === 'rect' ? x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h
-        : c.k === 'stroke' ? c.pts.some((_, i) => i % 2 === 0 && i + 3 < c.pts.length && near(c.pts[i]!, c.pts[i + 1]!, c.pts[i + 2]!, c.pts[i + 3]!, x, y) < c.w / 2)
-        : false);
-    };
-    const diagonals = (x: number, y: number, r: number) => [45, 135, 225, 315].map((a) => [x + r * Math.cos((a * Math.PI) / 180), y + r * Math.sin((a * Math.PI) / 180)] as const);
     let solid = 0;
     for (const z of b.zones) {
-      for (const v of b.vias.filter((x) => x.netId === z.netId && inZone(z, x.x, x.y))) {
-        // no relief ring, no spokes: copper all round, in the raster and the exact shape
-        for (const [x, y] of diagonals(v.x, v.y, v.pad / 2 + 0.1)) {
-          expect(inZone(z, x, y), `${z.layer} via ${v.x},${v.y}`).toBe(true);
-          expect(inShape(z, x, y), `${z.layer} via ${v.x},${v.y}`).toBe(true);
-        }
-        expect(z.shape!.adds.some((a) => Math.abs(a.pts[0]! - v.x) < 0.002 && Math.abs(a.pts[1]! - v.y) < 0.002)).toBe(false);
+      for (const v of b.vias.filter((x) => x.netId === z.netId && zoneContains(z, x.x, x.y))) {
+        // no relief ring, no spokes: copper all round
+        for (const [x, y] of diagonals(v.x, v.y, v.pad / 2 + 0.1)) expect(zoneContains(z, x, y), `${z.layer} via ${v.x},${v.y}`).toBe(true);
+        expect(spokesAt(z, v.x, v.y)).toEqual([]);
         solid++;
       }
     }
@@ -1114,37 +1129,20 @@ describe('vias', () => {
     // the GND pin of the THT connector still has its relief on the inner GND plane
     const gnd = b.zones.find((z) => z.layer === 'In1.Cu' && b.netNames[z.netId] === 'GND')!;
     const pin = b.parts.flatMap((p) => p.pads).find((p) => p.drill && p.netId === gnd.netId)!;
-    for (const [x, y] of diagonals(pin.x, pin.y, Math.max(pin.w, pin.h) / 2 + 0.1)) expect(inShape(gnd, x, y)).toBe(false);
-    expect(gnd.shape!.adds.filter((a) => Math.abs(a.pts[0]! - pin.x) < 0.002 && Math.abs(a.pts[1]! - pin.y) < 0.002).length).toBeGreaterThanOrEqual(2);
+    for (const [x, y] of diagonals(pin.x, pin.y, Math.max(pin.w, pin.h) / 2 + 0.1)) expect(zoneContains(gnd, x, y)).toBe(false);
+    expect(spokesAt(gnd, pin.x, pin.y).length).toBeGreaterThanOrEqual(2);
+    // (a spoke is copper of the pour: from the pad out into it)
+    for (const a of spokesAt(gnd, pin.x, pin.y)) expect(zoneContains(gnd, a.pts[2]!, a.pts[3]!)).toBe(true);
     expect(brokenNets(b)).toEqual([]);
     // thermal true leaves vias solid, false joins the pads solid too
     for (const thermal of [true, false]) {
       k.transact({ summary: 'style', ops: [{ op: 'set_plane_style', layer: 'In1.Cu', net: 'GND', thermal }] });
-      const z = routed(k).zones.find((z) => z.layer === 'In1.Cu')!.shape!;
-      expect(z.cuts.some((c) => c.k === 'circle' && b.vias.some((v) => v.netId === gnd.netId && c.x === v.x && c.y === v.y))).toBe(false);
-      expect(z.adds.some((a) => Math.abs(a.pts[0]! - pin.x) < 0.002 && Math.abs(a.pts[1]! - pin.y) < 0.002)).toBe(thermal);
+      const r = routed(k);
+      const z = r.zones.find((z) => z.layer === 'In1.Cu')!;
+      for (const v of r.vias.filter((v) => v.netId === gnd.netId)) for (const [x, y] of diagonals(v.x, v.y, v.pad / 2 + 0.1)) expect(zoneContains(z, x, y), `thermal ${thermal}: via ${v.x},${v.y}`).toBe(true);
+      expect(spokesAt(z, pin.x, pin.y).length > 0).toBe(thermal);
+      for (const [x, y] of diagonals(pin.x, pin.y, Math.max(pin.w, pin.h) / 2 + 0.1)) expect(zoneContains(z, x, y)).toBe(!thermal);
     }
-  });
-
-  it('joins own vias solid in planes kept from 0.7.0, which gave them reliefs, without routing again', () => {
-    const k = buck();
-    k.transact({ summary: 'planes', ops: [{ op: 'set_board', layers: 4 }] });
-    k.keepCopper(routed(k).newCopper!);
-    const d = k.draftDesign();
-    const copper = d.board!.copper!;
-    const zi = copper.zones.findIndex((z) => z.layer === 'In1.Cu' && z.shape);
-    const z = copper.zones[zi]!;
-    const v = copper.vias.find((x) => x.netId === z.netId && !x.group)!;
-    const other = z.shape!.cuts.length;
-    // the relief 0.7.0 cut round the via, as it was stored
-    const old = { ...z, shape: { ...z.shape!, cuts: [...z.shape!.cuts, { k: 'circle' as const, x: v.x, y: v.y, d: v.pad + 1 }], adds: [...z.shape!.adds, { pts: [v.x, v.y, v.x + 0.9, v.y], w: 0.3 }] } };
-    const m = new Kernel();
-    m.load({ ...d, board: { ...d.board!, copper: { ...copper, zones: copper.zones.map((q, i) => (i === zi ? old : q)) } } });
-    const b = m.board();
-    expect(b.routing).toBe('done');
-    const shape = b.zones.find((q) => q.layer === 'In1.Cu' && q.netId === z.netId)!.shape!;
-    expect(shape.cuts.length).toBe(other);
-    expect(shape.adds.some((a) => a.pts[0] === v.x && a.pts[1] === v.y)).toBe(false);
   });
 
   it('allows vias in pads only when asked, and the DRC reports them otherwise', async () => {
@@ -1222,8 +1220,8 @@ describe('vias placed on purpose (add_vias)', () => {
     expect(brokenNets(b)).toEqual([]);
     // the B.Cu GND pour takes them solid: no relief ring round them
     const pour = b.zones.find((z) => z.layer === 'B.Cu' && z.netId === ep.netId)!;
-    const ringAt = (x: number, y: number) => pour.shape!.cuts.some((c) => c.k === 'circle' && Math.hypot(c.x - x, c.y - y) < 1e-6);
-    expect(mine.some((v) => ringAt(v.x, v.y))).toBe(false);
+    for (const v of mine) for (const [x, y] of diagonals(v.x, v.y, v.pad / 2 + 0.1)) expect(zoneContains(pour, x, y), `via ${v.x},${v.y}`).toBe(true);
+    expect(mine.flatMap((v) => spokesAt(pour, v.x, v.y))).toEqual([]);
     // moved with the part
     ok(k, [{ op: 'place', ref: 'U1', x_mm: ep.x + 3, y_mm: ep.y + 2 }]);
     const moved = k.board();
@@ -1262,7 +1260,12 @@ describe('vias placed on purpose (add_vias)', () => {
     const top = b.planes.find((p) => p.layer === 'F.Cu')!;
     expect([...top.under!].sort()).toEqual(['C1', 'C3', 'U1']);
     const zone = b.zones.find((z) => z.layer === 'F.Cu')!;
-    expect(zone.shape!.outline).toEqual(top.area);
+    // the pour keeps to its area; a spoke starts at its pad's centre, so on a pad of the net that straddles the area's edge (J1.2) it lies on the pad
+    const [x0, y0, x1, y1] = top.area!;
+    const own = b.parts.flatMap((p) => p.pads).filter((p) => p.netId === zone.netId);
+    const outside = zone.polys.flatMap((p) => p.flatMap((x, i) => (i % 2 ? [] : [[x, p[i + 1]!]]))).filter(([x, y]) => (x! < x0 - 1e-6 || y! < y0 - 1e-6 || x! > x1 + 1e-6 || y! > y1 + 1e-6) && !own.some((q) => onPad(q, x!, y!)));
+    expect(outside).toEqual([]);
+    expect(zoneBox(zone)!.slice(0, 3)).toEqual([x0, y0, x1].map((v) => expect.closeTo(v, 3)));
     expect(top.area![2] - top.area![0]).toBeLessThan(b.outline.w);
     expect(b.zones.some((z) => z.layer === 'B.Cu')).toBe(true); // the automatic GND pour stays
     expect(brokenNets(b)).toEqual([]);
@@ -1316,9 +1319,9 @@ describe('a local pour inside another, stitched to an inner plane', () => {
     const b = routed(k);
     const top = (net: string) => b.zones.find((z) => z.layer === 'F.Cu' && b.netNames[z.netId] === net)!;
     const area = b.planes.find((p) => p.layer === 'F.Cu' && b.netNames[p.netId] === '+3V3')!.area!;
-    expect(top('+3V3').rects.length).toBeGreaterThan(20);
+    expect(zoneRects(top('+3V3')).length).toBeGreaterThan(20);
     // the GND pour goes round it (its gap: the default 0.3 mm), not the other way round
-    expect(top('GND').shape!.cuts.some((c) => c.k === 'rect' && Math.abs(c.x - (area[0] - 0.3)) < 1e-6 && Math.abs(c.y - (area[1] - 0.3)) < 1e-6)).toBe(true);
+    expect(pourToRect(top('GND'), area)).toBeCloseTo(0.3, 3);
     const stitched = b.vias.filter((v) => v.group === 'V1');
     expect(stitched.length).toBeGreaterThan(5);
     for (const v of stitched) {
@@ -2178,7 +2181,7 @@ describe('power pads down to their plane (several vias)', () => {
     expect(found[0]!.message).toContain('C9.2 (GND) reaches the In1.Cu plane through 1 via of its own; V1 asks for 4 (enough for 3 A)');
     // in a pour of its net on its own layer: the pour spreads the current
     const pad = vias[0]!;
-    expect(planeViaDrc({ ...b, vias: b.vias.filter((v) => !vias.slice(1).includes(v)), zones: [...b.zones, { netId: vias[0]!.netId, layer: 'F.Cu', rects: [pad.x - 3, pad.y - 3, 6, 6] }] })).toEqual([]);
+    expect(planeViaDrc({ ...b, vias: b.vias.filter((v) => !vias.slice(1).includes(v)), zones: [...b.zones, { netId: vias[0]!.netId, layer: 'F.Cu', polys: [[pad.x - 3, pad.y - 3, pad.x + 3, pad.y - 3, pad.x + 3, pad.y + 3, pad.x - 3, pad.y + 3]], spokes: [] }] })).toEqual([]);
   });
 });
 

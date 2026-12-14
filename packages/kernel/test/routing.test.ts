@@ -19,7 +19,9 @@ function part(refdes: string, pads: [number, number, string][], h = 1): BoardPar
 describe('routing to completion', () => {
   it('when the tidy passes get stuck, routes on the grid (top horizontal, bottom vertical) to the last connection', () => {
     // two columns of pads, the right one in reverse order: every connection crosses every other
-    const n = 12;
+    // (13 of them: 12 are routed by the tidy passes alone; which number shows it moves with any
+    // change to the router, as every pass depends on the one before)
+    const n = 13;
     const left = part('A', Array.from({ length: n }, (_, i) => [2, 2 + i, `N${i}`] as [number, number, string]), 0.6);
     const right = part('B', Array.from({ length: n }, (_, i) => [12, 2 + (n - 1 - i), `N${i}`] as [number, number, string]), 0.6);
     const last = new Map<number, { grid: boolean; open: number }>();

@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { boardPolygon, bodyOutline, cutoutPolygon, trackPieces, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
-  import { Dropped, SvgView, linePath as path, pastDrag, plainKey, points, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
+  import { boardPolygon, bodyOutline, cutoutPolygon, trackPieces, zonePath, type BoardView, type CopperLayer, type Rect } from '@4k7/schema';
+  import { Dropped, SvgView, linePath as path, pastDrag, plainKey, points, polyPath, type Pan } from '../canvas.svelte.ts';
   import { boardDimensions, dimPaths } from '../dimensions.ts';
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
   import { glowShape, trackShape } from '../trackShape.ts';
-  import { cellPitch, cellsLookExact } from '../pourCells.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
 
@@ -98,7 +97,7 @@
   });
   const offset = (ref: string) => (partDrag?.ref === ref ? partDrag : dropped.value?.ref === ref && stillAtOld(ref) ? dropped.value : null);
 
-  const view = new SvgView({ x: -2, y: -2, w: 40, h: 30 }, 2, 2000, viewMoved);
+  const view = new SvgView({ x: -2, y: -2, w: 40, h: 30 }, 2, 2000);
   let cw = $state(0);
   let ch = $state(0);
   /** One screen pixel in mm, so markers keep their size at any zoom. */
@@ -109,19 +108,6 @@
     `${p.locked ? `Locked here${p.by === 'agent' ? ' by the agent' : ''}` : p.by === 'agent' ? 'Placed by the agent' : 'Your placement'}${!p.locked && p.intent?.anchor ? `, kept relative to ${p.intent.anchor}` : ''}`;
   const centreOf = (ref: string) => board?.parts.find((x) => x.refdes === ref);
   let fittedFor = '';
-  /**
-   * Zooming or panning: pours are drawn from their cells instead of their exact (masked) shape
-   * until the view rests. A mask is drawn again on every frame, which WebKit (Safari) makes slow.
-   * Only while a cell is no wider than a screen pixel: zoomed in further, the cells' edges are steps.
-   */
-  let moving = $state(false);
-  let movingTimer: ReturnType<typeof setTimeout> | undefined;
-  function viewMoved() {
-    moving = true;
-    clearTimeout(movingTimer);
-    movingTimer = setTimeout(() => (moving = false), 150);
-  }
-
   /** The parts not placed yet (park): the box of their rows beside the board. See docs/design/layout.md §18. */
   const parkedBox = $derived.by(() => {
     const off = board?.parts.filter((p) => p.parked) ?? [];
@@ -346,10 +332,8 @@
   const order: CopperLayer[] = ['B.Cu', 'In2.Cu', 'In1.Cu', 'F.Cu'];
   const anyCopper = $derived(order.some((l) => show[l]));
   const tracksOn = (l: CopperLayer) => board?.tracks.filter((t) => t.layer === l) ?? [];
-  /** Each pour's cells as one path (thousands of them: built once per board, not on every frame). */
-  const zonePaths = $derived(new Map(board?.zones.map((z) => [z, zonePath(z.rects)])));
-  const pitch = $derived(cellPitch(board?.zones ?? []));
-  const cellsMoving = $derived(moving && cellsLookExact(pitch, px));
+  /** Each pour's copper as one path (thousands of points: built once per board, not on every frame). */
+  const zonePaths = $derived(new Map(board?.zones.map((z) => [z, zonePath(z)])));
   /**
    * The current heat map (show.current): power copper recoloured by its estimated heating against
    * the allowed rise, the rest dimmed (currentMap.ts; the kernel's current check, BoardView.current).
@@ -448,24 +432,7 @@
       {#if show[layer]}
         <g class="layer {LAYER_CLASS[layer]}" class:dim={layer !== 'F.Cu' && show['F.Cu']}>
           {#each board.zones.filter((z) => z.layer === layer) as z, zi (zi)}
-            {#if z.shape && !cellsMoving}
-              {@const id = `zm-${layer}-${zi}`}
-              {@const o = z.shape.outline}
-              <mask {id} maskUnits="userSpaceOnUse" x={o[0] - 1} y={o[1] - 1} width={o[2] - o[0] + 2} height={o[3] - o[1] + 2}>
-                {#if z.shape.clip}<path d={polyPath(z.shape.clip)} fill="white" />{:else}<rect x={o[0]} y={o[1]} width={o[2] - o[0]} height={o[3] - o[1]} fill="white" />{/if}
-                {#each z.shape.cuts as c, ci (ci)}
-                  {#if c.k === 'circle'}<circle cx={c.x} cy={c.y} r={c.d / 2} fill="black" />
-                  {:else if c.k === 'rect'}<rect x={c.x} y={c.y} width={c.w} height={c.h} fill="black" />
-                  {:else if c.k === 'poly'}<path d={polyPath(c.pts)} fill="black" />
-                  {:else}<path d={path(c.pts)} stroke="black" stroke-width={c.w} fill="none" stroke-linecap="round" stroke-linejoin="round" />{/if}
-                {/each}
-                <!-- relief spokes: square-ended at their points, or round as planes kept from 0.7.0 or earlier drew them -->
-                {#each z.shape.adds as a, ai (ai)}<path d={path(a.pts)} stroke="white" stroke-width={a.w} fill="none" stroke-linecap={a.square ? 'butt' : 'round'} />{/each}
-              </mask>
-              <rect class="zone" x={o[0]} y={o[1]} width={o[2] - o[0]} height={o[3] - o[1]} mask="url(#{id})" />
-            {:else}
-              <path class="zone" d={zonePaths.get(z)} />
-            {/if}
+            <path class="zone" d={zonePaths.get(z)} fill-rule="evenodd" />
           {/each}
           {#each tracksOn(layer) as t, i (i)}
             <!-- a square end (Track.caps) as its own square-ended piece, as the Gerbers draw it -->

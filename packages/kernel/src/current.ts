@@ -5,7 +5,7 @@
  * the net's copper graph). A power net without max_current is unknown, never fine. See
  * docs/design/layout.md §14.
  */
-import { COPPER_ORDER, insidePolygon, IR_BUDGET, padPins, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor } from '@4k7/schema';
+import { COPPER_ORDER, insidePolygon, IR_BUDGET, padPins, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor, zoneContains, zoneRects } from '@4k7/schema';
 import type { BoardPad, BoardPart, BoardRules, BoardView, CopperLayer, CurrentBasis, CurrentJoint, CurrentStatus, CurrentTrack, CurrentView, CurrentVias, Design, Diagnostic, DropPiece, IrDrop, EditOp, NetLoad, QueryOp, Track } from '@4k7/schema';
 import { cardOf, isGroundNet, isPowerNet } from './doc.ts';
 import { offPads } from './drc.ts';
@@ -50,7 +50,7 @@ function segRectDist(ax: number, ay: number, bx: number, by: number, x: number, 
   return Math.min(segSegDist(ax, ay, bx, by, x, y, x + w, y), segSegDist(ax, ay, bx, by, x + w, y, x + w, y + h), segSegDist(ax, ay, bx, by, x + w, y + h, x, y + h), segSegDist(ax, ay, bx, by, x, y + h, x, y));
 }
 
-/** The rectangles of a zone in 2 mm buckets, and which island (connected piece) each belongs to. */
+/** The rectangles of a pour on the grid (zoneRects) in 2 mm buckets, and which island (connected piece) each belongs to. */
 function zoneIndex(rects: number[]) {
   const B = 2;
   const n = rects.length / 4;
@@ -545,11 +545,7 @@ function polygonCurrent(b: BoardView, t: Track, index: number, pads: BoardPad[],
 function inOwnPour(t: Track, zones: BoardView['zones']): boolean {
   const z = zones.filter((x) => x.layer === t.layer);
   if (!z.length) return false;
-  const inside = (x: number, y: number) =>
-    z.some((zz) => {
-      for (let i = 0; i + 3 < zz.rects.length; i += 4) if (x >= zz.rects[i]! && x <= zz.rects[i]! + zz.rects[i + 2]! && y >= zz.rects[i + 1]! && y <= zz.rects[i + 1]! + zz.rects[i + 3]!) return true;
-      return false;
-    });
+  const inside = (x: number, y: number) => z.some((zz) => zoneContains(zz, x, y));
   for (const [ax, ay, bx, by] of segmentsOf(t.pts)) {
     const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
     for (let i = 0; i <= n; i++) if (!inside(ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n)) return false;
@@ -652,7 +648,7 @@ function netCopper(b: BoardView, netId: string) {
   const zoneParts: { layer: CopperLayer; zone: BoardView['zones'][number]; index: ReturnType<typeof zoneIndex>; items: number[] }[] = [];
   for (const z of b.zones) {
     if (z.netId !== netId || !layers.includes(z.layer)) continue;
-    const index = zoneIndex(z.rects);
+    const index = zoneIndex(zoneRects(z));
     const its: number[] = [];
     for (let k = 0; k < index.count; k++) its.push(add({ layer: z.layer, box: [0, 0, 0, 0], kind: 'zone', ref: zoneParts.length }));
     zoneParts.push({ layer: z.layer, zone: z, index, items: its });
@@ -860,7 +856,7 @@ interface Joint {
 /**
  * The relief joints of a net (DRC.SPOKE_CURRENT): each pad or via whose contacts with the net's
  * pours are thermal reliefs (not a plane joined solid, a pad with vias in it, or any via:
- * those join solid, docs/design/layout.md §14), with the spokes that connect (the zone's added copper
+ * those join solid, docs/design/layout.md §14), with the spokes that connect (the pour's spokes
  * starting at its centre) and their capacity. Only a joint whose spokes are the only way from the
  * element to those pours is kept: where other copper joins them too (a drop's stub to its grouped
  * vias, a track into the pour), the joint is not the bottleneck. `cut` as for a via group: both
@@ -889,9 +885,9 @@ function netJoints(b: BoardView, cu: NetCopper, isSource: (part: BoardPart, pad:
       const c = contacts[ci]!;
       const o = mine.has(c.a) ? c.b : c.a;
       const z = zoneParts[items[o]!.ref]!.zone;
-      if (!z.shape || solidPlane(z)) return;
-      const adds = z.shape.adds.filter((a) => Math.abs(a.pts[0]! - el.x) < 0.002 && Math.abs(a.pts[1]! - el.y) < 0.002);
-      reliefs.push({ contact: ci, zone: o, layer: z.layer, spokes: adds.length, width: Math.min(...adds.map((a) => a.w)) });
+      if (solidPlane(z)) return;
+      const its = z.spokes.filter((a) => Math.abs(a.pts[0]! - el.x) < 0.002 && Math.abs(a.pts[1]! - el.y) < 0.002);
+      reliefs.push({ contact: ci, zone: o, layer: z.layer, spokes: its.length, width: Math.min(...its.map((a) => a.w)) });
     });
     const spokes = reliefs.reduce((s, r) => s + r.spokes, 0);
     // (no spokes at all: cut off, DRC.THERMAL_SPOKES says so)
@@ -1169,7 +1165,7 @@ function spokeDirs(b: BoardView, j: CurrentJoint): [number, number][] {
   const out: [number, number][] = [];
   for (const z of b.zones) {
     if (z.netId !== j.netId || !j.layers.includes(z.layer)) continue;
-    for (const a of z.shape?.adds ?? []) {
+    for (const a of z.spokes) {
       if (Math.abs(a.pts[0]! - j.at.x) > 0.006 || Math.abs(a.pts[1]! - j.at.y) > 0.006) continue;
       const d: [number, number] = [Math.sign(Math.round((a.pts[2]! - a.pts[0]!) * 1000)), Math.sign(Math.round((a.pts[3]! - a.pts[1]!) * 1000))];
       if (!out.some((o) => o[0] === d[0] && o[1] === d[1])) out.push(d);

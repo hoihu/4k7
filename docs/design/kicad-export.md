@@ -92,8 +92,9 @@ does, and the `Design` for what the view does not carry.
 KiCad fills it when the board is opened and refilled (the README says to press B). KiCad's fill is not
 4k7's: thermal reliefs, islands and the gap round an area plane come out a little differently. What 4k7
 checked on its own fill (spoke currents, a floating pour, a split under a line) is therefore not checked
-for KiCad's. Writing 4k7's fill as KiCad's filled polygons would need the fill as polygons with holes, which
-the kernel does not have (it has an outline, cuts and added strokes); it can follow if users ask.
+for KiCad's. Writing 4k7's fill as KiCad's filled polygons needs the fill as polygons with holes. The
+kernel has that since 2026-12-14 (`Zone.polys`, layout.md §20; before, an outline, cuts and added strokes);
+the export does not write it yet, and it can follow if users ask.
 
 **Not on the board file:** the panel, the fab notes, the ledger, the waivers, the spec.
 

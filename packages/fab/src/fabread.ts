@@ -1302,8 +1302,8 @@ function summarize(files: FabFileRead[], notes: string[]): FabSummary {
   if (files.length && !files.some((f) => f.layer.kind === 'drill')) notes.push('no drill file');
   if (board?.fromOutline) {
     const [x0, y0, x1, y1] = [board.x, board.y, board.x + board.w, board.y + board.h];
-    // only what a layer draws dark: a clear (LPC) object takes away (a pour's edge clearance is drawn
-    // clear along the outline and reaches past it), so it never puts anything past the edge
+    // only what a layer draws dark: a clear (LPC) object takes away (a pour's edge clearance drawn
+    // clear along the outline reaches past it), so it never puts anything past the edge
     const edges = ['left', 'bottom', 'right', 'top'] as const;
     for (const f of files) {
       if (f.layer.kind === 'outline') continue;

@@ -67,15 +67,18 @@ describe('DRC.HOLE_COPPER: a hole\'s wall to other copper', () => {
     const k = buck();
     ok(k, { ...TIGHT, layers: 4 }, { op: 'set_fab_profile', preset: 'jlcpcb/4l-1oz' }, { op: 'set_copper_mode', mode: 'drawn', keep: false }, { op: 'draw_via', net: 'FB', at: [6, 2.5] });
     const b = k.board();
-    // the pours keep the distance (routepours.ts): nothing to find
+    // the pours keep the distance (pours.ts): nothing to find
     expect(holeDiags(b)).toEqual([]);
     expect(await fileFindings(b)).toEqual([]);
-    // the In2.Cu plane's cut round the via made too small: its copper 0.12 mm from the 0.3 mm hole (clear of the via's 0.5 mm pad)
+    // the In2.Cu plane's hole round the via made too small: its copper 0.12 mm from the 0.3 mm hole (clear of the via's 0.45 mm pad)
     const z = b.zones.find((z) => z.layer === 'In2.Cu')!;
     const plane = b.netNames[z.netId];
-    const at = (c: (typeof z.shape & {})['cuts'][number]) => c.k === 'circle' && Math.hypot(c.x - 6, c.y - 2.5) < 1e-6;
-    expect(z.shape!.cuts.some(at)).toBe(true);
-    const shrunk: BoardView = { ...b, zones: b.zones.map((q) => (q !== z ? q : { ...q, shape: { ...q.shape!, cuts: q.shape!.cuts.map((c) => (at(c) ? { ...c, d: 2 * (0.15 + 0.12) } : c)) } })) };
+    const from = (p: number[]) => Array.from({ length: p.length / 2 }, (_, i) => Math.hypot(p[2 * i]! - 6, p[2 * i + 1]! - 2.5));
+    // (its hole there: a ring 0.15 + 0.2 mm round the via, and the filler's 4 µm)
+    const at = (p: number[]) => from(p).every((d) => d > 0.35 && d < 0.356);
+    expect(z.polys.filter(at)).toHaveLength(1);
+    const ring = (r: number) => Array.from({ length: 96 }, (_, i) => [6 + (r / Math.cos(Math.PI / 96)) * Math.cos((i * Math.PI) / 48), 2.5 + (r / Math.cos(Math.PI / 96)) * Math.sin((i * Math.PI) / 48)]).flat();
+    const shrunk: BoardView = { ...b, zones: b.zones.map((q) => (q !== z ? q : { ...q, polys: q.polys.map((p) => (at(p) ? ring(0.15 + 0.12) : p)) })) };
     const [x, ...rest] = holeCopperDrc(shrunk);
     expect(rest).toEqual([]);
     expect(x!.message).toMatch(new RegExp(`^via v1 \\(FB\\) at 6, 2\\.5: its 0\\.3 mm hole is 0\\.12 mm from the \\${plane} plane on In2\\.Cu; JLCPCB needs 0\\.2 mm`));

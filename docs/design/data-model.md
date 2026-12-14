@@ -10,8 +10,9 @@
   graphics and board geometry are views derived from it plus the constraint ledger. Since 2026-10-13 a
   schematic sheet the agent has arranged keeps its drawing in the design (`Design.drawing`), kept in
   step with the netlist by the kernel ([schematic-drawing](schematic-drawing.md) §2a); the board keeps
-  its placement and routed copper as a cache (`BoardSettings.placement`, `copper`) and the copper the
-  agent drew or locked (`drawn`, `laid`, `locked`).
+  its placement and routed copper as a cache (`BoardSettings.placement`, `copper`: tracks and vias; the
+  pours are made from them whenever the board is built and are not stored, [layout](layout.md) §20)
+  and the copper the agent drew or locked (`drawn`, `laid`, `locked`).
 - **Ids from a counter.** Every entity has an id `<prefix>_<n>` from the design's counter
   (`Design.seq`, base 36; `nextId` in `packages/kernel/src/doc.ts`), so the same ops give the same ids.
   Reference designators (`U1`) are attributes, so re-annotation never breaks the ledger or waivers.

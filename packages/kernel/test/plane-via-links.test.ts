@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardPad, BoardPart, BoardRules, CopperLayer, Track, Via } from '@4k7/schema';
+import { zoneContains, type BoardPad, type BoardPart, type BoardRules, type CopperLayer, type Track, type Via } from '@4k7/schema';
 import { route, type RouteInput } from '../src/router.ts';
 import { resolveBoard } from '../src/boards.ts';
 import { twoBoards } from './fixtures.ts';
@@ -108,10 +108,7 @@ describe('route: no tracks between vias that land on their net\'s plane (#385)',
     expect(r.failed).toEqual([]);
     // the B.Cu pour still fills, inside the ring too (round C1's drop via)
     const pour = r.zones.find((z) => z.netId === 'GND' && z.layer === 'B.Cu')!;
-    const inPour = (x: number, y: number) => [...Array(pour.rects.length / 4).keys()].some((q) => {
-      const [rx, ry, rw, rh] = pour.rects.slice(q * 4, q * 4 + 4) as [number, number, number, number];
-      return x >= rx && y >= ry && x <= rx + rw && y <= ry + rh;
-    });
+    const inPour = (x: number, y: number) => zoneContains(pour, x, y);
     expect(inPour(12, 9)).toBe(true);
     expect(inPour(22, 18)).toBe(true);
   });
