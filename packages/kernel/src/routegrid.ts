@@ -290,16 +290,14 @@ export interface PassArgs {
   order: Conn[];
   deadline: number;
   planeOnly: Conn[];
-  early: Set<Conn>;
   /** Cost of entering each state (layer × grid point), grown where open connections wanted to go. */
   history: Float32Array;
   style: Style;
   /** Copper kept from the routing before (see RouteInput.keep), there from the start. */
   kept: KeptCopper | null;
-  progress?: ((tracks: Track[], vias: Via[], done: number) => void) | undefined;
 }
 
-export function passGrid({ input, pads, owner, order, deadline, planeOnly, early, history, style, kept, progress }: PassArgs) {
+export function passGrid({ input, pads, owner, order, deadline, planeOnly, history, style, kept }: PassArgs) {
   const { rules, layers } = input;
   const W = Math.ceil(input.outline.w / G) + 1;
   const H = Math.ceil(input.outline.h / G) + 1;
@@ -380,6 +378,10 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (dist(i * G, j * G) < reach) mark(k, l, j * W + i, net);
     }
   };
+  /** The grid point nearest (x, y), on the board. */
+  const cellAt = (x: number, y: number) => Math.min(H - 1, Math.max(0, Math.round(y / G))) * W + Math.min(W - 1, Math.max(0, Math.round(x / G)));
+  /** The layers (indices) a pad has copper on: a drilled one on all. */
+  const layersOf = (p: BoardPad) => (p.drill ? layers.map((_, l) => l) : p.layers.map((l) => layerIdx.get(l)!).filter((l) => l !== undefined));
   const padDist = (p: BoardPad) =>
     p.shape === 'round'
       ? (x: number, y: number) => roundPadDist(p, x, y)
@@ -552,14 +554,10 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     const i1 = Math.min(W - 1, Math.ceil((p.x + p.w / 2) / G));
     const j0 = Math.max(0, Math.floor((p.y - p.h / 2) / G));
     const j1 = Math.min(H - 1, Math.ceil((p.y + p.h / 2) / G));
-    const onLayers = p.drill ? layers.map((_, l) => l) : p.layers.map((l) => layerIdx.get(l)!).filter((l) => l !== undefined);
+    const onLayers = layersOf(p);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (d(i * G, j * G) <= 0) for (const l of onLayers) cells.push(l * N + j * W + i);
-    if (!cells.length) {
-      // tiny pad: the nearest grid point
-      const i = Math.min(W - 1, Math.max(0, Math.round(p.x / G)));
-      const j = Math.min(H - 1, Math.max(0, Math.round(p.y / G)));
-      for (const l of onLayers) cells.push(l * N + j * W + i);
-    }
+    // tiny pad: the nearest grid point
+    if (!cells.length) for (const l of onLayers) cells.push(l * N + cellAt(p.x, p.y));
     return cells;
   });
 
@@ -659,7 +657,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     pads.forEach((p, idx) => {
       if (!p.netId) return;
       const d = padDist(p);
-      const onLayers = p.drill ? layers.map((_, l) => l) : p.layers.map((l) => layerIdx.get(l)!).filter((l) => l !== undefined);
+      const onLayers = layersOf(p);
       for (let j = Math.max(0, Math.floor((p.y - p.h / 2 - r) / G)); j <= Math.min(H - 1, Math.ceil((p.y + p.h / 2 + r) / G)); j++) {
         for (let i = Math.max(0, Math.floor((p.x - p.w / 2 - r) / G)); i <= Math.min(W - 1, Math.ceil((p.x + p.w / 2 + r) / G)); i++) {
           const dist = d(i * G, j * G);
@@ -694,7 +692,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
         const mid = vertical ? (a.y + c.y) / 2 : (a.x + c.x) / 2;
         // the gap: between the two pads, as long as the pads are
         const [x0, x1, y0, y1] = vertical ? [a.x - a.w / 2, a.x + a.w / 2, a.y + a.h / 2, c.y - c.h / 2] : [a.x + a.w / 2, c.x - c.w / 2, a.y - a.h / 2, a.y + a.h / 2];
-        const onLayers = a.drill ? layers.map((_, l) => l) : a.layers.map((l) => layerIdx.get(l)!).filter((l) => l !== undefined);
+        const onLayers = layersOf(a);
         gaps.push({ vertical, mid, x0, x1, y0, y1, layers: onLayers });
         for (let j = Math.max(0, Math.ceil(y0 / G)); j <= Math.min(H - 1, Math.floor(y1 / G)); j++) {
           for (let i = Math.max(0, Math.ceil(x0 / G)); i <= Math.min(W - 1, Math.floor(x1 / G)); i++) {
@@ -822,7 +820,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
   for (const v of input.vias?.fixed ?? []) {
     vias.push(v);
     const net = numOf(v.netId);
-    const c = Math.min(W - 1, Math.max(0, Math.round(v.x / G))) + Math.min(H - 1, Math.max(0, Math.round(v.y / G))) * W;
+    const c = cellAt(v.x, v.y);
     pads.forEach((p, idx) => {
       if (padNet[idx] !== net || padDist(p)(v.x, v.y) > 1e-6) return;
       for (let l = 0; l < L; l++) groupCells.get(find(idx))!.push(l * N + c);
@@ -835,7 +833,7 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     if (idx < 0) continue;
     const cells = groupCells.get(find(idx))!;
     for (const v of r.vias) {
-      const c = Math.min(W - 1, Math.max(0, Math.round(v.x / G))) + Math.min(H - 1, Math.max(0, Math.round(v.y / G))) * W;
+      const c = cellAt(v.x, v.y);
       for (let l = 0; l < L; l++) cells.push(l * N + c);
       const t = (input.vias?.stubs ?? []).find((t) => t.netId === pads[idx]!.netId && t.pts[2] === v.x && t.pts[3] === v.y);
       const l = t && layerIdx.get(t.layer);
@@ -863,12 +861,12 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, early
     for (const i of pc.vias) {
       const v = kept!.vias[i]!;
       vias.push(v);
-      const c = Math.min(W - 1, Math.max(0, Math.round(v.x / G))) + Math.min(H - 1, Math.max(0, Math.round(v.y / G))) * W;
+      const c = cellAt(v.x, v.y);
       for (let l = 0; l < L; l++) cells.push(l * N + c);
     }
   }
 
-  return { input, pads, order, deadline, planeOnly, early, history, style, kept, progress, rules, layers, W, H, N, L, layerIdx, netNum, numOf, padNet, widths, trackClass, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, stampSeg, viaAt, viaNear, VIA_SPACING, stampVia, copperCells, addVia, cornerR, shaped, inside, fixedMap, keptTracks, keptVias, padCells, escapes, ownCopper, ownInset, toCentre, escapeOf, touch, offMiddle, gaps, splitCost, laneNet, laneCost, laneCoarse, pays, clips, offCentre, find, groupCells, union, tracks, vias, failed, solidPads };
+  return { input, pads, deadline, history, style, rules, layers, W, H, N, L, layerIdx, netNum, numOf, padNet, widths, trackClass, searching, stitching, maps, CW, CH, CN, crow, ccol, coarseOf, padDist, stampSeg, viaAt, viaNear, VIA_SPACING, stampVia, copperCells, addVia, cornerR, shaped, inside, fixedMap, keptTracks, keptVias, padCells, escapes, ownCopper, ownInset, toCentre, escapeOf, touch, offMiddle, gaps, splitCost, laneNet, laneCost, laneCoarse, pays, clips, offCentre, find, groupCells, union, tracks, vias, failed, solidPads };
 }
 
 export type PassGrid = ReturnType<typeof passGrid>;

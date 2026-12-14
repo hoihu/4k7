@@ -312,7 +312,9 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     const missing = (x: { laid: LaidStatus[] }) => x.laid.filter((t) => !t.laid).length;
     // (and then, fewer of their straight lines bent round kept copper, see laidWants)
     const bent = (x: { laidWants: Set<string> }) => x.laidWants.size;
-    const improved = !best || r.failed.length < best.failed.length || (r.failed.length === best.failed.length && (missing(r) < missing(best) || (missing(r) === missing(best) && (bent(r) < bent(best) || (bent(r) === bent(best) && pourOpen(r) < pourOpen(best))))));
+    // (and last, fewer open connections of the pours' nets)
+    const score = (x: typeof r) => [x.failed.length, missing(x), bent(x), pourOpen(x)];
+    const improved = !best || lower(score(r), score(best));
     if (improved) {
       best = r;
       if (r.failed.length) input.onBest?.(result(r, ran));
@@ -328,21 +330,28 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
       stale = 0;
       continue;
     }
-    if (keeping && missing(r) && !r.timedOut) {
-      // a connection the agent laid that found no way round the kept copper: the kept nets in its
-      // way are routed again round it, once; failing that, the board is routed from scratch
+    /*
+     * The kept nets in the way are routed again, once; after that, or when none is named, the whole
+     * board, as if nothing had been routed before (what the kept passes taught about congestion was
+     * learnt round copper that is gone now). Returns whether it is the whole board.
+     */
+    const letGoOrAfresh = () => {
+      stale = 0;
       if (inWay.size && rounds < KEEP_ROUNDS) {
         for (const n of inWay) letGo.add(n);
         rounds++;
-        stale = 0;
-        continue;
+        return false;
       }
       keeping = false;
-      stale = 0;
       phaseBest = null;
       history.fill(0);
       order = firstOrder;
       early = new Set();
+      return true;
+    };
+    // a connection the agent laid that found no way round the kept copper
+    if (keeping && missing(r) && !r.timedOut) {
+      letGoOrAfresh();
       continue;
     }
     if (!r.failed.length || r.timedOut) break;
@@ -354,22 +363,9 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     if (gained) phaseBest = r.failed.length;
     stale = improved || gained ? 0 : stale + 1;
     let afresh = false;
-    if (keeping) {
-      // the kept nets in the way of an open connection are routed again with it
-      if (inWay.size && rounds < KEEP_ROUNDS) {
-        for (const n of inWay) letGo.add(n);
-        rounds++;
-        stale = 0;
-      } else {
-        // route the whole board, as if nothing had been routed before (what the kept passes
-        // taught about congestion was learnt round copper that is gone now)
-        keeping = false;
-        stale = 0;
-        phaseBest = null;
-        history.fill(0);
-        afresh = true;
-      }
-    } else if (style === FREE && (stale >= FREE_STALE || now() - t0 > FREE_SHARE * (deadline - t0)) && input.layers.length > 1) {
+    // (the kept nets in the way of an open connection are routed again with it)
+    if (keeping) afresh = letGoOrAfresh();
+    else if (style === FREE && (stale >= FREE_STALE || now() - t0 > FREE_SHARE * (deadline - t0)) && input.layers.length > 1) {
       // the tidy way is stuck: route on the grid, from a clean slate (what the free passes taught
       // about congestion does not hold for tracks that run another way)
       style = GRID;
@@ -378,11 +374,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     } else if (stale >= STALE_PASSES) break;
     // another pass only if one fits in the budget
     if (now() + (now() - t0) / (pass + 1) > deadline) break;
-    if (afresh) {
-      order = firstOrder;
-      early = new Set();
-      continue;
-    }
+    if (afresh) continue;
     // failures first, the rest in the order they had (the history costs, not a shuffled order,
     // make the room: a new order every pass undoes what the costs taught)
     const failed = new Set(r.failed);
@@ -458,6 +450,12 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     }
     return open;
   }
+}
+
+/** Whether list a is lower than list b: the first number that differs decides. */
+function lower(a: number[], b: number[]): boolean {
+  const q = a.findIndex((v, i) => v !== b[i]);
+  return q >= 0 && a[q]! < b[q]!;
 }
 
 /** Two sets of kept copper as one (the pad lists stay; track and via indices shift). */
@@ -570,7 +568,7 @@ function routeOnce(
   /** The connections the agent laid (RouteInput.laid), laid first. */
   laidAsked: NonNullable<RouteInput['laid']> = [],
 ) {
-  const grid = passGrid({ input, pads, owner, order, deadline, planeOnly, early, history, style, kept, progress });
+  const grid = passGrid({ input, pads, owner, order, deadline, planeOnly, history, style, kept });
   const finder = passSearch(grid);
   const lay = passTracks(grid, finder);
   const pouring = passPours(grid);
@@ -582,6 +580,52 @@ function routeOnce(
   const { reachMain, reserveDrops, dropOnto } = dropper;
   let epoch = 0;
   let timedOut = false;
+  /** The box round cells (grid points): what a search's estimate aims at (the whole goal group, not one pad of it). */
+  const boxOf = (cells: number[]) => {
+    const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const st of cells) {
+      const i = st % N;
+      const x = i % W;
+      const y = (i - x) / W;
+      if (x < box.x0) box.x0 = x;
+      if (x > box.x1) box.x1 = x;
+      if (y < box.y0) box.y0 = y;
+      if (y > box.y1) box.y1 = y;
+    }
+    return box;
+  };
+  /** An escape stub is reserved at the signal width: a wider track (class k) may run along it only where it keeps its clearance at that width. */
+  const escapeClear = (net: number, k: number) => (st: number) => {
+    const idx = escapeOf.get(st);
+    const w = widths[classAt(net, k, st)]!;
+    if (idx === undefined || w <= rules.track) return true;
+    const e = escapes[idx]!;
+    const p = pads[idx]!;
+    return clearOf(net, e.l, w, [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]]);
+  };
+  /** Where among `cells` a way may end: where the track fits, on its pad's centre line; failing that where it fits; failing that deepest inside the pad. */
+  const endsOn = (net: number, k: number, cells: number[]) => {
+    const free = freeNeck(net, k);
+    const fits = (st: number) => free(Math.floor(st / N), st % N);
+    const centred = (st: number) => fits(st) && !offCentre(net, classAt(net, k, st), st);
+    const deepest = new Set(deepestCells(cells));
+    return cells.some(centred) ? centred : cells.some(fits) ? fits : (st: number) => deepest.has(st);
+  };
+  /**
+   * A way from `starts` to the goal cells (marked in goal[] with `stamp`): within the corridor of
+   * the coarse way first, then a wider one; failing that, anywhere (a connection that hard is
+   * likely impossible: check that first). No coarse way: no way at all. (A search does not start
+   * once the time is up.) `steady`: a connection the agent laid (see search).
+   */
+  const findWay = (net: number, k: number, starts: number[], goals: number[], stamp: number, accept?: (st: number) => boolean, steady?: { style: Style; oneLayer: boolean }) => {
+    const way = corridor(net, k, starts, goals, stamp);
+    if (!way) return null;
+    const isGoal = (st: number) => goal[st] === stamp;
+    const target = boxOf(goals);
+    let path: number[] | null = null;
+    for (const r of [CORRIDOR, 3 * CORRIDOR]) path ??= search(net, k, starts, isGoal, target, accept, widen(way, r), false, Infinity, steady);
+    return path ?? search(net, k, starts, isGoal, target, accept, 0, true, Infinity, steady);
+  };
   /*
    * The connections the agent laid (RouteInput.laid), before anything else, each the same way in
    * every pass (no history costs, the free style), held to its layer where one is given:
@@ -989,14 +1033,7 @@ function routeOnce(
         free = freeNeck(net, k);
       };
       zone([a]);
-      const escapeOk = (st: number) => {
-        const idx = escapeOf.get(st);
-        const w = widths[classAt(net, k, st)]!;
-        if (idx === undefined || w <= rules.track) return true;
-        const e = escapes[idx]!;
-        const p = pads[idx]!;
-        return clearOf(net, e.l, w, [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]]);
-      };
+      const escapeOk = escapeClear(net, k);
       let cur: number | null = null;
       if (t.layer) {
         const l = layerIdx.get(t.layer);
@@ -1098,10 +1135,7 @@ function routeOnce(
           const joins = [...laidOn].filter(([st, x]) => x.w >= w - 1e-6 && find(x.pad) === root && onCur(st) && free(Math.floor(st / N), st % N)).map(([st]) => st);
           if (!onPad.length && !joins.length) return noWayOut(b, pb);
           // (as for a routed connection: on the pad's centre line where the track fits there)
-          const fits = (st: number) => free(Math.floor(st / N), st % N);
-          const centred = (st: number) => fits(st) && !offCentre(net, classAt(net, k, st), st);
-          const deepest = new Set(deepestCells(onPad));
-          const padOk = onPad.some(centred) ? centred : onPad.some(fits) ? fits : (st: number) => deepest.has(st);
+          const padOk = endsOn(net, k, onPad);
           const joined = new Set(joins);
           accept = (st: number) => joined.has(st) || padOk(st);
           goals = [...onPad, ...joins];
@@ -1129,21 +1163,7 @@ function routeOnce(
         const line = s0 >= 0 ? straight(s0, c1) : null;
         if (line && !line.blocked && isGoal(line.cells.at(-1)!) && (!accept || accept(line.cells.at(-1)!))) path = line.cells;
         else if (line?.blocked) for (const n of keptOn(line.l, line.from, line.to)) laidWants.add(n);
-        if (!path) {
-          let [gx0, gy0, gx1, gy1] = [Infinity, Infinity, -Infinity, -Infinity];
-          for (const st of goals) {
-            const x = (st % N) % W;
-            const y = Math.floor((st % N) / W);
-            [gx0, gy0, gx1, gy1] = [Math.min(gx0, x), Math.min(gy0, y), Math.max(gx1, x), Math.max(gy1, y)];
-          }
-          const target = { x0: gx0, y0: gy0, x1: gx1, y1: gy1 };
-          const steady = { style: FREE, oneLayer: cur !== null };
-          const way = corridor(net, k, starts, goals, stamp);
-          if (way) {
-            for (const r of [CORRIDOR, 3 * CORRIDOR]) if (!path) path = search(net, k, starts, isGoal, target, accept, widen(way, r), false, Infinity, steady);
-            path ??= search(net, k, starts, isGoal, target, accept, 0, true, Infinity, steady);
-          }
-        }
+        path ??= findWay(net, k, starts, goals, stamp, accept, { style: FREE, oneLayer: cur !== null });
         if (!path) {
           const [fx, fy] = fromAt;
           const block = wayBlocked(k, starts, goals, cur !== null, fx, fy, stop.x, stop.y, cur ?? Math.floor(starts[0]! / N));
@@ -1249,59 +1269,14 @@ function routeOnce(
       failed.push(c);
       return;
     }
-    /** The neck zone for width class k round this connection's ends (necksFor). */
-    function necks(k: number) {
-      necksFor(k, c.a, c.b);
-    }
+    /** A way at width class k, from pad b's copper to pad a's, with the neck zone round both ends (necksFor). */
     function attempt(k: number): number[] | null {
-      necks(k);
-      // an escape stub is reserved at the signal width: a wider track may run along it only where
-      // it keeps its clearance at that width
-      const escapeOk = (st: number) => {
-        const idx = escapeOf.get(st);
-        const w = widths[classAt(net, k, st)]!;
-        if (idx === undefined || w <= rules.track) return true;
-        const e = escapes[idx]!;
-        const p = pads[idx]!;
-        return clearOf(net, e.l, w, [[p.x, p.y, e.p1.x, e.p1.y], [e.p1.x, e.p1.y, e.ex, e.ey]]);
-      };
-      epoch++;
-      const goalStamp = epoch;
+      necksFor(k, c.a, c.b);
+      const escapeOk = escapeClear(net, k);
+      const stamp = ++epoch;
       const goalCells = groupCells.get(find(c.a))!.filter(escapeOk);
-      for (const st of goalCells) goal[st] = goalStamp;
-      // end where the track fits, on its pad's centre line; failing that where it fits; failing
-      // that deepest inside the pad
-      const fits = (st: number) => freeNeck(net, k)(Math.floor(st / N), st % N);
-      const centred = (st: number) => fits(st) && !offCentre(net, classAt(net, k, st), st);
-      const deepest = new Set(deepestCells(goalCells));
-      const accept = goalCells.some(centred) ? centred : goalCells.some(fits) ? fits : (st: number) => deepest.has(st);
-      // (the estimate: the box round the whole goal group, not just pad a)
-      let [gx0, gy0, gx1, gy1] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const st of goalCells) {
-        const i = st % N;
-        const x = i % W;
-        const y = (i - x) / W;
-        if (x < gx0) gx0 = x;
-        if (x > gx1) gx1 = x;
-        if (y < gy0) gy0 = y;
-        if (y > gy1) gy1 = y;
-      }
-      const starts = groupCells.get(find(c.b))!.filter(escapeOk);
-      const isGoal = (st: number) => goal[st] === goalStamp;
-      const target = { x0: gx0, y0: gy0, x1: gx1, y1: gy1 };
-      // within the corridor of the coarse way first, then a wider one; failing that, anywhere (a
-      // connection that hard is likely impossible: check that first). No coarse way: no way at all.
-      // (No new attempt once the time is up.)
-      const way = corridor(net, k, starts, goalCells, goalStamp);
-      let path: number[] | null = null;
-      if (way) {
-        for (const r of [CORRIDOR, 3 * CORRIDOR]) {
-          if (path || now() > deadline) break;
-          path = search(net, k, starts, isGoal, target, accept, widen(way, r));
-        }
-        if (!path && now() <= deadline) path = search(net, k, starts, isGoal, target, accept, 0, true);
-      }
-      return path;
+      for (const st of goalCells) goal[st] = stamp;
+      return findWay(net, k, groupCells.get(find(c.b))!.filter(escapeOk), goalCells, stamp, endsOn(net, k, goalCells));
     }
     // (a route may also start on copper laid earlier for this net: then it starts right there)
     const copper = commit(c.netId, net, k, path, padAt(find(c.b), path[0]!), padAt(find(c.a), path.at(-1)!), false, undefined, c.thin ? widths[chosen] : undefined);
@@ -1557,14 +1532,7 @@ function routeOnce(
     epoch++;
     const gs = epoch;
     for (const st of goals) goal[st] = gs;
-    let [gx0, gy0, gx1, gy1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const st of goals) {
-      const i = st % N;
-      gx0 = Math.min(gx0, i % W);
-      gx1 = Math.max(gx1, i % W);
-      gy0 = Math.min(gy0, Math.floor(i / W));
-      gy1 = Math.max(gy1, Math.floor(i / W));
-    }
+    const { x0: gx0, y0: gy0, x1: gx1, y1: gy1 } = boxOf(goals);
     const h = (st: number) => {
       const i = st % N;
       const dx = Math.max(gx0 - (i % W), 0, (i % W) - gx1);
