@@ -2,8 +2,8 @@
  * One pass of the router, from a path to copper (router.ts): the zigzag of grid cells straightened
  * into long pieces at 45°, ends aligned to their pads, the track laid and stamped.
  */
-import { type BoardPad, type Track, type Via } from '@4k7/schema';
-import { jogLength } from './drc.ts';
+import { type BoardPad, type Track, type TrackCap, type Via } from '@4k7/schema';
+import { jogLength, neckEnds } from './drc.ts';
 import { r3, reversePts, segDist, segmentsOf, segSegDist, squareSteps } from './geom.ts';
 import { cutPts, entryBend, G, NECK_MIN, type PassGrid, sgn, simplify } from './routegrid.ts';
 import { type PassSearch } from './routesearch.ts';
@@ -322,13 +322,15 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       const wide = own !== undefined && own > width + 1e-9 && line.width === width && pts.length >= 4 ? widened(net, line.l, pts, width, own, into(false), into(true)) : null;
       laid.push(...(wide ?? [{ l: line.l, pts, width: line.width }]));
     });
+    // no wider than an end pad where it goes in: a neck at the pad's width from its edge (issues #497, #498)
+    const necked = neckEnds<{ l: number; pts: number[]; width: number; caps?: [TrackCap, TrackCap] }>(laid, startPad >= 0 ? pads[startPad]! : undefined, endPad >= 0 ? pads[endPad]! : undefined, pads, (pc) => layers[pc.l]!);
     // the copper as it finally lies (aligned ends moved it): the cells later routes may join
     const onCopper = new Set<number>();
     const mine: Track[] = [];
-    for (const line of laid) {
+    for (const line of necked) {
       const pts = simplify(line.pts);
       if (pts.length < 4) continue;
-      const t: Track = { netId, layer: layers[line.l]!, width: line.width, pts: pts.map(r3) };
+      const t: Track = { netId, layer: layers[line.l]!, width: line.width, pts: pts.map(r3), ...(line.caps ? { caps: line.caps } : {}) };
       // where a wide piece meets a neck on its layer, its end is cut square, as draw_track does
       // (no round bubble round the neck; see docs/design/layout.md)
       squareSteps(mine, t);
