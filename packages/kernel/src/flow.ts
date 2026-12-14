@@ -17,6 +17,9 @@ import { isTwoPin, pinSide, symbolFor } from '@4k7/parts';
 import { cardOf, isGroundNet, isPowerNet, natCmp, type NetPin } from './doc.ts';
 import { deco, decoWidth, emptyScene, grid, isNegativeRail, makeSymbol, rotateSymbol, satWidth, supplyDir, supplyStubs, tw, type Scene } from './scene.ts';
 
+/** A pin that marks a regulator: a switch node, a sensed output, a feedback input. */
+const REGULATOR_PIN = /^(SW\d*|LX\d*|VOS|VOUT\d*|V?FB\d*)$/i;
+
 /** Wire between a tap on a column and its net label, so the label never sits on a part. */
 const TAP_STUB = 200;
 
@@ -72,13 +75,17 @@ const other = (d: Design, c: Component, net: string) => {
 export function planFlow(ctx: Ctx, anchor: Component, available: Component[]): FlowPlan | null {
   const { d } = ctx;
   const card = cardOf(d, anchor.part)!;
-  if (card.category !== 'ic' || card.symbolLayout || card.units?.length) return null; // regulators, not MCUs
+  // regulators, not MCUs: a part with its own pin layout only when it reads as a regulator (an
+  // imported one has its pins sided by role), and then the sides are its layout's
+  if (card.category !== 'ic' || card.units?.length || (card.symbolLayout && !card.pins.some((p) => REGULATOR_PIN.test(p.name.trim())))) return null;
   if (Object.values(d.ledger).some((k) => k.kind === 'arrangement' && k.a === anchor.id && k.value === 'compact')) return null;
+  const laidOut = card.symbolLayout ? new Map(symbolFor(card, false).pins.map((p) => [p.number, p.side])) : null;
+  const sideOf = (p: PartCard['pins'][number]) => (laidOut ? laidOut.get(p.number) : pinSide(p));
 
   const netOf = (num: string) => anchor.pins[num];
   const ground = card.pins.find((p) => netOf(p.number) && isGroundNet(d.nets[netOf(p.number)!]!));
-  const input = card.pins.find((p) => p.type === 'pwr_in' && netOf(p.number) && !isGroundNet(d.nets[netOf(p.number)!]!) && pinSide(p) === 'left');
-  const output = card.pins.find((p) => p.type === 'pwr_out' && netOf(p.number) && pinSide(p) === 'right');
+  const input = card.pins.find((p) => p.type === 'pwr_in' && netOf(p.number) && !isGroundNet(d.nets[netOf(p.number)!]!) && sideOf(p) === 'left');
+  const output = card.pins.find((p) => p.type === 'pwr_out' && netOf(p.number) && sideOf(p) === 'right');
   if (!ground || !input || !output) return null;
   const gnd = netOf(ground.number)!;
   const inNet = netOf(input.number)!;
@@ -215,16 +222,28 @@ export function flowCell(ctx: Ctx, plan: FlowPlan): Scene {
 
   /* ----- IC pins that are not part of the flow ----- */
   const colPins = new Set(plan.pinCols.map((c) => c.pin));
+  // pins next to the input on its net (a second supply input, an enable tied to it) join it by a
+  // bar beside the IC, as a datasheet draws them, rather than each with its own supply symbol
+  const lefts = ic.pins.filter((p) => p.side === 'left').sort((a, b) => a.y - b.y);
+  const tied = new Set<string>();
+  for (const step of [-1, 1]) {
+    for (let i = lefts.indexOf(inP) + step; lefts[i] && plan.comp.pins[lefts[i]!.number] === plan.inNet && !plan.comp.noConnect.includes(lefts[i]!.number); i += step) tied.add(lefts[i]!.number);
+  }
+  if (tied.size) {
+    const ys = [inP.y, ...lefts.filter((p) => tied.has(p.number)).map((p) => p.y)];
+    for (const p of lefts) if (tied.has(p.number)) scene.wires.push({ netId: plan.inNet, pts: [p.x, p.y, inP.x - 100, p.y] });
+    scene.wires.push({ netId: plan.inNet, pts: [inP.x - 100, Math.min(...ys), inP.x - 100, Math.max(...ys)] });
+  }
   let gapR = 200;
   let gapL = 200;
   const rises = new Map<string, number>();
   const stubs = supplyStubs(ic.pins, (num) => {
     const id = plan.comp.pins[num];
-    const skip = num === plan.inPin || num === plan.outPin || colPins.has(num) || plan.comp.noConnect.includes(num);
+    const skip = num === plan.inPin || num === plan.outPin || colPins.has(num) || tied.has(num) || plan.comp.noConnect.includes(num);
     return id && !skip ? supplyDir(d.nets[id]!) : null;
   }, rises);
   for (const p of ic.pins) {
-    if (p.number === plan.inPin || p.number === plan.outPin || colPins.has(p.number)) continue;
+    if (p.number === plan.inPin || p.number === plan.outPin || colPins.has(p.number) || tied.has(p.number)) continue;
     if (plan.comp.noConnect.includes(p.number)) {
       scene.noConnects.push({ x: p.x, y: p.y });
       continue;
