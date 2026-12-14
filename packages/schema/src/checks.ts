@@ -158,6 +158,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'SCH.DETOUR': {},
   'SCH.GND_DOWN': {},
   'SCH.JOG': {},
+  'SCH.OFF_GRID': {},
   'SCH.ORTHOGONAL': {},
   'SCH.RAIL_SIDE': {},
   'SCH.RAIL_UP': {},

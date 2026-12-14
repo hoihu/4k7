@@ -94,15 +94,25 @@ export function wireOp(d: Design, op: Extract<EditOp, { op: 'wire' }>): OpResult
   if (!pair) reject({ code: 'INVALID_OP', message: `${la} and ${lb} are on different pages. A wire stays on its page: put a label at each (label), or move one part onto the other's page first (place_symbol).` });
   const { a, b } = pair!;
   const page = sd.pages[pageAt(sd.pages, a.pin)]!;
-  const via = (op.via ?? []).map((v) => ({ x: Math.round((page.x + v.x) / 50) * 50, y: Math.round((page.y + v.y) / 50) * 50 }));
   const views = sd.symbols.map((s) => symbolOf(d, s)!);
+  const own = views.flatMap((s) => s.pins.filter((p) => d.components[s.componentId]?.pins[p.number] === na));
+  // corners go on the 100-mil grid, like symbols' pin ends (docs/design/schematic-drawing.md §2a); one on a
+  // pin or wire of the net stays there, and one in line with an end pin off the grid keeps to that pin's line
+  const snap = (v: number, ends: number[]) => (ends.includes(v) ? v : Math.round(v / GRID) * GRID);
+  const asked = (op.via ?? []).map((v) => ({ x: page.x + v.x, y: page.y + v.y }));
+  const via = asked.map((v) =>
+    own.some((p) => p.x === v.x && p.y === v.y) || sd.wires.some((w) => w.netId === na && onWire(v.x, v.y, w.pts))
+      ? v
+      : { x: snap(v.x, [a.pin.x, b.pin.x]), y: snap(v.y, [a.pin.y, b.pin.y]) },
+  );
+  const at = (v: { x: number; y: number }) => `(${v.x - page.x}, ${v.y - page.y})`;
+  const snapped = asked.flatMap((v, i) => (v.x !== via[i]!.x || v.y !== via[i]!.y ? [`${at(v)} put on the grid at ${at(via[i]!)}`] : []));
   // the wire runs from what is drawn at the one pin to what is drawn at the other (a T onto a wire there)
   const fromWires = joinedWires(sd.wires, na, a.pin.x, a.pin.y);
   const toWires = joinedWires(sd.wires, na, b.pin.x, b.pin.y);
   if (fromWires.some((i) => toWires.includes(i))) {
     return { op: 'wire', effect: `${pinLabel(a.h)} and ${pinLabel(b.h)} are already joined by wires of ${d.nets[na]!.name}; nothing drawn`, ids: [A.sheet] };
   }
-  const own = views.flatMap((s) => s.pins.filter((p) => d.components[s.componentId]?.pins[p.number] === na));
   const pts = routeWire({
     from: [{ x: a.pin.x, y: a.pin.y }],
     fromWires: fromWires.map((i) => sd.wires[i]!.pts),
@@ -128,7 +138,7 @@ export function wireOp(d: Design, op: Extract<EditOp, { op: 'wire' }>): OpResult
   const dropped = before - sd.labels.length;
   return {
     op: 'wire',
-    effect: `wire ${pinLabel(a.h)} → ${pinLabel(b.h)} (${d.nets[na]!.name}), ${corners ? `${corners} corner${corners === 1 ? '' : 's'}` : 'straight'}${dropped ? `; ${dropped} label${dropped === 1 ? '' : 's'} at its ends taken away` : ''}`,
+    effect: `wire ${pinLabel(a.h)} → ${pinLabel(b.h)} (${d.nets[na]!.name}), ${corners ? `${corners} corner${corners === 1 ? '' : 's'}` : 'straight'}${dropped ? `; ${dropped} label${dropped === 1 ? '' : 's'} at its ends taken away` : ''}${snapped.length ? `; corner ${snapped.join(', ')}` : ''}`,
     ids: [A.sheet],
   };
 }
