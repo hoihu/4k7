@@ -275,6 +275,38 @@ pours last). What changed:
   island than to the kept fill (up to 1 mm, a tie kept) is cut with it (`deadIslandCuts`), so the cut's
   edge lies inside the other copper's clearance. Planes kept from 0.7.0 or earlier have their row cuts
   read back and cut again when the board is built (`regrowDeadCuts`), without routing again.
+- **A pour's minimum width** (2026-12-14). The exact shape is the outline less the cuts, so it kept
+  copper the grid never filled, wherever two clearances came close: a finger 0.18 mm wide between
+  the clearances of two pads of a row, open to the pour at one end; a strip between the clearances
+  of two parallel tracks; the point where two clearances meet at 45°. None of it joins anything, it
+  was in the drawing and in the Gerbers, and the fab's sliver rule (fab-rules.md) took out only what
+  was narrower than the fab's narrowest track, as rows of pixels. Now a pour is left no narrower
+  than `POUR_MIN_WIDTH`, 0.25 mm (KiCad's default; the fab's narrowest track where that is more),
+  with or without a fab profile (`trimPours`, pourwidth.ts, when the board is built: no routing
+  again, `Zone.rects` and the stored copper untouched). With A the shape's copper and Aw the copper
+  a 0.25 mm disc covers (A opened by the disc, in polygons: clipper2), A less Aw goes, as polygon
+  cuts, except:
+  - a neck: a narrow piece that joins two wider pieces holding cells of the fill, or one such piece
+    and copper of the net that reaches no wider copper itself (a via, a pad, a track's end, a
+    spoke), and that the fill runs through (a cell's centre in it, or the step from a cell to the
+    next across it). The router joined the net through it, so it stays, however narrow; where it is
+    narrower than the fab makes, `DRC.POUR_SLIVER` then drops and names it;
+  - a piece under 0.01 mm² that hangs on copper that stays (the pour's square corners stay square;
+    the point of a 45° corner is larger and goes).
+
+  What then holds no cell of the fill, a speck by itself, goes too. Where a finger met the pour the
+  disc leaves an arc bulging into the gap; the copper between that arc and its chord is cut as well,
+  so the edge runs straight across the finger's mouth from one clearance to the other.
+  The grid is what the router joined the net by, so the cuts are checked against it: cells the grid
+  joins that lay in one piece of copper before (the pour's with its net's pads, spokes, vias and
+  tracks) must still lie in one. Where they would not (a cell beside a pad's corner lies in the
+  square corner of the pad's cut, and the fill steps over it), necks are kept whether or not the
+  fill runs through them, then every narrow piece the fill runs through or that joins two wider
+  ones, and a pour for which even that fails is left as it was. A pour without a fill on the grid
+  is not trimmed. The trimmed cuts are kept by what they were made from, so a board built again
+  with the pour unchanged does not work them out again (about 0.4 s per pour on a 67 × 70 mm
+  board, against 23 s to route it). Not yet: a width per plane (`set_plane_style`); the cut round a
+  rectangular pad has square corners, further from the pad's corner than the clearance.
 - **A local pour before the plane** (2026-12-11). A pad of a net with an inner plane and a local
   pour on its own outer layer (`set_plane under`/`rect`, holding other pads of the net) joins that
   pour with a short track on its layer, within `MAX_STUB` (3 mm), instead of a via of its own down

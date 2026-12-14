@@ -49,7 +49,10 @@ All fab diagnostics are errors, so `propose` is refused while one is open, excep
 two pads of one footprint, which is a warning: the footprint decides that, not the layout. The same goes for
 `DRC.FAB_MASK_WEB` (warning inside a footprint, error between parts), and `DRC.POUR_SLIVER`, an info.
 
-**Pour slivers** (`pourSlivers`, `dropSlivers`, fabdrc.ts; issue #465). A pour's exact shape (its outline less the cuts plus
+**Pour slivers** (`pourSlivers`, `dropSlivers`, fabdrc.ts; issue #465). A pour is first left no narrower than its own
+minimum width, 0.25 mm or the fab's `track` where that is more, on every board (layout.md §5.1, a pour's minimum
+width): dead-end strips and fingers go there, without a finding. What this rule still finds is a neck the router
+joined the net through, kept by that step, that is narrower than the fab's `track`. A pour's exact shape (its outline less the cuts plus
 the spokes, as the Gerber writes it) can keep copper the router's 0.1 mm grid never filled: a strip between a local
 pour's edge and another net's clearance, or between the cuts of two tracks 0.7 mm apart. The check rasterises the shape
 and opens it with a disc of the fab's `track` width: copper no such disc covers is a sliver. `layoutBoard` drops the slivers

@@ -97,17 +97,21 @@ describe('strips of pour beside a relief (issue #496)', () => {
     return n * 0.01; // mm of copper along the strip over the pad (1 mm)
   };
 
-  it('a 0.11 mm strip stays with JLCPCB (0.1 mm track); with a 0.15 mm fab the strip, 0.09 mm at its 0.15 mm clearance, is left out (DRC.POUR_SLIVER, #476, #484)', () => {
+  it('a 0.11 mm strip round the relief is left out, with JLCPCB (0.1 mm track) as with a 0.15 mm fab: narrower than a pour is left, and nothing joins through it', () => {
     const jlc = reliefBoard(1.03);
     ok(jlc, { op: 'set_fab_profile', preset: 'jlcpcb/2l-1oz' }, { op: 'set_board', clearance_mm: 0.127, track_mm: 0.127 });
     const b = jlc.board();
-    expect(strip(b)).toBeGreaterThan(0.99);
+    const kept = { ...b, zones: b.zones.map((z) => (z.shape ? { ...z, shape: { ...z.shape, cuts: z.shape.cuts.filter((c) => c.k !== 'poly') } } : z)) };
+    expect(strip(kept)).toBeGreaterThan(0.99); // (as it was before pours had a minimum width)
+    expect(strip(b)).toBe(0);
     expect(b.diagnostics.filter((d) => d.code === 'DRC.POUR_SLIVER')).toEqual([]);
     expect(fabClearance(b)).toEqual([]);
     const ec = reliefBoard(1.03);
     ok(ec, { op: 'set_fab_profile', preset: 'eurocircuits/6C' }, { op: 'set_board', clearance_mm: 0.15, track_mm: 0.15 });
     const e = ec.board();
-    expect(e.diagnostics.filter((d) => d.code === 'DRC.POUR_SLIVER')).toHaveLength(1);
+    expect(e.diagnostics.filter((d) => d.code === 'DRC.POUR_SLIVER')).toEqual([]);
     expect(strip(e)).toBe(0);
+    // the pad still joins the pour through its spokes
+    expect(e.diagnostics.filter((d) => d.code.startsWith('FAB.') && d.severity === 'error')).toEqual([]);
   });
 });
