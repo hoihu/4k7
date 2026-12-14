@@ -4,7 +4,7 @@
  * size. Placement checks need no routing; copper checks (tracks, vias) run with the route.
  */
 import { buttCorners, fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN, trackPieces } from '@4k7/schema';
-import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, ZoneShape } from '@4k7/schema';
+import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, Zone, ZoneShape } from '@4k7/schema';
 import { copperName, padGap, padShape, shapeGap, type Shape } from './drc.ts';
 import { natCmp } from './doc.ts';
 import { idOf, r3, segDist, segSegDist } from './geom.ts';
@@ -305,12 +305,20 @@ export function fabCopperDrc(b: BoardView, ids?: Map<Via, string>): Diagnostic[]
   }
   out.push(...spacing(b, true, ids));
   out.push(...filledVias(b));
-  out.push(...pourSlivers(b));
   return out;
 }
 
 /** The most pixels a pour's raster for the sliver check has: a bigger pour gets coarser pixels. */
 const SLIVER_PIXELS = 8e6;
+
+/** A sliver of a pour: its area, rough width and middle, and its pixels as runs (row j, columns i0 to i1, flat). */
+interface Sliver {
+  area: number;
+  wide: number;
+  x: number;
+  y: number;
+  runs: number[];
+}
 
 /**
  * Pieces of a pour or plane (its exact shape, as the Gerber writes it) narrower than the fab etches
@@ -319,13 +327,12 @@ const SLIVER_PIXELS = 8e6;
  * width fits round is a sliver. Pixels are an eighth of the width (coarser on a pour of more than
  * SLIVER_PIXELS), and a pixel's worth is allowed either side, so a piece is flagged when it is
  * narrower than the minimum less two pixels; pieces smaller than the width squared or shorter than
- * three widths (a sharp corner rounded off) are not. See docs/design/fab-rules.md.
+ * three widths (a sharp corner rounded off) are not. Per zone with any: the pixel `p` (pixel i, j has
+ * its centre at x0 + (i − ½)·p, y0 + (j − ½)·p of its outline) and the slivers. See docs/design/fab-rules.md.
  */
-function pourSlivers(b: BoardView): Diagnostic[] {
-  const fab = b.fab!;
-  const min = fab.limits.track;
-  const out: Diagnostic[] = [];
-  for (const z of b.zones) {
+export function pourSlivers(zones: Zone[], min: number): Map<Zone, { p: number; slivers: Sliver[] }> {
+  const out = new Map<Zone, { p: number; slivers: Sliver[] }>();
+  for (const z of zones) {
     const sh = z.shape;
     if (!sh || !(min > 0)) continue;
     const [x0, y0, x1, y1] = sh.outline;
@@ -443,8 +450,7 @@ function pourSlivers(b: BoardView): Diagnostic[] {
     const reach = 5 * (R / p + 1);
     const thin = edge;
     for (let k = 0; k < N; k++) thin[k] = thin[k] && fit[k]! > reach ? 1 : 0;
-    let n = 0;
-    let worst: { area: number; wide: number; x: number; y: number } | undefined;
+    const slivers: Sliver[] = [];
     const stack: number[] = [];
     for (let s = 0; s < N; s++) {
       if (!thin[s]) continue;
@@ -452,11 +458,13 @@ function pourSlivers(b: BoardView): Diagnostic[] {
       stack.push(s);
       let count = 0;
       let [bi0, bi1, bj0, bj1] = [W, 0, H, 0];
+      const px: number[] = [];
       while (stack.length) {
         const k = stack.pop()!;
         const i = k % W;
         const j = (k - i) / W;
         count++;
+        px.push(k);
         if (i < bi0) bi0 = i;
         if (i > bi1) bi1 = i;
         if (j < bj0) bj0 = j;
@@ -465,20 +473,55 @@ function pourSlivers(b: BoardView): Diagnostic[] {
       }
       const area = count * p * p;
       if (area < min * min || Math.max(bi1 - bi0 + 1, bj1 - bj0 + 1) * p < 3 * min) continue;
-      n++;
-      if (!worst || area > worst.area) worst = { area, wide: area / Math.hypot(bi1 - bi0 + 1, bj1 - bj0 + 1) / p, x: x0 + ((bi0 + bi1) / 2 - 0.5) * p, y: Y((bj0 + bj1) / 2) };
+      px.sort((u, w) => u - w);
+      const runs: number[] = [];
+      for (const k of px) {
+        const [j, i] = [Math.floor(k / W), k % W];
+        if (runs.length && runs[runs.length - 3] === j && runs[runs.length - 1] === i - 1) runs[runs.length - 1] = i;
+        else runs.push(j, i, i);
+      }
+      slivers.push({ area, wide: Math.max(p, area / Math.hypot(bi1 - bi0 + 1, bj1 - bj0 + 1) / p), x: x0 + ((bi0 + bi1) / 2 - 0.5) * p, y: Y((bj0 + bj1) / 2), runs });
     }
-    if (!worst) continue;
+    if (slivers.length) out.set(z, { p, slivers });
+  }
+  return out;
+}
+
+/**
+ * Drops the slivers (pourSlivers) from every pour and plane of a board with a fab profile, so they
+ * never reach the Gerbers: each run of a sliver's pixels becomes a rectangle cut, a pixel wider all
+ * round so no copper of it is left at the pixels' edges. Replaces the zones in `b` (they may be the
+ * stored copper's) and says per pour what was dropped (DRC.POUR_SLIVER, info). See docs/design/fab-rules.md.
+ */
+export function dropSlivers(b: BoardView): Diagnostic[] {
+  const min = b.fab?.limits.track;
+  if (!min) return [];
+  const found = pourSlivers(b.zones, min);
+  const out: Diagnostic[] = [];
+  b.zones = b.zones.map((z) => {
+    const f = found.get(z);
+    if (!f || !z.shape) return z;
+    const { p, slivers } = f;
+    const [x0, y0] = z.shape.outline;
+    const cuts: ZoneShape['cuts'] = [];
+    for (const s of slivers)
+      for (let q = 0; q < s.runs.length; q += 3) {
+        const [j, i0, i1] = [s.runs[q]!, s.runs[q + 1]!, s.runs[q + 2]!];
+        cuts.push({ k: 'rect', x: x0 + (i0 - 2) * p, y: y0 + (j - 2) * p, w: (i1 - i0 + 3) * p, h: 3 * p });
+      }
+    const worst = slivers.reduce((a, s) => (s.area > a.area ? s : a));
+    const n = slivers.length;
     const name = b.netNames[z.netId] ?? z.netId;
     const what = b.planes.some((q) => q.netId === z.netId && q.layer === z.layer && !q.area) && z.layer.startsWith('In') ? 'plane' : 'pour';
     out.push({
       code: 'DRC.POUR_SLIVER',
-      severity: 'warning',
-      message: `The ${name} ${what} on ${z.layer} leaves a sliver of copper about ${mm(Math.max(p, worst.wide))} wide near ${r3(worst.x)}, ${r3(worst.y)}${n > 1 ? ` (${n} such pieces)` : ''}; ${fab.house} makes ${mm(min)} at the narrowest, and a strip that thin can lift off the board and short. Move the ${what}'s edge (set_plane rect, or under with margin_mm) or the copper beside it, or widen its clearance (set_plane_style).`,
+      severity: 'info',
+      message: `The ${name} ${what} on ${z.layer} had ${n > 1 ? `${n} slivers` : 'a sliver'} of copper narrower than ${b.fab!.house} makes (${mm(min)}); ${n > 1 ? 'they are' : 'it is'} left out of the ${what} and its Gerber (the biggest about ${mm(worst.wide)} wide near ${r3(worst.x)}, ${r3(worst.y)}). Where such a strip was to carry the net, move the ${what}'s edge (set_plane rect, or under with margin_mm) or the copper beside it, or widen its clearance (set_plane_style).`,
       at: { x: r3(worst.x), y: r3(worst.y) },
       entities: [`net:${name}`],
     });
-  }
+    return { ...z, shape: { ...z.shape, cuts: [...z.shape.cuts, ...cuts] } };
+  });
   return out;
 }
 
