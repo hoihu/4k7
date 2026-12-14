@@ -3,8 +3,8 @@
  * between tracks, vias and pads of different nets on the same layer.
  */
 import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen, zoneAddPiece } from '@4k7/schema';
-import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track } from '@4k7/schema';
-import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
+import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track, TrackCap } from '@4k7/schema';
+import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, reversePts, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
 import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, trackTakesPad, viaHoleInPad } from './keep.ts';
 
 export type Shape =
@@ -725,8 +725,24 @@ export function edgeCrossings(pts: number[], x0: number, y0: number, x1: number,
   return out;
 }
 
-/** How far a track's copper may stick out over the sides of a pad it ends on (mm) before DRC.PAD_OVERHANG names it. */
-export const PAD_OVERHANG = 0.1;
+/**
+ * How much wider (mm) a track may be than the pad it ends on, across the way it comes in: only the
+ * rounding of stored sizes and coordinates, which are kept to the µm (a 0.7 mm pad turned 90° is
+ * stored 0.699 mm wide). Anything wider necks to the pad's width just before the pad (draw_track,
+ * the route helper, the router: neckToPad) and DRC.PAD_OVERHANG names it, by any amount (issues
+ * #497, #498). See docs/design/layout.md (drawn copper).
+ */
+export const PAD_WIDTH_TOL = 0.001;
+/** How far a track wider than the pad it ends on may stick out over the pad (mm) before DRC.PAD_OVERHANG names it: half of PAD_WIDTH_TOL, a side. */
+export const PAD_OVERHANG = PAD_WIDTH_TOL / 2;
+/**
+ * The same for a track no wider than the pad that still sticks out by the way it comes in (a
+ * corner inside the pad, a 45° piece last, off the pad's axis): such copper is a sliver beside
+ * the pad, named from 0.1 mm (issue #408).
+ */
+export const PAD_OVERHANG_WAY = 0.1;
+/** How deep (mm) past the edge a track wider than the pad comes in through may lie beside the pad and still be the joint, not overhang: a square end on the edge, rounded to the µm. */
+const PAD_JOINT = 0.01;
 
 /** How deep a point lies inside a pad's copper (negative outside). */
 export function padDepth(p: BoardPad, x: number, y: number): number {
@@ -746,12 +762,15 @@ export function padInRow(pads: BoardPad[], p: BoardPad, reach: number): boolean 
 /**
  * How far a track's copper sticks out beyond a pad its end (`end`: 0 its start, 1 its end) lies on:
  * the farthest any of it reaches outside the pad, past the edge its centre line comes in through
- * (by more than PAD_OVERHANG: the copper at that edge is the joint) — over the pad's sides or
+ * (by more than `joint`: the copper at that edge is the joint) — over the pad's sides or
  * beyond its far end. The copper is the cross-section at each point of the centre line inside the
  * pad and the discs at its corners and round end there. A wide track to a narrow pad's centre, or
- * a 45° piece last into it, sticks out toward the next pin.
+ * a 45° piece last into it, sticks out toward the next pin. A round or oval pad is taken as its
+ * box: its size across is its diameter, and a track as wide as that on its centre line is no
+ * overhang.
  */
-export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, p: BoardPad, end: 0 | 1): number {
+export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, pad: BoardPad, end: 0 | 1, joint = PAD_JOINT): number {
+  const p: BoardPad = pad.shape === 'round' ? { ...pad, shape: 'rect' } : pad;
   const n = t.pts.length / 2;
   const at = (i: number): [number, number] => (end ? [t.pts[2 * i]!, t.pts[2 * i + 1]!] : [t.pts[2 * (n - 1 - i)]!, t.pts[2 * (n - 1 - i) + 1]!]);
   // where the centre line comes into the pad, walking back from the end
@@ -783,7 +802,7 @@ export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, p: BoardPa
   const past = (x: number, y: number) => Math.min(...edges.map((e) => (e.x ? p.w : p.h) / 2 - e.s * (e.x ? x - p.x : y - p.y)));
   let worst = 0;
   const reach = (x: number, y: number) => {
-    if (past(x, y) > PAD_OVERHANG) worst = Math.max(worst, padPointDist(p, x, y));
+    if (past(x, y) > joint) worst = Math.max(worst, padPointDist(p, x, y));
   };
   for (const [ax, ay, bx, by] of segmentsOf(t.pts)) {
     const len = Math.hypot(bx - ax, by - ay);
@@ -805,6 +824,78 @@ export function padOverhang(t: Pick<Track, 'pts' | 'width' | 'caps'>, p: BoardPa
     for (let a = 0; a < 16; a++) reach(x + r * Math.cos((a * Math.PI) / 8), y + r * Math.sin((a * Math.PI) / 8));
   }
   return worst;
+}
+
+/** A piece of track as neckToPad gives it: its points, width, and the ends it cuts square. */
+export interface NeckPiece {
+  pts: number[];
+  width: number;
+  caps?: [TrackCap, TrackCap];
+}
+
+/**
+ * A track (`pts`, `width`) whose end (`end`: 0 its start, 1 its end) lies inside pad p, made no
+ * wider than the pad where it goes in (issues #497, #498): where it is wider than the pad's size
+ * across the way its centre line comes in (by more than PAD_WIDTH_TOL), it stops square where that
+ * line crosses the pad's edge and goes on as a neck at the pad's narrow width to its end; where it
+ * is no wider than that but a round end would stick out of the pad (a wide track into a pad's long
+ * side), its end is cut square. The pieces in order along the track, the pad's end last when `end`
+ * is 1; null where nothing changes (it fits, it ends on the pad's edge, or all of it lies in the
+ * pad). The new copper lies inside the old, so it keeps every clearance the old kept. A round or oval
+ * pad counts as its box. For the router's and the route helper's tracks (routetracks.ts, router.ts);
+ * draw_track lays its own way in (padEntry, copperops.ts). See docs/design/layout.md (§5.7).
+ */
+export function neckToPad(pts: number[], width: number, p: BoardPad, end: 0 | 1): NeckPiece[] | null {
+  if (p.npth || pts.length < 4) return null;
+  const narrow = Math.min(p.w, p.h);
+  if (width <= narrow + PAD_WIDTH_TOL + 1e-9) return null;
+  // (worked with the pad's end last)
+  const q = end ? pts : reversePts(pts);
+  const n = q.length / 2;
+  const depth = (x: number, y: number) => Math.min(p.w / 2 - Math.abs(x - p.x), p.h / 2 - Math.abs(y - p.y));
+  const [ex, ey] = [q[2 * n - 2]!, q[2 * n - 1]!];
+  if (depth(ex, ey) <= 1e-6) return null;
+  let k = n - 2;
+  while (k >= 0 && depth(q[2 * k]!, q[2 * k + 1]!) > 1e-6) k--;
+  if (k < 0) return null;
+  const [ax, ay, bx, by] = [q[2 * k]!, q[2 * k + 1]!, q[2 * k + 2]!, q[2 * k + 3]!];
+  let [lo, hi] = [0, 1];
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2;
+    if (depth(ax + (bx - ax) * m, ay + (by - ay) * m) > 0) hi = m;
+    else lo = m;
+  }
+  const [cx, cy] = [ax + (bx - ax) * hi, ay + (by - ay) * hi];
+  // the way it comes in (at 45°: along the pad's long side), and the pad's size across that way
+  const [dx, dy] = [Math.abs(bx - ax), Math.abs(by - ay)];
+  const alongX = Math.abs(dx - dy) < 1e-6 ? p.w >= p.h : dx > dy;
+  const across = alongX ? p.h : p.w;
+  // a round end of width w at the end stays inside the pad
+  const fits = (w: number) => depth(ex, ey) >= w / 2 - 1e-6;
+  const turned = (pcs: NeckPiece[]): NeckPiece[] => (end ? pcs : pcs.reverse().map((pc) => ({ ...pc, pts: reversePts(pc.pts), ...(pc.caps ? { caps: [pc.caps[1], pc.caps[0]] } : {}) })));
+  if (width <= across + PAD_WIDTH_TOL + 1e-9) return fits(width) ? null : turned([{ pts: q, width, caps: ['round', 'square'] }]);
+  const neck: NeckPiece = { pts: [cx, cy, ...q.slice(2 * k + 2)], width: narrow, ...(fits(narrow) ? {} : { caps: ['round', 'square'] as [TrackCap, TrackCap] }) };
+  if (Math.hypot(cx - q[0]!, cy - q[1]!) < 1e-6 && k === 0) return turned([neck]);
+  return turned([{ pts: [...q.slice(0, 2 * k + 2), cx, cy], width, caps: ['round', 'square'] }, neck]);
+}
+
+/**
+ * The pieces of one path, in order, with its first piece's start on pad `a` and its last piece's
+ * end on pad `b` (where given) necked to the pad's width (neckToPad). Left as they are: a pad not on
+ * the piece's layer (`layer`), and a pad with a pad of its net beside it (padInRow: a row of pins
+ * the wide track is meant to join, as the router lands on a MOSFET's source pins).
+ */
+export function neckEnds<P extends NeckPiece>(pieces: P[], a: BoardPad | undefined, b: BoardPad | undefined, pads: BoardPad[], layer: (pc: P) => CopperLayer): P[] {
+  const out = [...pieces];
+  const at = (i: number, p: BoardPad | undefined, end: 0 | 1) => {
+    const pc = out[i];
+    if (!pc || !p || !(p.drill || p.layers.includes(layer(pc))) || padInRow(pads, p, pc.width / 2)) return;
+    const cut = neckToPad(pc.pts, pc.width, p, end);
+    if (cut) out.splice(i, 1, ...cut.map((x) => ({ ...pc, pts: x.pts, width: x.width, caps: x.caps })));
+  };
+  at(out.length - 1, b, 1);
+  at(0, a, 0);
+  return out;
 }
 
 /**
@@ -883,10 +974,13 @@ export function drawnDrc(b: BoardView, focus?: Set<string>, power?: (netId: stri
     for (const [i, [x, y]] of rect ? [] : ends.entries()) {
       const on = pads.find(({ pad }) => pad.netId === t.netId && !pad.npth && (pad.drill || pad.layers.includes(t.layer)) && padPointDist(pad, x, y) <= EPS);
       if (!on || padInRow(allPads, on.pad, t.width / 2)) continue;
-      const o = padOverhang(t, on.pad, i ? 1 : 0);
-      if (o <= PAD_OVERHANG + EPS) continue;
+      // (a track wider than the pad: any overhang; one no wider: from 0.1 mm, as before)
+      const wider = t.width > Math.min(on.pad.w, on.pad.h) + PAD_WIDTH_TOL + 1e-9;
+      const o = padOverhang(t, on.pad, i ? 1 : 0, wider ? PAD_JOINT : PAD_OVERHANG_WAY);
+      if (o <= (wider ? PAD_OVERHANG : PAD_OVERHANG_WAY + EPS) + 1e-6) continue;
       const ref = `${on.p.refdes}.${on.pad.number}`;
-      out.push({ code: 'DRC.PAD_OVERHANG', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) ends on ${ref} (${Math.min(on.pad.w, on.pad.h)} mm across) and its copper sticks out ${o.toFixed(2)} mm beyond the pad, toward the next pin or the part's body. Draw it again to the pad (draw_track brings a track wider than the pad in straight, square at the pad's end, and necks in at the pad's width), or narrow it (edit_copper width).`, at: { x: on.pad.x, y: on.pad.y }, entities: [id] });
+      const how = t.by === 'helper' ? `route nets ["${name(t.netId)}"] fresh lays it again with the neck` : `draw it again to "${ref}" (draw_track brings a track wider than the pad in straight, stops square at the pad's end and necks in at the pad's width)`;
+      out.push({ code: 'DRC.PAD_OVERHANG', severity: 'warning', message: `Track ${id} (${name(t.netId)}, ${t.layer}, ${t.width} mm) ends on ${ref} (${Math.min(on.pad.w, on.pad.h)} mm across) and its copper sticks out ${o < 0.01 ? o.toFixed(3) : o.toFixed(2)} mm beyond the pad, toward the next pin or the part's body. A track is at most as wide as the pad where it goes in: ${how}; or narrow it (edit_copper width).`, at: { x: on.pad.x, y: on.pad.y }, entities: [id] });
     }
     // a power track that comes into a pad it ends on off the pad's centre axis (not where it ends in a via or meets another track there)
     for (const [i, [x, y]] of rect || !power?.(t.netId) ? [] : ends.entries()) {

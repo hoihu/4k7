@@ -17,7 +17,7 @@ import { rotate } from './placer.ts';
 import { natCmp, boardCopy, findNet, isPowerNet, reject, resolveComponent, resolvePins } from './doc.ts';
 import { currentRise, layerCopper, routeTrunks } from './current.ts';
 import { userRuleDrc } from './userrules.ts';
-import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_OVERHANG, padInRow, segRect, viaRingIssue } from './drc.ts';
+import { acidDrc, copperDrc, drawnDrc, edgeDrc, jogLength, jogOf, fabViaRingIssue, neckDrc, PAD_WIDTH_TOL, padInRow, segRect, viaRingIssue } from './drc.ts';
 import { idOf, polyLength, r3, segDist, segmentsOf, segSegDist, squareSteps, taperSteps } from './geom.ts';
 import { padPointDist, padSegDist } from './keep.ts';
 import { firstClash, nearBox, type Existing } from './copperclear.ts';
@@ -369,19 +369,19 @@ function anchored(board: BoardView, t: DrawnTrack): DrawnTrack {
 
 
 /**
- * How a track wider than the pad it ends on (by more than PAD_OVERHANG a side) comes in, from
+ * How a track wider than the pad it ends on (by more than PAD_WIDTH_TOL: any amount) comes in, from
  * `toward` (the next point of the track): straight, along the pad's axis that way (`lead`: half the
  * width out from the pad, so the corner before it stays off the pad). Where the pad is as wide as
  * the track across that way, to its centre, cut square there (no round end beyond its far side);
  * else only to the pad's end (`edge`), cut square, and on from there as a neck at the pad's narrow
  * width (`neck`) to its centre. So no copper sticks out beyond the pad toward the next pin
- * (DRC.PAD_OVERHANG, issue #408). Null where the pad takes the width, `toward` lies in the pad
+ * (DRC.PAD_OVERHANG, issues #408, #497). Null where the pad takes the width, `toward` lies in the pad
  * (the way into it is given), or a pad of its net lies beside it (a row of pins the wide track is
  * meant to join). See docs/design/layout.md (drawn copper).
  */
 function padEntry(board: BoardView, pad: BoardPad, width: number, toward: { x: number; y: number }): { lead: { x: number; y: number }; edge?: { x: number; y: number }; neck?: number } | null {
   const narrow = Math.min(pad.w, pad.h);
-  if (pad.npth || (width - narrow) / 2 <= PAD_OVERHANG + 1e-6 || padPointDist(pad, toward.x, toward.y) <= 1e-3) return null;
+  if (pad.npth || width <= narrow + PAD_WIDTH_TOL + 1e-9 || padPointDist(pad, toward.x, toward.y) <= 1e-3) return null;
   if (padInRow(board.parts.flatMap((p) => p.pads), pad, width / 2)) return null;
   const [dx, dy] = [toward.x - pad.x, toward.y - pad.y];
   // (at 45°: along the pad's long side)
@@ -389,7 +389,7 @@ function padEntry(board: BoardView, pad: BoardPad, width: number, toward: { x: n
   const s = (alongX ? dx : dy) < 0 ? -1 : 1;
   const [half, across] = alongX ? [pad.w / 2, pad.h] : [pad.h / 2, pad.w];
   const at = (k: number) => (alongX ? { x: r3(pad.x + s * k), y: pad.y } : { x: pad.x, y: r3(pad.y + s * k) });
-  if ((width - across) / 2 <= PAD_OVERHANG + 1e-6) return { lead: at(half + width / 2) };
+  if (width <= across + PAD_WIDTH_TOL + 1e-9) return { lead: at(half + width / 2) };
   return { lead: at(half + width / 2), edge: at(half), neck: narrow };
 }
 
@@ -1706,6 +1706,8 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   import_board: 'check',
   no_connect: 'follow',
   set_net: null,
+  // (the netlist changes, as with connect; the merged net's copper stays where it lies)
+  merge_nets: 'follow',
   add_sheet: 'follow',
   move_to_sheet: 'follow',
   add_board: 'follow',

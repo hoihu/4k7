@@ -140,6 +140,12 @@ Nets stay logical. The agent connects the MCU's `SDA` to the display's `SDA` as 
   `max_current` only, not the rails' sum) and which side of the mate the loads are on.
   `mateCurrent` in `kernel/src/mates.ts`, built 2026-11-25.
 
+Two nets made one (`merge_nets`, [ops-api](ops-api.md) §2) carry their copper on every board: each
+board's drawn copper, via groups, planes and impedance rules of the net that goes move to the joined
+net there. A merge that leaves the joined net on more boards than before says so in its effect, and
+`ERC.BOARD_CROSSING` holds it to a mated pin. A mate needs nothing changed: it pairs pins, not nets,
+so a mismatch the merge resolves (`+5V` on one side, `VBUS` on the other, one supply) clears by itself.
+
 The router, the placer and the DRC each see one board: the part of each net on that board,
 ending at its connector pin. Nothing in them needs to know other boards exist.
 

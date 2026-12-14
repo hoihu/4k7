@@ -181,16 +181,40 @@ pours last). What changed:
 - **Into a pad narrower than the track** (issue #408). A 1.2 mm track drawn to the centre of a
   0.7 mm SOIC pad, its last piece at 45° (`bend`), ended in a wedge and a round end sticking out
   over the pad toward the next pin and the body. Now `draw_track` (`padEntry`, copperops.ts), where
-  the track is wider than the pad's narrow side by more than 0.1 mm a side, brings it in straight
+  the track is wider than the pad's narrow side, brings it in straight
   along the pad's axis the way it comes from (the corner before it half the width off the pad).
   Where the pad is as wide as the track across that way, the track ends square at the centre; else
   it ends square at the pad's end, unanchored (`followParts` takes an end on a pad along), and a
   neck at the pad's narrow width, anchored, goes on to the centre. Left as given: `cap: "round"`, a
   given point inside the pad, a pad with a pad of its net beside it (a row of pins the track is
   meant to join). `DRC.PAD_OVERHANG` (`padOverhang`, drc.ts; a soft warning on drawn copper) names
-  a drawn track whose copper sticks out more than 0.1 mm beyond a pad it ends on, past the edge it
-  comes in through (and past both edges where it comes in by a corner): track, pad and overhang.
-  Not yet: the route helper's tracks (it necks as the router does), `edit_copper`.
+  a drawn track whose copper sticks out beyond a pad it ends on, past the edge it comes in through
+  (and past both edges where it comes in by a corner; the first 0.01 mm past that edge, `PAD_JOINT`,
+  is the joint): track, pad and overhang. A round or oval pad is measured as its box, so a track as
+  wide as its diameter on its centre line is no overhang.
+- **No wider than the pad, by any amount** (issues #497, #498). The rule above held only where the
+  track was wider than the pad by more than 0.1 mm a side. An RP2040 (QFN-56, 0.4 mm pitch, pads
+  0.2 mm across) with +3V3 at 0.3 mm got the full 0.3 mm into each pad, 0.05 mm over each side
+  toward the next pins, from `draw_track`, the route helper and the router alike, and 0.25 mm
+  signal tracks did the same; the check was silent. The rule comes from the land pattern alone, no
+  pitch or part: where a track meets a pad, it is at most as wide as the pad across the way it
+  comes in. The only slack is `PAD_WIDTH_TOL` (drc.ts), 0.001 mm of width: sizes and coordinates
+  are kept to the µm, and a 0.7 mm pad turned 90° is stored 0.699 mm wide, so a 0.7 mm track into
+  it is as wide as the pad. `draw_track` necks by that rule (`padEntry`). The router and the route
+  helper lay each path as before and then neck its ends (`neckEnds`, `neckToPad`, drc.ts; called
+  by `commit`, routetracks.ts, and the laid connections, router.ts): an end piece wider than its
+  pad stops square where its centre line crosses the pad's edge and goes on at the pad's narrow
+  width to its end; one no wider than the pad across but whose round end would stick out of it is
+  cut square there. The new copper lies inside the old, so every clearance holds as searched. The
+  same exceptions as `padEntry`: a pad with a pad of its net beside it (`padInRow`) and a pad not
+  on the piece's layer. A wide power track into a big pad is unchanged: only the last piece into a
+  small pad gets narrower. Copper drawn or laid before stays as it is; `DRC.PAD_OVERHANG` now names
+  it at any overhang (0.0005 mm a side, half the tolerance, aside) and tells the agent to draw the
+  track again to the pad or, for the helper's copper, to route the net again with `fresh`. Router
+  copper is not checked and keeps its ends until the net is routed again (no `COPPER_FORMAT` bump:
+  a board's routing is not thrown away for this). Not yet: `edit_copper` (a width set on a track
+  into a small pad is named by the check, not necked), the lines of controlled impedance
+  (`pairroute.ts`).
 - **A power track into a pad off its centre** (issue #455). `DRC.PAD_OFF_CENTRE` (`padOffCentre`,
   drc.ts; a soft warning on drawn copper, drawn or laid by the helper, on every board) names a track
   of a power net (`powerCarriers`, boards.ts: a supply or ground, a net with `max_current`, or with
@@ -456,7 +480,10 @@ at its full width, over the other pads of the row too, wherever that keeps its c
 only where it does not fit, and on the pad itself where the wide end on its centre would not (the
 last source pin of a SOIC-8 beside its gate pin, `wideAt`). A 2 mm VBUS track into a MOSFET's source
 pins 1-3 came out with a 0.65 mm neck 1.5 mm long into pin 1 (`DRC.TRACK_CURRENT`, issue #377). A
-single small pad necks as before. `commit` (`routetracks.ts`) lays the path in runs per layer and width, each
+single small pad necks as before. Whatever width the search ends with, the last piece into a pad
+narrower than it necks to the pad's width from the pad's edge (`neckEnds`, issues #497, #498; see
+drawn copper above): the search's necks never go below the signal width, a 0.25 mm signal track
+into a 0.2 mm QFN pad among them. `commit` (`routetracks.ts`) lays the path in runs per layer and width, each
 straightened and checked at its own width; a narrow run meets the wide one on its last grid point
 (the narrow track fits wherever the wide one does), and a stretch of fewer than `NECK_MIN` grid
 steps at the full width between two necks is laid narrow. A drop to a plane (`routedrops.ts`) is not
@@ -1014,7 +1041,7 @@ than 90° on the one before, an out-and-back zigzag), `DRAW.REDUNDANT_VIA` (a dr
 another via of its net within 3 mm already joins: on every layer what it touches, also a track running on beyond the 3 mm, reaches that hole without it (so neither via of a
 layer hop between two pieces of one layer is named), and a pour it
 lies in holds the hole too, unbroken between them; add_vias' vias aside, and of two that make each other redundant the one drawn
-later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper more than 0.1 mm beyond a pad it ends on), `DRC.PAD_OFF_CENTRE` (a power track into a pad more than 0.1 mm or 10 % of it off its centre axis), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
+later is named; it is never removed by itself), `DRC.PAD_OVERHANG` (a track's copper beyond a pad it ends on, by any amount), `DRC.PAD_OFF_CENTRE` (a power track into a pad more than 0.1 mm or 10 % of it off its centre axis), `DRC.VIA_IN_PAD` in a small part's land pattern (a via over another
 net's pad is a short anyway), `DRC.PLANE_VIAS`, `DRC.BULK_CAP_VIAS`, `PLANE.SPLIT_CROSSING`, `PLANE.GAP_NARROW`, `DRC.ACID_TRAP`, `DRC.NECK`, `DRC.THERMAL_SPOKES`, the user's rules (`RULE.*`, §19), silkscreen.
 
 **Shorts in `get_diagnostics`.** The board's copper-to-copper findings (`DRC.SHORT`, `DRC.CLEARANCE`:

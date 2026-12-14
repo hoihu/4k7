@@ -43,7 +43,8 @@ function checkDrops(b: BoardView, gnd: string) {
         continue;
       }
       drops++;
-      expect(t.width).toBeLessThanOrEqual(Math.min(pad.w, pad.h) / 0.9 + 1e-9);
+      // (no wider than the pad: issues #497, #498)
+      expect(t.width).toBeLessThanOrEqual(Math.min(pad.w, pad.h) + 0.001 + 1e-9);
       expect(t.width).toBeGreaterThanOrEqual(b.rules.track);
     }
   }
