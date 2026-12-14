@@ -100,6 +100,8 @@ the copper was stale or stopped, it did not come: route the board.
   the socket's datasheet: a socket made for that header numbers its pins so that they meet. Give
   it that footprint (`set_footprint`, from its drawing), or put the nets on the pins that meet. Never
   "fix" a mismatch with `map` unless the cable or connector really pairs the pins that way.
+  Two names for one supply (`+5V` on one board, `VBUS` on the other, meeting at the mate):
+  `merge_nets` (`from`, `into`) makes them one net, with their copper on each board.
 - **`ERC.MATE_OPEN`** (warning): a signal ends at the connector, its mate's pin is on no net. Connect
   it, or `no_connect` both pins if the pin is spare.
 - **`ERC.MATE_FIT`**: the connectors do not plug into each other (another pitch, another count). Pick

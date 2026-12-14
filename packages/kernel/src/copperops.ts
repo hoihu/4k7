@@ -1706,6 +1706,8 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   import_board: 'check',
   no_connect: 'follow',
   set_net: null,
+  // (the netlist changes, as with connect; the merged net's copper stays where it lies)
+  merge_nets: 'follow',
   add_sheet: 'follow',
   move_to_sheet: 'follow',
   add_board: 'follow',
