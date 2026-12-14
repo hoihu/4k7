@@ -581,7 +581,11 @@ bends, crossings, running through parts or text. That is the largest piece of ne
      through both pins) joins a pin from any side but the part's own (*Any side of a pin*, below),
      never runs through a part, along a wire of another net or onto another net's pin or wire end, crosses other wires only straight across,
      and pays for bends (300), crossings (400) and running through labels or names (600); it turns on
-     the target's grid so the wire does not end in a short jog. `via` forces corners. Net labels at
+     the target's grid so the wire does not end in a short jog. `via` forces corners. A corner given
+     off the 100-mil grid is put on the nearest grid point and the result says where (before, it was
+     rounded to 50 mils, so wires got 50-mil steps): a corner on a pin or wire of the net stays where
+     it is, and a coordinate equal to an end pin's (a pin a drawing left off the grid) is kept, so
+     the wire still runs straight into that pin. Net labels at
      the two pins are taken away. `NO_PATH` asks for corners or a move. Two pins on one point touch,
      which joins them already: `wire` draws nothing and says so (it is not a wire across pages).
    - `label` replaces what labels a pin (its labels, and a lead that only ends in a label) by a net

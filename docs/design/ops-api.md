@@ -92,7 +92,7 @@ transaction; query ops in the QueryOp union, read-only). The field-level docs li
 - `place_symbol`: move a symbol on the schematic (the sheet's drawing becomes hand-arranged).
 - `place_block`: put a functional block roughly where it belongs on its page.
 - `auto_draw`: let the auto-layout redraw a sheet, or just some parts.
-- `wire`: draw a wire between two pins already on one net.
+- `wire`: draw a wire between two pins already on one net; its corners land on the 100-mil grid (the result says where one moved), except on a pin or wire of the net or in line with an end pin.
 - `label`: show a pin's net by a net label or supply symbol.
 - `erase`: take wires and labels out of the drawing (the netlist does not change).
 - `move_supply`: move one supply symbol to another spot on its page.
