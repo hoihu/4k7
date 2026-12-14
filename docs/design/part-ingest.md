@@ -50,6 +50,14 @@ the user's local Claude Code through the server, like the app chat.
    - symbols for big ICs (`planSymbolLayout`): supplies at the top of the left side (stacked by
      name) so the body is only as wide as the pin names, then system pins; grounds stacked along
      the bottom; GPIO ports grouped and balanced between left and right;
+   - symbols for regulators of any size (`regulatorLayout`, hoihu/4k7#457), as the typical
+     application reads: supply inputs (stacked by name) and then the enables (EN, SHDN) and other
+     pins on the left; on the right the switch node (SW, LX), bootstrap, output (VOS, VOUT, OUT),
+     feedback (FB), power good (PG) and soft-start (SS, TR) in that order, then other power
+     outputs; grounds along the bottom. The typical-application drawing is not read: the roles come
+     from the pin names (and `pwr_out`). A part counts as a regulator when a pin is named SW, LX, VOS,
+     VOUT or FB and it has no GPIO ports; others keep the arrangement above (or by pin type under 12
+     pins). `set_symbol layout` overrides it, `layout: null` brings it back;
    - optional **split into units** (`planUnits`): unit A power + system pins, then two ports per
      unit. Each unit is its own symbol in the schematic (U1A, U1B …); satellites attach to the unit
      that has the pin, decoupling goes under the power unit. Default for parts with > 100 pins,

@@ -4,7 +4,7 @@ import { draftToCard, registerUserParts, unregisterUserPart } from '@4k7/parts';
 import type { Design, PartDraft, SheetView } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 
-/** A 20-pin buck controller plus exposed pad, as imported: the generated layout puts nearly every pin on the left. */
+/** A 20-pin buck controller plus exposed pad, as imported: the generated layout sides its pins by role (COMP, not one of them, stays left). */
 const NAMES: [string, PartDraft['pins'][number]['type']][] = [
   ['VIN', 'pwr_in'], ['VIN', 'pwr_in'], ['UVLO', 'in'], ['RT', 'in'], ['EN', 'in'], ['RAMP', 'passive'], ['AGND', 'pwr_in'],
   ['SS', 'passive'], ['FB', 'in'], ['COMP', 'out'], ['VOUT', 'in'], ['SYNC', 'in'], ['NC', 'nc'], ['NC', 'nc'], ['PGND', 'pwr_in'],
@@ -51,7 +51,8 @@ const sideOf = (s: SheetView, name: string) => [...new Set(u1(s).pins.filter((p)
 describe('set_symbol layout: the agent arranges a symbol\'s pins', () => {
   it('puts every pin on the side and in the order given, keeping the circuit', () => {
     const k = withBuck();
-    expect(sideOf(k.state().view.sheets[0]!, 'SW')).toEqual(['left']); // generated: all down one side
+    expect(sideOf(k.state().view.sheets[0]!, 'SW')).toEqual(['right']); // generated: by role (hoihu/4k7#457)
+    expect(sideOf(k.state().view.sheets[0]!, 'COMP')).toEqual(['left']);
     const nets = JSON.stringify(k.committedDesign().components);
 
     const r = k.transact({ summary: 'like the reference', ops: [{ op: 'set_symbol', ref: 'U1', layout: REFERENCE }] });
@@ -78,7 +79,7 @@ describe('set_symbol layout: the agent arranges a symbol\'s pins', () => {
     // back to the generated arrangement
     k.transact({ summary: 'generated', ops: [{ op: 'set_symbol', ref: 'U1', layout: null }] });
     k.accept();
-    expect(sideOf(k.state().view.sheets[0]!, 'SW')).toEqual(['left']);
+    expect(sideOf(k.state().view.sheets[0]!, 'COMP')).toEqual(['left']);
     expect(k.committedDesign().parts[buck!.id]!.customSymbol).toBeUndefined();
   });
 
