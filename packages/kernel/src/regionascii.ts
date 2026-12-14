@@ -1,4 +1,4 @@
-import type { BoardView, CopperLayer, Track, Via } from '@4k7/schema';
+import { zoneRects, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
 import { box, padShape, rect, shapeDist, trackShapes, type Shape } from './neighbourhood.ts';
 
 /**
@@ -81,7 +81,8 @@ export function regionAscii(
   for (const z of b.zones) {
     if (z.layer !== layer) continue;
     const shapes: Shape[] = [];
-    for (let i = 0; i + 3 < z.rects.length; i += 4) shapes.push({ pts: rect(z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!), r: 0 });
+    const rects = zoneRects(z);
+    for (let i = 0; i + 3 < rects.length; i += 4) shapes.push({ pts: rect(rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!), r: 0 });
     add('pour', shapes, z.netId);
   }
   for (const k of b.keepouts) if (k.layers.includes(layer)) add('keepout', [{ pts: k.poly, r: 0 }]);

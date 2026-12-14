@@ -6,8 +6,8 @@ import { resolveBoard } from '../../kernel/src/boards.ts';
 import { buck, twoBoards } from '../../kernel/test/fixtures.ts';
 
 // A strip of a pour narrower than the pour's minimum width (0.25 mm, with or without a fab profile)
-// is left out of the F.Cu Gerber; the rest of the pour is as it was. Issue #465. See
-// docs/design/layout.md §5.1 (a pour's minimum width) and docs/design/fab-rules.md (pour slivers).
+// is left out of the F.Cu Gerber; the rest of the pour is there. Issue #465. See
+// docs/design/layout.md §5.1 (a pour's minimum width) and §20 (pours as polygons).
 const ok = (k: Kernel, ...o: unknown[]) => {
   const r = k.transact({ summary: 'sliver', ops: o as never });
   expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
@@ -38,22 +38,16 @@ function copper(b: BoardView, box: number[], all: number[]): { inside: number; o
   return { inside, outside };
 }
 
-/** The board as it was before pours had a minimum width: the polygon cuts that take the narrow copper out are left off. */
-const untrimmed = (b: BoardView): BoardView => ({ ...b, zones: b.zones.map((z) => (z.shape ? { ...z, shape: { ...z.shape, cuts: z.shape.cuts.filter((c) => c.k !== 'poly') } } : z)) });
-
 describe('pour slivers are left out of the Gerber', () => {
-  it('a 0.1 mm strip is gone, with a fab profile (Eurocircuits 4C) and without one; the rest of the pour is unchanged', () => {
+  it('a 0.1 mm strip is gone, with a fab profile (Eurocircuits 4C) and without one; the rest of the pour is there', () => {
     const [k, bare] = [buck(), buck()];
     ok(k, { op: 'set_fab_profile', preset: 'eurocircuits/4C' }, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
     ok(bare, ...trackUnderPourEdge('SS', 2, 10, 5, 0.1));
-    // the strip: y 4.575 to 4.675 over the track; the cuts may reach 0.005 mm past it
-    const [strip, near, all] = [[2.5, 4.58, 9.5, 4.67], [1.5, 4.5, 10.5, 4.75], [0, 4, 12, 9]];
-    const was = copper(untrimmed(bare.board()), strip, all);
-    expect(was.inside).toBeGreaterThan(0.5);
+    // the strip: y 4.575 to 4.675 over the track; the pour below the track's clearance: from y 5.325 on
+    const [strip, below, all] = [[2.5, 4.58, 9.5, 4.67], [2.5, 5.34, 9.5, 6], [0, 4, 12, 9]];
     for (const b of [k.board(), bare.board()]) {
       expect(copper(b, strip, all).inside).toBe(0);
-      const [w, n] = [copper(untrimmed(b), near, all), copper(b, near, all)];
-      expect(n.outside).toBeCloseTo(w.outside, 1);
+      expect(copper(b, below, all).inside).toBeCloseTo(7 * 0.66, 1);
     }
 
     // a 0.4 mm strip stays
@@ -69,7 +63,8 @@ describe('pour slivers are left out of the Gerber', () => {
     ok(k, ...trackUnderPourEdge('LED_A', 3, 8, 4, 0.1, on));
     const led = k.board({}, resolveBoard(k.draftDesign(), 'LED board').id);
     const strip = [4.6, 3.58, 7.5, 3.67]; // (J3.1's pad reaches to x 4.35)
-    expect(copper(untrimmed(led), strip, [0, 3, 11, 8]).inside).toBeGreaterThan(0.2);
     expect(copper(led, strip, [0, 3, 11, 8]).inside).toBe(0);
+    // (the pour below the track's clearance is there)
+    expect(copper(led, [4.6, 4.34, 7.5, 5], [0, 3, 11, 8]).inside).toBeCloseTo(2.9 * 0.66, 1);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardKeepout, BoardPad, BoardPart, BoardRules, BoardView, Zone } from '@4k7/schema';
+import { zoneContains, type BoardKeepout, type BoardPad, type BoardPart, type BoardRules, type BoardView, type Zone } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { boxInKeepout } from '../src/keepgeo.ts';
 import { keptCopper } from '../src/keep.ts';
@@ -222,19 +222,19 @@ describe('the router and the keep-outs', () => {
     const ko = keepout(8, 2, 14, 8, ['pours'], ['B.Cu']);
     const parts = [smd('P', 2, 4, 'G'), smd('Q', 18, 4, 'G')];
     const base = input(parts, { planes: [{ netId: 'G', layer: 'B.Cu' }, { netId: 'G', layer: 'F.Cu' }] });
-    const covered = (z: Zone, x: number, y: number) => {
-      for (let i = 0; i + 3 < z.rects.length; i += 4) if (x >= z.rects[i]! && x <= z.rects[i]! + z.rects[i + 2]! && y >= z.rects[i + 1]! && y <= z.rects[i + 1]! + z.rects[i + 3]!) return true;
-      return false;
-    };
+    const covered = (z: Zone, x: number, y: number) => zoneContains(z, x, y);
     const r = route({ ...base, keepouts: [ko] });
     const [front, back] = [r.zones.find((z) => z.layer === 'F.Cu')!, r.zones.find((z) => z.layer === 'B.Cu')!];
     expect(covered(back, 5, 5)).toBe(true);
     expect(covered(back, 11, 5)).toBe(false);
     expect(covered(back, 9, 7.5)).toBe(false);
     expect(covered(front, 11, 5)).toBe(true);
-    // the exact shape carries the cut; the other layer's has none
-    expect(back.shape!.cuts).toContainEqual({ k: 'poly', pts: ko.poly });
-    expect(front.shape!.cuts.some((c) => c.k === 'poly')).toBe(false);
+    // the copper ends at the keep-out's edge all the way round; the other layer's runs across it
+    for (const [x, y, dx, dy] of [[8, 5, -1, 0], [14, 5, 1, 0], [11, 2, 0, -1], [11, 8, 0, 1], [8, 2.2, -1, 0], [13.8, 8, 0, 1]] as const) {
+      expect(covered(back, x + dx * 0.01, y + dy * 0.01), `outside at ${x}, ${y}`).toBe(true);
+      expect(covered(back, x - dx * 0.01, y - dy * 0.01), `inside at ${x}, ${y}`).toBe(false);
+      expect(covered(front, x - dx * 0.01, y - dy * 0.01)).toBe(true);
+    }
     expect(covered(route(base).zones.find((z) => z.layer === 'B.Cu')!, 11, 5)).toBe(true);
   });
 

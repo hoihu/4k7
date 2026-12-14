@@ -22,6 +22,7 @@ import { routeLines } from './pairroute.ts';
 import { passDrops } from './routedrops.ts';
 import { type Conn, CORRIDOR, cutPts, EDGE, G, HISTORY_STEP, inArea, markThin, MULTI, now, OUTER, passGrid, type Plane, PROBE_PENALTY, PROGRESS_MS, type Style } from './routegrid.ts';
 import { passPours } from './routepours.ts';
+import { fillPours, type Pours } from './pours.ts';
 import { passSearch } from './routesearch.ts';
 import { passTracks } from './routetracks.ts';
 
@@ -37,6 +38,9 @@ const FREE_SHARE = 0.4;
 const STALE_PASSES = 8; // passes in a row without an improvement before the router gives up
 
 const PROBE_BUDGET_MS = 1500; // probes of one pass, in total
+// the probe weighs the way left this much (a greedy search): its way need not be the cheapest to say what
+// is in the way, and it looks at far fewer states (a quarter less routing time on hard boards)
+const PROBE_GREED = 2;
 const LAID_PROBE_MS = 100; // the probe saying where a connection the agent laid is blocked, per stretch that found no way
 
 const KEEP_ROUNDS = 1; // incremental routing: passes that let go of kept nets in the way, before routing from scratch
@@ -80,6 +84,8 @@ export interface RouteInput {
    * the planes and pours are cut round another net's via or plated pad at least this far from its drill.
    */
   holeCopper?: Pick<FabLimits, 'holeToCopperInner' | 'pthToCopperInner' | 'viaHoleToTrack' | 'pthHoleToTrack'>;
+  /** The narrowest copper a pour keeps, where that is more than POUR_MIN_WIDTH (the fab's narrowest track). See pours.ts. */
+  pourMinWidth?: number;
   /**
    * Lines at a set impedance: on a layer, the plane under them (`over`, its net `plane`, `h` below).
    * Under their tracks that are there before the routing (drawn, or kept from the routing before),
@@ -297,12 +303,21 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   let phaseBest: number | null = null;
   const drawn = input.drawn ? keptCopper(input, input.drawn, true) : null;
   const keptNow = (): KeptCopper | null => joinKept(joinKept(locked, keep && keeping ? { ...keep, pieces: keep.pieces.filter((pc) => !letGo.has(pc.netId)) } : null), drawn);
+  /*
+   * The way each connection took in the pass before (grid states and width class). A pass routes
+   * the whole board again in its order, but a connection whose way is still free takes it again
+   * without a search: only what the connections before it displaced is searched anew. Forgotten
+   * when the passes change style or start afresh. See docs/design/layout.md §21.
+   */
+  const ways = new Map<Conn, Way>();
+  // the pours made for a pass (see result)
+  const poured = new WeakMap<object, Pours>();
   // before the first pass the best there is: nothing routed
-  input.onBest?.(result({ tracks: [], vias: [], zones: [], failed: [...order, ...planeOnly], roots: Int32Array.from(pads, (_, i) => i), timedOut: false, blockage: new Map(), reused: undefined, laid: [], laidWants: new Set() }, 0));
+  input.onBest?.(result({ tracks: [], vias: [], failed: [...order, ...planeOnly], roots: Int32Array.from(pads, (_, i) => i), timedOut: false, blockage: new Map(), reused: undefined, laid: [], laidWants: new Set() }, 0, true));
   for (let pass = 0; pass < passes; pass++) {
     const bestOpen = best ? best.failed.length : null;
     const progress = input.onProgress ? (tracks: Track[], vias: Via[], done: number) => input.onProgress!({ pass: pass + 1, tracks, vias, connections: conns.length, done, bestOpen, elapsedMs: now() - t0, grid: style === GRID }) : undefined;
-    const r = routeOnce(input, pads, owner, order, deadline, planeOnly, early, history, style, keptNow(), progress, laid);
+    const r = routeOnce(input, pads, owner, order, deadline, planeOnly, early, history, style, keptNow(), progress, laid, ways);
     ran++;
     // each pass's copper, so even a quick pass shows (the next one starts from nothing)
     progress?.(r.tracks, r.vias, conns.length - r.failed.length);
@@ -345,6 +360,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
       keeping = false;
       phaseBest = null;
       history.fill(0);
+      ways.clear();
       order = firstOrder;
       early = new Set();
       return true;
@@ -371,6 +387,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
       style = GRID;
       stale = 0;
       history.fill(0);
+      ways.clear();
     } else if (stale >= STALE_PASSES) break;
     // another pass only if one fits in the budget
     if (now() + (now() - t0) / (pass + 1) > deadline) break;
@@ -385,28 +402,37 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   }
   return result(best ?? routeOnce(input, pads, owner, order, deadline, planeOnly, new Set(), history, style, keptNow(), undefined, laid), ran);
 
-  /** A pass's result as the caller sees it. */
-  function result(r: ReturnType<typeof routeOnce>, ran: number): RouteResult {
+  /**
+   * A pass's result as the caller sees it, with the pours as they are made for its copper
+   * (pours.ts). A net with a plane is joined as the polygons of its copper say: the pass only
+   * estimated that on its grid. `bare`: no pours (nothing is routed yet).
+   */
+  function result(pass: ReturnType<typeof routeOnce>, ran: number, bare = false): RouteResult {
     const nets = new Set(conns.map((c) => c.netId));
-    if (input.drawn) r = { ...r, failed: openBetween(r.roots, r.failed) };
-    const failedNets = new Set(r.failed.map((c) => c.netId));
+    const pours = bare ? { zones: [], groups: [] } : (poured.get(pass) ?? fillPours(input, pass.tracks, pass.vias));
+    poured.set(pass, pours);
+    const roots = pass.roots.slice();
+    for (const g of pours.groups) for (const p of g.pads) roots[p] = g.pads[0]!;
+    const planeNets = new Set(pours.groups.map((g) => g.netId));
+    const failed = input.drawn ? openBetween(roots, pass.failed) : [...pass.failed.filter((c) => !planeNets.has(c.netId)), ...openBetween(roots, pass.failed, planeNets)];
+    const failedNets = new Set(failed.map((c) => c.netId));
     return {
-      tracks: r.tracks,
-      vias: r.vias,
-      zones: r.zones,
+      tracks: pass.tracks,
+      vias: pass.vias,
+      zones: pours.zones,
       connected: (netId, a, b) => {
         const ia = pads.indexOf(a);
         const ib = pads.indexOf(b);
-        return ia >= 0 && ib >= 0 && r.roots[ia] === r.roots[ib] && pads[ia]!.netId === netId;
+        return ia >= 0 && ib >= 0 && roots[ia] === roots[ib] && pads[ia]!.netId === netId;
       },
-      failed: r.failed.map((c) => ({ netId: c.netId, a: pads[c.a]!, b: pads[c.b]!, ...r.blockage.get(c) })),
+      failed: failed.map((c) => ({ netId: c.netId, a: pads[c.a]!, b: pads[c.b]!, ...pass.blockage.get(c) })),
       netsTotal: nets.size,
       netsDone: [...nets].filter((n) => !failedNets.has(n)).length,
-      timedOut: r.timedOut,
+      timedOut: pass.timedOut,
       passes: ran,
-      groups: Array.from(r.roots),
-      ...(r.reused ? { reused: r.reused } : {}),
-      ...(r.laid.length ? { laid: r.laid } : {}),
+      groups: Array.from(roots),
+      ...(pass.reused ? { reused: pass.reused } : {}),
+      ...(pass.laid.length ? { laid: pass.laid } : {}),
       ...(lockedIn ? { locked: lockedStatus() } : {}),
     };
   }
@@ -426,10 +452,11 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
   }
 
   /**
-   * Drawn copper: the connections still open, one per pair of pieces a net's copper is in (the
-   * shortest), whatever connections the copper made; one the router tried keeps its blockage.
+   * The connections still open by what the copper joins (drawn copper; a net with a plane), one per
+   * pair of pieces a net's copper is in (the shortest), whatever connections the copper made; one
+   * the router tried keeps its blockage. `only`: of these nets.
    */
-  function openBetween(roots: Int32Array, tried: Conn[]): Conn[] {
+  function openBetween(roots: Int32Array, tried: Conn[], only?: Set<string>): Conn[] {
     const key = (a: number, b: number) => (roots[a]! < roots[b]! ? `${roots[a]}:${roots[b]}` : `${roots[b]}:${roots[a]}`);
     const triedAt = new Map(tried.map((t) => [key(t.a, t.b), t]));
     const group = new Map<number, number>();
@@ -442,6 +469,7 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     };
     const open: Conn[] = [];
     for (const c of [...conns].sort((x, y) => x.len - y.len)) {
+      if (only && !only.has(c.netId)) continue;
       const ga = find(roots[c.a]!);
       const gb = find(roots[c.b]!);
       if (ga === gb) continue;
@@ -450,6 +478,13 @@ function routeNets(input: RouteInput, passes = 40): RouteResult {
     }
     return open;
   }
+}
+
+/** The way a connection took: its path over the grid's states, the width class it was laid at, and the history costs along it then. */
+interface Way {
+  path: number[];
+  k: number;
+  dear: number;
 }
 
 /** Whether list a is lower than list b: the first number that differs decides. */
@@ -567,6 +602,8 @@ function routeOnce(
   progress?: (tracks: Track[], vias: Via[], done: number) => void,
   /** The connections the agent laid (RouteInput.laid), laid first. */
   laidAsked: NonNullable<RouteInput['laid']> = [],
+  /** The ways the connections took in the pass before, and take in this one (routeNets). */
+  ways: Map<Conn, Way> = new Map(),
 ) {
   const grid = passGrid({ input, pads, owner, order, deadline, planeOnly, history, style, kept });
   const finder = passSearch(grid);
@@ -576,10 +613,12 @@ function routeOnce(
   const { rules, layers, layerIdx, W, H, N, L, netNum, numOf, padNet, padCells, widths, trackClass, padDist, stampSeg, copperCells, addVia, maps, viaAt, viaNear, VIA_SPACING, stampVia, fixedMap, keptTracks, keptVias, escapes, ownCopper, escapeOf, offCentre, find, groupCells, union, tracks, vias, failed } = grid;
   const { clock, cost, from, goal, seenAt, DX, DY, STEP, neck, freeNeck, classAt, viaBlocked, viaFreeFor, deepestCells, search, corridor, widen } = finder;
   const { commit, reserved, clearOf, padAt } = lay;
-  const { zones, planes, region, planeShape } = pouring;
+  const { planes, region } = pouring;
   const { reachMain, reserveDrops, dropOnto } = dropper;
   let epoch = 0;
   let timedOut = false;
+  /** The history costs along a path, summed (see Way). */
+  const dearAlong = (path: number[]) => path.reduce((sum, st) => sum + history[st]!, 0);
   /** The box round cells (grid points): what a search's estimate aims at (the whole goal group, not one pad of it). */
   const boxOf = (cells: number[]) => {
     const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -1260,14 +1299,52 @@ function routeOnce(
     // again where it fits once laid (commit), the necks no longer than they must be
     const takes = (w: number) => Math.min(pa.w, pa.h) >= w * 0.9 && Math.min(pb.w, pb.h) >= w * 0.9;
     const fitting = (w: number) => widths.reduce((best, x, i) => (i !== 2 && x <= w && takes(x) && x > widths[best]! ? i : best), 0);
-    let k = chosen;
-    let path = attempt(chosen);
+    // the way it took in the pass before, where that still holds: no search
+    const had = ways.get(c);
+    let k = had ? had.k : chosen;
+    let path = had ? again(had) : null;
+    if (!path) path = attempt((k = chosen));
     if (!path && chosen === 1 && !own && now() <= deadline) path = attempt((k = 0));
     if (!path && own && own > rules.track && !takes(own) && fitting(own) !== chosen && now() <= deadline) path = attempt((k = fitting(own)));
     if (!path) {
       neck.run = 0;
+      ways.delete(c);
       failed.push(c);
       return;
+    }
+    ways.set(c, { path, k, dear: dearAlong(path) });
+    /**
+     * The way of the pass before, if it still holds: it starts on pad b's copper and ends on pad
+     * a's where a way may end, a track of its class fits on every step of it as the search asks
+     * (a diagonal step's two neighbours, a via's spot), it meets no copper of its net on the way
+     * (a search would end there; run through, the two would cross at any angle), and no history
+     * cost was added along it (a net in the way of an open connection is to look for another way).
+     */
+    function again(w: Way): number[] | null {
+      if (dearAlong(w.path) !== w.dear) return null;
+      necksFor(w.k, c.a, c.b);
+      const escapeOk = escapeClear(net, w.k);
+      const [first, last] = [w.path[0]!, w.path.at(-1)!];
+      const goalCells = groupCells.get(find(c.a))!.filter(escapeOk);
+      if (!escapeOk(first) || !groupCells.get(find(c.b))!.includes(first) || !goalCells.includes(last) || !endsOn(net, w.k, goalCells)(last)) return null;
+      const free = freeNeck(net, w.k);
+      const viaFree = viaFreeFor(net);
+      // (the copper it runs between, as it lies now: a search ends on the first of it that it meets)
+      const stamp = ++epoch;
+      for (const st of goalCells) goal[st] = stamp;
+      for (const st of groupCells.get(find(c.b))!) goal[st] = stamp;
+      for (let q = 1; q < w.path.length; q++) {
+        const [s, t] = [w.path[q - 1]!, w.path[q]!];
+        const [l, i, i0] = [Math.floor(t / N), t % N, s % N];
+        if (q < w.path.length - 1 && (!free(l, i) || goal[t] === stamp)) return null;
+        if (l !== Math.floor(s / N)) {
+          if (!viaFree(i)) return null;
+          continue;
+        }
+        const [x, y, x0, y0] = [i % W, (i - (i % W)) / W, i0 % W, (i0 - (i0 % W)) / W];
+        if (x !== x0 && y !== y0 && (!free(l, y0 * W + x) || !free(l, y * W + x0))) return null;
+      }
+      return w.path;
     }
     /** A way at width class k, from pad b's copper to pad a's, with the neck zone round both ends (necksFor). */
     function attempt(k: number): number[] | null {
@@ -1403,54 +1480,13 @@ function routeOnce(
     }
   }
 
-  // 3. final areas, clear of all drops; 4. what reaches the main area is connected through it
+  // 3. what reaches the main area of a pour is connected through it, as far as the grid tells (the
+  // pours as they are made, and what they join, come with the result: pours.ts)
   for (const pl of planes) {
     const rg = region(pl);
     if (rg.main === undefined || rg.sizes[rg.main]! * G * G < 1) continue;
     const joined = reachMain(pl, rg);
     for (let q = 1; q < joined.length; q++) union(joined[0]!, joined[q]!);
-    // keep areas touched by the net's copper; the rest would be dead copper
-    const alive = new Set<number>([rg.main, ...rg.touched]);
-    const rects: number[] = [];
-    let open = new Map<string, { i0: number; i1: number; j0: number }>();
-    const close = (o: { i0: number; i1: number; j0: number }, j: number) => rects.push(r3(o.i0 * G - G / 2), r3(o.j0 * G - G / 2), r3((o.i1 - o.i0) * G), r3((j - o.j0) * G));
-    for (let j = 0; j <= H; j++) {
-      const next = new Map<string, { i0: number; i1: number; j0: number }>();
-      if (j < H) {
-        let start = -1;
-        for (let i = 0; i <= W; i++) {
-          const on = i < W && rg.island[j * W + i]! >= 0 && alive.has(rg.island[j * W + i]!);
-          if (on && start < 0) start = i;
-          if (!on && start >= 0) {
-            const key = `${start}:${i}`;
-            next.set(key, open.get(key) ?? { i0: start, i1: i, j0: j });
-            start = -1;
-          }
-        }
-      }
-      for (const [key, o] of open) if (!next.has(key)) close(o, j);
-      open = next;
-    }
-    // what was left out (dead copper): the islands that touch nothing of the net, those of 1 mm² and more counted
-    const lost = new Map<number, { n: number; sx: number; sy: number }>();
-    for (let c = 0; c < N; c++) {
-      const isl = rg.island[c]!;
-      if (isl < 0 || alive.has(isl)) continue;
-      const e = lost.get(isl) ?? { n: 0, sx: 0, sy: 0 };
-      e.n++;
-      e.sx += (c % W) * G;
-      e.sy += Math.floor(c / W) * G;
-      lost.set(isl, e);
-    }
-    const dead = [...lost.values()].filter((e) => e.n * G * G >= 1).sort((x, y) => y.n - x.n);
-    const removed = dead.length ? { islands: dead.length, area: Math.round(dead.reduce((s, e) => s + e.n, 0) * G * G * 10) / 10, at: { x: r3(dead[0]!.sx / dead[0]!.n), y: r3(dead[0]!.sy / dead[0]!.n) } } : undefined;
-    // nothing of the net reaches the plane at all: it is kept (it shows where it was set), and said
-    let floating: Zone['floating'];
-    if (!rg.touched.size) {
-      const c = rg.island.indexOf(rg.main);
-      floating = { area: Math.round(rg.sizes[rg.main]! * G * G * 10) / 10, at: { x: r3((c % W) * G), y: r3(Math.floor(c / W) * G) } };
-    }
-    zones.push({ netId: pl.netId, layer: pl.layer, rects, shape: planeShape(pl, rg, alive), ...(removed ? { removed } : {}), ...(floating ? { floating } : {}) });
   }
   // connections made through a plane count as routed; those left to a pour it did not join, open
   for (let q = failed.length - 1; q >= 0; q--) if (find(failed[q]!.a) === find(failed[q]!.b)) failed.splice(q, 1);
@@ -1467,7 +1503,7 @@ function routeOnce(
   const reusedVias = keptVias.filter((v) => !v.locked).length;
   const reused = kept && (reusedTracks || reusedVias || !input.locked) ? { tracks: reusedTracks, vias: reusedVias } : undefined;
   // copper laid twice (a stretch along another track of the net at least as wide): once
-  return { tracks: trimOverlaps(tracks, ownFrom), vias, failed, roots, zones, timedOut, blockage, reused, laid: laidStatus, laidWants };
+  return { tracks: trimOverlaps(tracks, ownFrom), vias, failed, roots, timedOut, blockage, reused, laid: laidStatus, laidWants };
 
   /**
    * Each open connection, again with the other nets' tracks and vias passable at a price (pads,
@@ -1537,7 +1573,7 @@ function routeOnce(
       const i = st % N;
       const dx = Math.max(gx0 - (i % W), 0, (i % W) - gx1);
       const dy = Math.max(gy0 - Math.floor(i / W), 0, Math.floor(i / W) - gy1);
-      return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+      return PROBE_GREED * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy));
     };
     const passable = (l: number, i: number) => {
       const v = fixedMap[l]![i]!;

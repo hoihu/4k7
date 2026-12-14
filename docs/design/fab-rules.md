@@ -39,7 +39,7 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 | `silkHeight` | `DRC.FAB_SILK_TEXT`: a text graphic whose letters are lower than this (warning) |
 | `maskBridge` | `DRC.FAB_MASK_WEB`: the solder-mask web between the openings of two pads |
 | the track limit | `DRC.FAB_SPOKE` also for a pour's thermal spokes (`set_plane_style spoke_mm`) |
-| the track limit | pour and plane pieces narrower than `track` are dropped; `DRC.POUR_SLIVER` (info) says where (see below) |
+| the track limit | a pour or plane is made no narrower than `track`, where that is more than its own minimum of 0.25 mm (no finding; see below) |
 | `filledVia` | `DRC.FAB_VIA_FILL` on every filled and capped via (`Via.fill`): hole outside `minDrill`–`maxDrill`, ring below `ring`, or a wall below `holeToHole` to any other hole (JLCPCB POFV: 0.2–0.5 mm, 0.05, 0.45 mm) |
 | `minBoard`, `maxBoard` | `DRC.FAB_BOARD_SIZE`, either orientation |
 | the profile's `layers` | `DRC.FAB_LAYERS` (entity: the board's name; waivable with `add_waiver` for it) |
@@ -47,25 +47,17 @@ Limits (all optional except track and clearance; an absent limit is simply not c
 
 All fab diagnostics are errors, so `propose` is refused while one is open, except spacing between
 two pads of one footprint, which is a warning: the footprint decides that, not the layout. The same goes for
-`DRC.FAB_MASK_WEB` (warning inside a footprint, error between parts), and `DRC.POUR_SLIVER`, an info.
+`DRC.FAB_MASK_WEB` (warning inside a footprint, error between parts).
 
-**Pour slivers** (`pourSlivers`, `dropSlivers`, fabdrc.ts; issue #465). A pour is first left no narrower than its own
-minimum width, 0.25 mm or the fab's `track` where that is more, on every board (layout.md §5.1, a pour's minimum
-width): dead-end strips and fingers go there, without a finding. What this rule still finds is a neck the router
-joined the net through, kept by that step, that is narrower than the fab's `track`. A pour's exact shape (its outline less the cuts plus
-the spokes, as the Gerber writes it) can keep copper the router's 0.1 mm grid never filled: a strip between a local
-pour's edge and another net's clearance, or between the cuts of two tracks 0.7 mm apart. The check rasterises the shape
-and opens it with a disc of the fab's `track` width: copper no such disc covers is a sliver. `layoutBoard` drops the slivers
-before any check or export reads the board: each run of a sliver's pixels becomes a rectangle cut of the shape, a pixel
-larger all round, so the Gerbers and the later checks have the pour without them (the rest of the pour is
-unchanged; the router's `Zone.rects` and the stored copper are not touched). A thermal spoke at least `track` wide holds
-the disc, so it and the pad it joins are kept. One info per pour names its net, layer, the biggest dropped sliver's place
-and width, and how many there were: if the strip was to carry the net, the pour's edge or the copper beside it must move. Pixels are `track` / 8, coarser on a pour
-of more than 8 million of them (about 3.5 × 3.5 cm at 0.1 mm), and a pixel is allowed on either side, so what is certainly
-dropped is copper narrower than `track` less two pixels (0.075 mm at 0.1 mm on a small board, about 0.055 mm on a
-6 × 7 cm one); pieces smaller than `track`² or shorter than 3 × `track` (sharp corners) are kept and not reported. Without a fab
-profile nothing is checked or dropped. `get_region_ascii` and `get_region_svg` draw a pour from the router's grid (`Zone.rects`), not its exact shape, so a
-sliver does not show there; the finding's place and the Gerber viewer show it.
+**Pour slivers** (issue #465). A fab makes no copper narrower than its `track`, and that holds for a pour as for a
+track: a strip between a local pour's edge and another net's clearance, or between the clearances of two tracks
+0.7 mm apart. The rule is met when the pour is made (`fillPours`, pours.ts; layout.md §20): a pour's copper is opened
+by a disc of its minimum width, 0.25 mm on every board, or the fab's `track` where that is more
+(`RouteInput.pourMinWidth` from the profile), so nothing narrower exists in the board view, the checks or the Gerbers.
+No finding says so, and nothing is taken out of a pour afterwards. A thermal spoke is added after that step: its
+width is `set_plane_style spoke_mm` and `DRC.FAB_SPOKE` holds it to `track`. Until 2026-12-14 a separate pass
+rasterised each pour's shape, dropped what a disc of `track` did not cover and named it with `DRC.POUR_SLIVER`
+(an info); that pass and the check are gone.
 
 **Mask webs** (`maskWebs`, fabdrc.ts; 2026-10-29). The mask opens 0.05 mm past a pad (`MASK_MARGIN`, shared
 with the Gerber writer); the web is the copper gap between two pads of different nets on one side minus 0.1 mm.

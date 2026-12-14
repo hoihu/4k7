@@ -138,7 +138,7 @@ describe('fabrication panel', () => {
     const { b } = panel({ op: 'set_board', width_mm: 40, height_mm: 30 }, { op: 'set_panel', tabs: [{ side: 'top', at: 0.5 }, { side: 'bottom', at: 0.5 }] });
     const net = Object.keys(b.netNames)[0]!;
     const track = (x: number, y: number) => ({ netId: net, layer: 'F.Cu' as const, width: 0.25, pts: [x, y, x, y + 3] });
-    const d = panelTabDrc({ ...b, tracks: [track(20, 0.5), track(30, 0.5)], vias: [{ netId: net, x: 21, y: 1, drill: 0.3, pad: 0.6 }], zones: [{ netId: net, layer: 'F.Cu', rects: [0.5, 0.5, 39, 29] }] });
+    const d = panelTabDrc({ ...b, tracks: [track(20, 0.5), track(30, 0.5)], vias: [{ netId: net, x: 21, y: 1, drill: 0.3, pad: 0.6 }], zones: [{ netId: net, layer: 'F.Cu', polys: [[0.5, 0.5, 39.5, 0.5, 39.5, 29.5, 0.5, 29.5]], spokes: [] }] });
     expect(d).toHaveLength(1);
     expect(d[0]!.message).toContain(`tracks of ${b.netNames[net]}, vias of ${b.netNames[net]} lie within 1.5 mm of the top tab at 50 %`);
   });

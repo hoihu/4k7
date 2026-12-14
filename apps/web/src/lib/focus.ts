@@ -3,7 +3,7 @@
  * on the schematic or the 2D board layout. Pure functions, unit-tested independently of Svelte.
  * See docs/design/ui.md.
  */
-import type { BoardView, CopperLayer, Diagnostic, FocusHint, Point, Rect, SheetView, Track, Via } from '@4k7/schema';
+import { zoneBox, type BoardView, type CopperLayer, type Diagnostic, type FocusHint, type Point, type Rect, type SheetView, type Track, type Via } from '@4k7/schema';
 
 export interface SchematicFocus {
   /** Index into `SchematicView.sheets`. */
@@ -413,7 +413,10 @@ export function resolveBoardFocus(hint: FocusHint, board: BoardView, stage: 'pla
       for (const q of p.pads) if (q.netId && wanted.has(q.netId)) out = addRect(out, { x: q.x - q.w / 2, y: q.y - q.h / 2, w: q.w, h: q.h });
     }
     if (!out) {
-      for (const z of board.zones) if (wanted.has(z.netId) && z.shape) out = addRect(out, boundsToRect(z.shape.outline));
+      for (const z of board.zones.filter((q) => wanted.has(q.netId))) {
+        const box = zoneBox(z);
+        if (box) out = addRect(out, boundsToRect(box));
+      }
     }
     return out;
   };

@@ -1,4 +1,4 @@
-import type { BoardView, CopperLayer, Track, Via } from '@4k7/schema';
+import { zoneRects, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
 import { box, padShape, rect, trackShapes, type Shape } from './neighbourhood.ts';
 
 /**
@@ -105,8 +105,9 @@ export function regionSvg(
   for (const zn of b.zones) {
     if (!layers.includes(zn.layer)) continue;
     let d = '';
-    for (let i = 0; i + 3 < zn.rects.length; i += 4) {
-      const [rx, ry, rw, rh] = [zn.rects[i]!, zn.rects[i + 1]!, zn.rects[i + 2]!, zn.rects[i + 3]!];
+    const rects = zoneRects(zn);
+    for (let i = 0; i + 3 < rects.length; i += 4) {
+      const [rx, ry, rw, rh] = [rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!];
       if (rx > x1 || ry > y1 || rx + rw < x0 || ry + rh < y0) continue;
       d += `M${n(rx)} ${n(ry)}h${n(rw)}v${n(rh)}h${n(-rw)}z`;
     }

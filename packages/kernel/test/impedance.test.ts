@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardView, Track } from '@4k7/schema';
+import type { BoardView, Track, Zone } from '@4k7/schema';
 import { Kernel, analyseLine, microstripHJ, widthForLine, gapForLine } from '../src/index.ts';
+import { segSegDist } from '../src/geom.ts';
 
 const ETA0 = 376.730313668;
 /** The complete elliptic integral of the first kind, by the arithmetic–geometric mean. */
@@ -10,6 +11,12 @@ function K(k: number) {
   return Math.PI / (2 * a);
 }
 const off = (got: number, want: number) => Math.abs(got / want - 1);
+/** From a segment (a point: both ends the same) to the nearest edge of a pour's copper, mm. */
+function pourEdge(z: Zone, ax: number, ay: number, bx: number, by: number) {
+  let d = Infinity;
+  for (const p of z.polys) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) d = Math.min(d, segSegDist(ax, ay, bx, by, p[j]!, p[j + 1]!, p[i]!, p[i + 1]!));
+  return d;
+}
 
 describe('the impedance field solver', () => {
   it('matches the exact stripline (conformal mapping, copper of no thickness)', () => {
@@ -185,8 +192,12 @@ describe('impedance rules', () => {
     const line = b.tracks.filter((t) => t.netId === dp);
     expect(line.length).toBeGreaterThan(0);
     for (const t of line) expect(t.width).toBe(w);
-    const cut = b.zones.find((z) => z.layer === line[0]!.layer)!.shape!.cuts.find((c) => c.k === 'stroke' && c.pts === line[0]!.pts) as { w: number };
-    expect(cut.w).toBeCloseTo(w + 0.6, 3);
+    // the pour on the line's layer comes to its 0.3 mm gap from the line, and no nearer (the filler's 4 µm more, its arcs as chords)
+    const z = b.zones.find((q) => q.layer === line[0]!.layer)!;
+    let near = Infinity;
+    for (const t of line) for (let i = 0; i + 3 < t.pts.length; i += 2) near = Math.min(near, pourEdge(z, t.pts[i]!, t.pts[i + 1]!, t.pts[i + 2]!, t.pts[i + 3]!) - w / 2);
+    expect(near).toBeGreaterThanOrEqual(0.3);
+    expect(near).toBeLessThan(0.3 + 0.008);
     expect(b.vias.filter((v) => v.group === 'V1').length).toBeGreaterThan(4);
     expect((k.query({ op: 'get_board' }) as { via_groups: { vias: string }[] }).via_groups[0]!.vias).toMatch(/along both sides of USB_DP/);
   });
@@ -339,9 +350,12 @@ describe('lines at a set impedance, the corner cases', () => {
     const b = k.board();
     const gap = b.impedance![0]!.layers[0]!.pourGap!;
     expect(gap).toBeGreaterThan(b.rules.clearance);
-    const hole = (layer: string) => b.zones.find((z) => z.layer === layer)!.shape!.cuts.find((c) => c.k === 'circle' && Math.hypot(c.x - 20, c.y - 8.73) < 0.01) as { d: number };
-    expect(hole('In1.Cu').d).toBeCloseTo(0.6 + 2 * b.rules.clearance, 3);
-    expect(hole('F.Cu').d).toBeCloseTo(0.6 + 2 * gap, 3);
+    // the copper nearest the via's 0.6 mm pad: the clearance on the plane, the line's gap on its own layer (and the filler's 4 µm)
+    const hole = (layer: string) => pourEdge(b.zones.find((z) => z.layer === layer)!, 20, 8.73, 20, 8.73) - 0.3;
+    expect(hole('In1.Cu')).toBeGreaterThanOrEqual(b.rules.clearance);
+    expect(hole('In1.Cu')).toBeLessThan(b.rules.clearance + 0.008);
+    expect(hole('F.Cu')).toBeGreaterThanOrEqual(gap);
+    expect(hole('F.Cu')).toBeLessThan(gap + 0.008);
   });
 
   it('routes again when a fence along a line is added', () => {

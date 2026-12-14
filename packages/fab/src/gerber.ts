@@ -5,7 +5,7 @@
  */
 import { fabNotes } from './fabnotes.ts';
 import { ipc356 } from './ipc356.ts';
-import { boardPolygon, bodyOutline, buttCorners, trackPieces, type Track, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, type ZoneCut, type ZoneShape, zoneAddPiece } from '@4k7/schema';
+import { boardPolygon, bodyOutline, buttCorners, trackPieces, type Track, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, zoneContains } from '@4k7/schema';
 
 export interface FabFile {
   name: string;
@@ -33,7 +33,7 @@ const plain = (s: string) => s.replace(/[*%,\r\n]+/g, ' ').trim();
  * the same fingerprint on every export, whatever else changed in the design.
  */
 export function boardFingerprint(b: BoardView): string {
-  const text = JSON.stringify([b.outline, b.layers, b.parts.map((p) => [p.refdes, p.pads.map((q) => [q.number, q.x, q.y, q.w, q.h, q.shape, q.drill, q.slot, q.npth, q.netId ? b.netNames[q.netId] : null])]), b.tracks.map((t) => [t.layer, t.width, t.pts, b.netNames[t.netId], ...(t.caps ? [t.caps] : [])]), b.vias.map((v) => [v.x, v.y, v.pad, v.drill, b.netNames[v.netId]]), b.zones.map((z) => [z.layer, b.netNames[z.netId], z.shape ?? z.rects])]);
+  const text = JSON.stringify([b.outline, b.layers, b.parts.map((p) => [p.refdes, p.pads.map((q) => [q.number, q.x, q.y, q.w, q.h, q.shape, q.drill, q.slot, q.npth, q.netId ? b.netNames[q.netId] : null])]), b.tracks.map((t) => [t.layer, t.width, t.pts, b.netNames[t.netId], ...(t.caps ? [t.caps] : [])]), b.vias.map((v) => [v.x, v.y, v.pad, v.drill, b.netNames[v.netId]]), b.zones.map((z) => [z.layer, b.netNames[z.netId], z.polys])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -57,15 +57,12 @@ const f6 = (v: number) => Math.round(v * 1e6).toString();
 
 /* planes sharing a layer */
 
-/** x0, y0, x1, y1 (mm, board coordinates). */
-type Box = [number, number, number, number];
-const EPS = 1e-6;
-const overlap = (a: Box, b: Box) => a[0] < b[2] - EPS && b[0] < a[2] - EPS && a[1] < b[3] - EPS && b[1] < a[3] - EPS;
-const within = (a: Box, b: Box) => a[0] >= b[0] - EPS && a[1] >= b[1] - EPS && a[2] <= b[2] + EPS && a[3] <= b[3] + EPS;
-const grown = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
-const joined = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-
-/** A layer's planes and pours in drawing order: a plane before those it goes round, which lie on top of it. */
+/**
+ * A layer's planes and pours in drawing order: a plane before those it goes round, which lie on
+ * top of it. Each is drawn whole, its holes cleared (Gerber.nested), and a clear polygon erases
+ * whatever the file drew before it: a pour lying in a hole of another is drawn after that one. A
+ * pour's own holes lie inside its area, where the plane round it has no copper.
+ */
 function layerZones(b: BoardView, layer: CopperLayer): Zone[] {
   const plane = (z: Zone) => b.planes.find((p) => p.netId === z.netId && p.layer === z.layer);
   const before = (u: Zone, v: Zone) => {
@@ -75,89 +72,17 @@ function layerZones(b: BoardView, layer: CopperLayer): Zone[] {
   return b.zones.filter((z) => z.layer === layer).sort((u, v) => (before(u, v) ? -1 : before(v, u) ? 1 : 0));
 }
 
-function cutBox(c: ZoneCut): Box {
-  if (c.k === 'circle') return grown([c.x, c.y, c.x, c.y], c.d / 2);
-  if (c.k === 'rect') return [c.x, c.y, c.x + c.w, c.y + c.h];
-  return grown(pointBounds([c.pts]), c.k === 'stroke' ? c.w / 2 : 0);
-}
-
-/** How far what a plane draws reaches: its fill, its cuts, its spokes. */
-function zoneReach(z: Zone): Box {
-  const sh = z.shape;
-  if (!sh) {
-    let b: Box = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i + 3 < z.rects.length; i += 4) b = joined(b, [z.rects[i]!, z.rects[i + 1]!, z.rects[i]! + z.rects[i + 2]!, z.rects[i + 1]! + z.rects[i + 3]!]);
-    return b;
-  }
-  let b: Box = sh.clip ? pointBounds([sh.clip]) : sh.outline;
-  for (const c of sh.cuts) b = joined(b, cutBox(c));
-  for (const a of sh.adds) b = joined(b, cutBox({ k: 'stroke', pts: a.pts, w: a.w }));
-  return b;
-}
-
-/** A circle's edge, written as a polygon round it, lies at most this far outside it (mm). */
-const ROUND_TOL = 0.001;
-/** Corners of a polygon round a whole circle of radius r. */
-const corners = (r: number) => Math.max(12, Math.ceil(Math.PI / Math.acos(r / (r + ROUND_TOL))));
-
-/** The segment a, b stroked with a round pen of radius r (a disc when a = b), as a polygon round it: each edge touches the stroke's edge or lies just outside it. */
-function strokePolygon(ax: number, ay: number, bx: number, by: number, r: number): number[] {
-  const m = Math.ceil(corners(r) / 2); // corners per half turn
-  const far = r / Math.cos(Math.PI / (2 * m));
-  const t = Math.atan2(by - ay, bx - ax);
-  const pts: number[] = [];
-  for (const [x, y, from] of [[bx, by, t - Math.PI / 2], [ax, ay, t + Math.PI / 2]] as const) {
-    for (let k = 0; k <= m; k++) pts.push(x + far * Math.cos(from + (Math.PI * k) / m), y + far * Math.sin(from + (Math.PI * k) / m));
-  }
-  return pts;
-}
-
-/** The part of a polygon (flat x, y) inside a box, Sutherland–Hodgman; [] when nothing is left. */
-function clipToBox(pts: number[], [x0, y0, x1, y1]: Box): number[] {
-  let out = pts;
-  for (const [c, v, s] of [[0, x0, 1], [0, x1, -1], [1, y0, 1], [1, y1, -1]] as const) {
-    const src = out;
-    out = [];
-    const n = src.length / 2;
-    for (let i = 0; i < n; i++) {
-      const j = (i + n - 1) % n;
-      const p = [src[2 * j]!, src[2 * j + 1]!];
-      const q = [src[2 * i]!, src[2 * i + 1]!];
-      const [pin, qin] = [s * (p[c]! - v) >= 0, s * (q[c]! - v) >= 0];
-      if (pin !== qin) {
-        const f = (v - p[c]!) / (q[c]! - p[c]!);
-        out.push(c === 0 ? v : p[0]! + f * (q[0]! - p[0]!), c === 1 ? v : p[1]! + f * (q[1]! - p[1]!));
-      }
-      if (qin) out.push(q[0]!, q[1]!);
-    }
-    if (out.length < 6) return [];
-  }
-  // (no corner twice in a row, and something left)
-  const kept: number[] = [];
-  for (let i = 0; i < out.length; i += 2) {
-    const [px, py] = kept.length ? [kept[kept.length - 2]!, kept[kept.length - 1]!] : [out[out.length - 2]!, out[out.length - 1]!];
-    if (Math.abs(out[i]! - px) > EPS || Math.abs(out[i + 1]! - py) > EPS) kept.push(out[i]!, out[i + 1]!);
-  }
-  let area = 0;
-  for (let i = 0; i < kept.length; i += 2) area += kept[i]! * kept[(i + 3) % kept.length]! - kept[(i + 2) % kept.length]! * kept[i + 1]!;
-  return kept.length >= 6 && Math.abs(area) > 1e-9 ? kept : [];
-}
-
-/** A plane's cut kept to a box: itself when inside it, nothing when outside, else the part inside (a rectangle, polygons). */
-function cutWithin(c: ZoneCut, box: Box): ZoneCut[] {
-  const b = cutBox(c);
-  if (within(b, box)) return [c];
-  if (!overlap(b, box)) return [];
-  const poly = (pts: number[]): ZoneCut[] => {
-    const inside = clipToBox(pts, box);
-    return inside.length ? [{ k: 'poly', pts: inside }] : [];
-  };
-  if (c.k === 'rect') return [{ k: 'rect', x: Math.max(b[0], box[0]), y: Math.max(b[1], box[1]), w: Math.min(b[2], box[2]) - Math.max(b[0], box[0]), h: Math.min(b[3], box[3]) - Math.max(b[1], box[1]) }];
-  if (c.k === 'circle') return poly(strokePolygon(c.x, c.y, c.x, c.y, c.d / 2));
-  if (c.k === 'poly') return poly(c.pts);
-  if (c.pts.length <= 4) return poly(strokePolygon(c.pts[0]!, c.pts[1]!, c.pts[2] ?? c.pts[0]!, c.pts[3] ?? c.pts[1]!, c.w / 2));
-  // a polyline, segment by segment (the pen's round ends make its corners)
-  return Array.from({ length: c.pts.length / 2 - 1 }, (_, i) => cutWithin({ k: 'stroke', pts: c.pts.slice(2 * i, 2 * i + 4), w: c.w }, box)).flat();
+/**
+ * How deeply each polygon of a pour lies in the others (0: a piece's outline, 1: a hole in it, 2:
+ * copper inside a hole, ...): how many of them hold its first corner. A pour's polygons neither
+ * cross nor touch (docs/design/layout.md §20), so one corner tells.
+ */
+function pourDepths(polys: number[][]): number[] {
+  const boxes = polys.map((p) => pointBounds([p]));
+  return polys.map((p, i) => {
+    const [x, y] = [p[0]!, p[1]!];
+    return polys.filter((q, j) => j !== i && x >= boxes[j]![0] && x <= boxes[j]![2] && y >= boxes[j]![1] && y <= boxes[j]![3] && zoneContains({ polys: [q] }, x, y)).length;
+  });
 }
 
 class Gerber {
@@ -194,60 +119,34 @@ class Gerber {
     this.aperture(p.shape === 'rect' ? `R,${w.toFixed(6)}X${h.toFixed(6)}` : Math.abs(w - h) < 1e-6 ? `C,${w.toFixed(6)}` : `O,${w.toFixed(6)}X${h.toFixed(6)}`);
     this.body.push(`${this.xy(p.x, p.y)}D03*`);
   }
-  /**
-   * An exact plane: the outline filled, cutouts cleared (clear polarity), spokes drawn back.
-   * `over`: drawn over another plane of the layer, one that goes round it. Clear polarity erases
-   * whatever the file drew before, that plane's copper too (the spokes and joints round its own
-   * vias and pads, all of it under a shaped board's fill), so this plane's fill and cuts are kept
-   * to its own outline: a cut reaching out of it is written as the part inside, one outside left out.
-   */
-  plane(sh: ZoneShape, over = false) {
-    const [x0, y0, x1, y1] = sh.outline;
-    // the filled area: the clip polygon (a shaped board), else the rectangle
-    this.region(sh.clip ? (over ? clipToBox(sh.clip, sh.outline) : sh.clip) : [x0, y0, x1, y0, x1, y1, x0, y1]);
-    this.body.push('%LPC*%');
-    for (const c of over ? sh.cuts.flatMap((c) => cutWithin(c, sh.outline)) : sh.cuts) {
-      if (c.k === 'circle') this.circle(c.x, c.y, c.d);
-      else if (c.k === 'rect') this.pad({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h, shape: 'rect' });
-      else if (c.k === 'poly') this.region(c.pts); // (already in clear polarity)
-      else if (c.pts.length === 2) this.circle(c.pts[0]!, c.pts[1]!, c.w);
-      else this.line(c.pts, c.w);
-    }
-    this.body.push('%LPD*%');
-    // the spokes: square-ended ones as the region they are (layout.md §5.1), older ones as round strokes
-    for (const a of sh.adds) {
-      const piece = zoneAddPiece(a);
-      if ('poly' in piece) this.region(piece.poly);
-      else this.line(piece.stroke, piece.w);
-    }
-  }
-  /** One closed polygon as a region, in dark or clear polarity. */
-  region(pts: number[], clear = false) {
-    if (pts.length < 6) return;
-    if (clear) this.body.push('%LPC*%');
-    this.body.push('G36*', `${this.xy(pts[0]!, pts[1]!)}D02*`);
-    for (let i = 2; i + 1 < pts.length; i += 2) this.body.push(`${this.xy(pts[i]!, pts[i + 1]!)}D01*`);
-    this.body.push(`${this.xy(pts[0]!, pts[1]!)}D01*`, 'G37*');
-    if (clear) this.body.push('%LPD*%');
+  /** One closed polygon as a region (a corner repeated is written once). */
+  region(pts: number[]) {
+    const at = Array.from({ length: pts.length >> 1 }, (_, i) => this.xy(pts[2 * i]!, pts[2 * i + 1]!)).filter((p, i, all) => p !== all[(i || all.length) - 1]);
+    if (at.length < 3) return;
+    this.body.push('G36*', `${at[0]}D02*`);
+    for (let i = 1; i < at.length; i++) this.body.push(`${at[i]}D01*`);
+    this.body.push(`${at[0]}D01*`, 'G37*');
   }
   polarity(clear: boolean) {
     this.body.push(clear ? '%LPC*%' : '%LPD*%');
   }
+  /**
+   * Polygons lying in each other, filled as the even-odd rule fills them (a region has no holes):
+   * from the outermost in, one at an even depth dark, one at an odd depth (a hole) clear. So a
+   * pour's copper is written exactly as its polygons (docs/design/layout.md §20).
+   */
+  nested(polys: number[][], depth: number[]) {
+    let clear = false;
+    for (const i of polys.map((_, i) => i).sort((u, v) => depth[u]! - depth[v]!)) {
+      if ((depth[i]! % 2 === 1) !== clear) this.polarity((clear = !clear));
+      this.region(polys[i]!);
+    }
+    if (clear) this.polarity(false);
+  }
   /** A silkscreen graphic: filled figures (outermost first, holes cleared) or closed outlines. */
   graphic(g: BoardGraphic) {
-    if (g.mode === 'outline') {
-      for (const p of g.polys) this.line([...p, p[0]!, p[1]!], g.line);
-      return;
-    }
-    const depth = figureDepths(g.polys);
-    g.polys.map((p, i) => ({ p, d: depth[i]! })).sort((a, b) => a.d - b.d).forEach(({ p, d }) => this.region(p, d % 2 === 1));
-  }
-  /** Filled rectangles as regions (copper pours). */
-  regions(rects: number[]) {
-    for (let i = 0; i + 3 < rects.length; i += 4) {
-      const [x, y, w, h] = [rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!];
-      this.body.push('G36*', `${this.xy(x, y)}D02*`, `${this.xy(x + w, y)}D01*`, `${this.xy(x + w, y + h)}D01*`, `${this.xy(x, y + h)}D01*`, `${this.xy(x, y)}D01*`, 'G37*');
-    }
+    if (g.mode === 'outline') for (const p of g.polys) this.line([...p, p[0]!, p[1]!], g.line);
+    else this.nested(g.polys, figureDepths(g.polys));
   }
   circle(x: number, y: number, d: number) {
     this.aperture(`C,${d.toFixed(6)}`);
@@ -307,14 +206,8 @@ export function gerbers(b: BoardView, project: string, panel?: PanelView, stamp?
   b.layers.forEach((layer, i) => {
     const pos = i === 0 ? 'Top' : i === n - 1 ? 'Bot' : 'Inr';
     const g = new Gerber(h, [`FileFunction,Copper,L${i + 1},${pos}`, 'FilePolarity,Positive'], head);
-    // planes and pours: the one that goes round another first, each drawn over another kept to itself
-    const drawn: Box[] = [];
-    for (const z of layerZones(b, layer)) {
-      const reach = zoneReach(z);
-      if (z.shape) g.plane(z.shape, drawn.some((o) => overlap(o, reach)));
-      else g.regions(z.rects);
-      drawn.push(reach);
-    }
+    // planes and pours first, the one that goes round another before it: their holes are cleared before any other copper is drawn
+    for (const z of layerZones(b, layer)) g.nested(z.polys, pourDepths(z.polys));
     for (const p of pads) if (onLayer(p, layer)) g.pad(p);
     for (const v of b.vias) g.circle(v.x, v.y, v.pad);
     for (const t of b.tracks) if (t.layer === layer) g.track(t);

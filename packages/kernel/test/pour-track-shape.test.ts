@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buttCorners, insidePolygon, trackPieces, type BoardView, type Track, type Zone } from '@4k7/schema';
+import { buttCorners, insidePolygon, trackPieces, zoneContains, type BoardView, type Track, type Zone } from '@4k7/schema';
 import { Kernel } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
 import { segDist } from '../src/geom.ts';
@@ -16,19 +16,8 @@ const ok = (k: Kernel, ...o: unknown[]) => {
 const netId = (b: BoardView, name: string) => Object.keys(b.netNames).find((id) => b.netNames[id] === name)!;
 const pourOf = (b: BoardView, net: string) => b.zones.find((z) => z.layer === 'F.Cu' && z.netId === netId(b, net))!;
 
-/** Whether the pour has copper at a point: its outline, less its cuts, with its spokes (as the Gerber draws it). */
-function copper(z: Zone, x: number, y: number): boolean {
-  const sh = z.shape!;
-  const along = (pts: number[], w: number) => {
-    if (pts.length === 2) return Math.hypot(x - pts[0]!, y - pts[1]!) <= w / 2;
-    for (let i = 0; i + 3 < pts.length; i += 2) if (segDist(pts[i]!, pts[i + 1]!, pts[i + 2]!, pts[i + 3]!)(x, y) <= w / 2) return true;
-    return false;
-  };
-  if (sh.adds.some((a) => along(a.pts, a.w))) return true;
-  const [x0, y0, x1, y1] = sh.outline;
-  if (x < x0 || x > x1 || y < y0 || y > y1 || (sh.clip && insidePolygon(sh.clip, x, y) <= 0)) return false;
-  return !sh.cuts.some((c) => (c.k === 'circle' ? Math.hypot(x - c.x, y - c.y) <= c.d / 2 : c.k === 'rect' ? x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h : c.k === 'poly' ? insidePolygon(c.pts, x, y) >= 0 : along(c.pts, c.w)));
-}
+/** Whether the pour has copper at a point. */
+const copper = (z: Zone, x: number, y: number) => zoneContains(z, x, y);
 
 /** How far a point is from a track's copper as it is (0 inside). */
 function fromTrack(t: Track, x: number, y: number): number {
@@ -40,14 +29,17 @@ function fromTrack(t: Track, x: number, y: number): number {
   return Math.max(0, d);
 }
 
-/** The pour's nearest copper to the tracks of other nets, sampled every 0.02 mm round them. */
+/** The pour's nearest copper to the tracks of other nets: from its edges, a point every 0.01 mm along them (0 with copper on a track). */
 function nearest(b: BoardView, z: Zone): number {
+  const tracks = b.tracks.filter((t) => t.netId !== z.netId && t.layer === z.layer);
+  if (tracks.some((t) => !t.fill && copper(z, t.pts[0]!, t.pts[1]!))) return 0;
   let d = Infinity;
-  for (const t of b.tracks.filter((t) => t.netId !== z.netId && t.layer === z.layer)) {
-    const xs = t.pts.filter((_, i) => i % 2 === 0);
-    const ys = t.pts.filter((_, i) => i % 2 === 1);
-    for (let x = Math.min(...xs) - 2; x <= Math.max(...xs) + 2; x += 0.02)
-      for (let y = Math.min(...ys) - 2; y <= Math.max(...ys) + 2; y += 0.02) if (copper(z, x, y)) d = Math.min(d, fromTrack(t, x, y));
+  for (const p of z.polys) {
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      const [ax, ay, bx, by] = [p[j]!, p[j + 1]!, p[i]!, p[i + 1]!];
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.01));
+      for (let q = 0; q <= n; q++) for (const t of tracks) d = Math.min(d, fromTrack(t, ax + ((bx - ax) * q) / n, ay + ((by - ay) * q) / n));
+    }
   }
   return d;
 }
@@ -102,14 +94,14 @@ describe('the pour cut round a track: its true shape', () => {
     expect(copper(z, 10, 14)).toBe(false);
     expect(copper(z, 12 + c + 0.1, 14)).toBe(true);
     // nowhere nearer the tracks than the clearance
-    expect(nearest(b, z)).toBeGreaterThanOrEqual(c - 1e-3);
+    expect(nearest(b, z)).toBeGreaterThanOrEqual(c);
     expect(clean(b)).toEqual([]);
   });
 
   it('holds per board on twoBoards: the LED board\'s pour round its square end, the main board untouched', () => {
     const k = twoBoards();
     const led = resolveBoard(k.draftDesign(), 'LED board').id;
-    const main = k.board().zones.map((z) => z.shape);
+    const main = k.board().zones.map((z) => z.polys);
     ok(
       k,
       { op: 'set_copper_mode', mode: 'drawn', keep: false, board: 'LED board' },
@@ -121,8 +113,8 @@ describe('the pour cut round a track: its true shape', () => {
     const c = b.rules.clearance;
     expect(copper(z, 7.5 + c + 0.1, 3)).toBe(true);
     expect(copper(z, 7.5 + c - 0.05, 3)).toBe(false);
-    expect(nearest(b, z)).toBeGreaterThanOrEqual(c - 1e-3);
+    expect(nearest(b, z)).toBeGreaterThanOrEqual(c);
     expect(clean(b)).toEqual([]);
-    expect(k.board().zones.map((z) => z.shape)).toEqual(main);
+    expect(k.board().zones.map((z) => z.polys)).toEqual(main);
   });
 });

@@ -160,17 +160,26 @@ lines as comments. A build not released says `-dev` after the version.
 
 ## The faults it found, and what changed with them
 
-- **A plane round a slotted pad of another net** (`routepours.ts`, `planeShape`) was cut as a circle of
+- **A plane round a slotted pad of another net** was cut as a circle of
   the pad's narrow side, so both ends of the slot stayed in the plane: spiral2's USB-C shield (GND) on
   In2.Cu's +3V3 area, since slotted pads came in (0.4.0). It is cut as the pad's capsule now, as the
-  thermal reliefs already were. A design keeps its planes' shapes with its copper, so `capsuleCuts`
-  mends such a cut in kept copper when the board is built: no routing again.
+  thermal reliefs already were (`padPaths`, pours.ts). A design kept its planes' shapes with its copper
+  then, and such a cut was mended in kept copper when the board was built. Since 2026-12-14 no plane is
+  kept: each is made from the pads and the copper as they are whenever the board is built (layout.md
+  §20), so a design routed before the fix opens with the right cut, without routing again.
+- **Two planes on one layer.** Each plane was written as its fill, its cuts in clear polarity and its
+  spokes drawn back, so the cuts of a later plane erased spokes and joints of an earlier one; the
+  writer then kept a plane drawn over another to its own outline. Since 2026-12-14 a pour is written
+  as the polygons it is (layout.md §20; `pourDepths`, `nested` in gerber.ts): each polygon a region,
+  dark at an even nesting depth and clear at an odd one, from the outermost in; all pours of a layer
+  before its pads, vias and tracks, a plane before those it goes round. A clear polygon is a hole of
+  its own pour, where the plane round it has no copper.
 - **Pads of two nets that touch** (C13's ground pad 25 µm over U2's +3V3 tab) were reported only as
   courtyards overlapping and a mask web. `padShorts` (drc.ts) calls it `DRC.SHORT`, an error, from the
   placement on.
 - **A plane its net never reaches** (an area under parts with none of its pins, a local pour away from
-  its pads) was kept as copper joined to nothing, without a word: the router keeps the biggest island
-  when none is touched. `Zone.floating` marks it and `DRC.FLOATING_PLANE` warns.
+  its pads) was kept as copper joined to nothing, without a word: the biggest piece of a pour is kept
+  when none touches copper of its net. `Zone.floating` marks it and `DRC.FLOATING_PLANE` warns.
 
 ## The ring round each plated hole (`packages/fab/src/filecheck.ts`)
 
@@ -234,8 +243,8 @@ track, in the antipads of the GND and +12V planes, has its full pad on In1.Cu an
 `netcheck.test.ts`: the check on hand-written Gerbers (a short and its spot, overlapping pads, an open and
 the design's own opens, layers joined only through holes, a stray hole, a slot's end in a plane, a pad
 cleared, floating copper, moved parts); the files 4k7 writes for a split-plane board, a USB-C board at
-0° and 90° (and its plane as 0.6.0 cut it: the short is found, and mended), a design routed before the
-fix, and a panel; a pad short in the DRC. `ipc356.test.ts`: the columns of each field, the read-back,
+0° and 90° (and its plane as 0.6.0 cut it: the short is found), a design routed before the
+fix (its plane is made anew from the kept copper), and a panel; a pad short in the DRC. `ipc356.test.ts`: the columns of each field, the read-back,
 aliases, the same check through the netlist as through the board. `oracle.test.ts`: six generated
 boards (2 and 4 layers, planes, areas set twice, pours, keep-outs, cutouts, round corners, the USB-C
 turned every quarter, panels), each held against its netlist, and three read by tracespace. With the

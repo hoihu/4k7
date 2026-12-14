@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { boardPolygon, trackPieces, type BoardView, type PanelSide, type PanelTab, type PanelView } from '@4k7/schema';
-  import { Dropped, SvgView, linePath as path, pastDrag, polyPath, zonePath, type Pan } from '../canvas.svelte.ts';
+  import { boardPolygon, trackPieces, zonePath, type BoardView, type PanelSide, type PanelTab, type PanelView } from '@4k7/schema';
+  import { Dropped, SvgView, linePath as path, pastDrag, polyPath, type Pan } from '../canvas.svelte.ts';
 
   /**
    * The fabrication panel (mm, top view): the frame and the copies, the milled channels between
@@ -210,7 +210,7 @@
     </pattern>
     <!-- one copy of the board: pours, tracks, pads, part outlines -->
     <g id="pcopy">
-      {#each board.zones as z, i (i)}<path class="zone {z.layer === 'F.Cu' ? 'f' : 'b'}" d={z.shape?.clip ? polyPath(z.shape.clip) : zonePath(z.rects)} />{/each}
+      {#each board.zones as z, i (i)}<path class="zone {z.layer === 'F.Cu' ? 'f' : 'b'}" d={zonePath(z)} fill-rule="evenodd" />{/each}
       {#each [false, true] as top (top)}
         {#each board.tracks.filter((t) => (t.layer === 'F.Cu') === top) as t, i (i)}
           {@const pc = trackPieces(t)}

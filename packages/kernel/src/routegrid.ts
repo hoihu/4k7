@@ -365,17 +365,28 @@ export function passGrid({ input, pads, owner, order, deadline, planeOnly, histo
    */
   const holeReach = layers.map((name) => holeToCopper(input.holeCopper, false, name.startsWith('In')));
   /** Mark cells within `reach(k)` of a shape; dist(x, y) is the distance from a point to it. `drill`: the shape is a via with this hole. */
+  const reaches = new Float64Array(widths.length);
   const stamp = (l: number, net: number, x0: number, y0: number, x1: number, y1: number, extra: number, dist: (x: number, y: number) => number, drill = 0) => {
+    // how far each class keeps off the shape, and the farthest of them: the distance of a cell is
+    // worked out once for all classes
+    let far = 0;
     for (const k of CLASSES) {
       let wall = rules.clearance + extra;
       if (drill) wall = Math.max(wall, drill / 2 + holeReach[l]!);
       if (k === 2) wall = Math.max(wall, extra + rules.viaDrill / 2 + holeReach[l]! - widths[2]! / 2);
-      const reach = wall + widths[k]! / 2 + G * 0.1;
-      const i0 = Math.max(0, Math.floor((x0 - reach) / G));
-      const i1 = Math.min(W - 1, Math.ceil((x1 + reach) / G));
-      const j0 = Math.max(0, Math.floor((y0 - reach) / G));
-      const j1 = Math.min(H - 1, Math.ceil((y1 + reach) / G));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (dist(i * G, j * G) < reach) mark(k, l, j * W + i, net);
+      reaches[k] = wall + widths[k]! / 2 + G * 0.1;
+      far = Math.max(far, reaches[k]!);
+    }
+    const i0 = Math.max(0, Math.floor((x0 - far) / G));
+    const i1 = Math.min(W - 1, Math.ceil((x1 + far) / G));
+    const j0 = Math.max(0, Math.floor((y0 - far) / G));
+    const j1 = Math.min(H - 1, Math.ceil((y1 + far) / G));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const d = dist(i * G, j * G);
+        if (d >= far) continue;
+        for (const k of CLASSES) if (d < reaches[k]!) mark(k, l, j * W + i, net);
+      }
     }
   };
   /** The grid point nearest (x, y), on the board. */

@@ -38,8 +38,8 @@ describe('reading production files', () => {
       expect(flashes.some((c) => near(c, [p.x, b.outline.h - p.y])), `pad at ${p.x}, ${p.y}`).toBe(true);
     }
     expect(set.files.find((f) => f.layer.id === 'F.Mask')!.negative).toBe(true);
-    // the narrowest copper line: a track, or a plane's spoke
-    const widths = [...b.tracks.map((t) => t.width), ...b.zones.flatMap((z) => z.shape?.adds.map((a) => a.w) ?? [])];
+    // the narrowest copper line: a track (a plane's spokes are part of its regions, no lines of their own)
+    const widths = b.tracks.map((t) => t.width);
     if (widths.length) expect(s.smallestTrack).toBeCloseTo(Math.min(...widths), 6);
     expect(fabSetText(set)).toContain(`Board ${b.outline.w} × ${b.outline.h} mm (its outline)`);
   });

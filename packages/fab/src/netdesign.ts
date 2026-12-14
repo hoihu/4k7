@@ -4,7 +4,7 @@
  * leaves unrouted, and its copper areas. A panel's: every copy's, each copy's nets apart (the copies
  * are not joined), with the panel's fiducials as copper meant to be joined to nothing.
  */
-import { padPins, type BoardView, type PanelView } from '@4k7/schema';
+import { padPins, zoneBox, type BoardView, type PanelView } from '@4k7/schema';
 import type { NetDesign, NetPad, NetVia } from './netcheck.ts';
 
 export function boardNetDesign(b: BoardView, panel?: PanelView): NetDesign {
@@ -45,12 +45,7 @@ export function boardNetDesign(b: BoardView, panel?: PanelView): NetDesign {
       if (from && to) open.push([from, to]);
     }
     for (const z of b.zones) {
-      let box: [number, number, number, number] | null = z.shape ? [...z.shape.outline] : null;
-      for (let i = 0; !box && i + 3 < z.rects.length; i += 4) box = [z.rects[i]!, z.rects[i + 1]!, z.rects[i]! + z.rects[i + 2]!, z.rects[i + 1]! + z.rects[i + 3]!];
-      for (let i = 4; !z.shape && i + 3 < z.rects.length; i += 4) {
-        const r = [z.rects[i]!, z.rects[i + 1]!, z.rects[i]! + z.rects[i + 2]!, z.rects[i + 1]! + z.rects[i + 3]!];
-        box = [Math.min(box![0], r[0]!), Math.min(box![1], r[1]!), Math.max(box![2], r[2]!), Math.max(box![3], r[3]!)];
-      }
+      const box = zoneBox(z);
       if (box) areas.push({ net: net(z.netId), layer: z.layer, box: [box[0] + dx, H - (box[3] + dy), box[2] + dx, H - (box[1] + dy)] });
     }
   }

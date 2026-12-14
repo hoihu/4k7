@@ -3,7 +3,7 @@
  * placement checks. Routing (router.ts) runs on the result, and layoutBoard adds its copper and the
  * copper checks.
  */
-import { type BoardCutout, type BoardPad, type BoardPart, type BoardRules, boardStackup, type BoardView, type CopperLayer, cutoutDistance, cutoutPolygon, type Design, type Diagnostic, type DrawnCopper, type DrawnTrack, type DrawnVia, figureDepths, insideBoard, type LaidTrack, type PadAnchor, padCapsule, padPins, placeCutout, placeGraphic, placeKeepout, PLANE_AREA_MARGIN, parseAs, type PlaneArea, type RatsLine, type SchematicView, type StoredCopper, type StoredPlacement, type Track, type UnroutedConnection, type Via, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
+import { type Zone, type BoardCutout, type BoardPad, type BoardPart, type BoardRules, boardStackup, type BoardView, type CopperLayer, cutoutDistance, cutoutPolygon, type Design, type Diagnostic, type DrawnCopper, type DrawnTrack, type DrawnVia, figureDepths, insideBoard, type LaidTrack, type PadAnchor, padCapsule, padPins, placeCutout, placeGraphic, placeKeepout, PLANE_AREA_MARGIN, parseAs, type PlaneArea, type RatsLine, type SchematicView, type StoredCopper, type StoredPlacement, type Track, type UnroutedConnection, type Via, VIA_PITCH, viaCurrentFor, type ViaGroup, viasForCurrent } from '@4k7/schema';
 import { boardName, ownTrackWidth, powerCarriers } from './boards.ts';
 import { stableJson } from './canonical.ts';
 import { type Board as CongestionBoard, congestion } from './congestion.ts';
@@ -13,7 +13,7 @@ import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isP
 import { viewOf } from './drawing.ts';
 import { userRuleDrc } from './userrules.ts';
 import { acidDrc, type BulkCap, bulkCapViaDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeGapDrc, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
-import { dropSlivers, fabCopperDrc, fabPlacementDrc, holeCopperDrc } from './fabdrc.ts';
+import { fabCopperDrc, fabPlacementDrc, holeCopperDrc } from './fabdrc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { keepoutDrc } from './keepout.ts';
 import { impedanceDrc, pourGaps, resolveImpedance, ruleWidth } from './lines.ts';
@@ -22,8 +22,7 @@ import { panelTabDrc, panelView } from './panel.ts';
 import { CORNER, cornerAt, type Item, padNet, placeParts, rotate, settingsPlanes, swapped } from './placer.ts';
 import { testPointLabel } from './testpoints.ts';
 import { route, type RouteInput, type RouteProgress } from './router.ts';
-import { capsuleCuts, padCutsNow, regrowDeadCuts, solidVias, squareSpokes } from './routepours.ts';
-import { trimPours } from './pourwidth.ts';
+import { fillPours, POUR_MIN_WIDTH } from './pours.ts';
 
 /**
  * A drop via's spot on the board, from its offset to the pad's centre in the footprint's own frame
@@ -48,6 +47,8 @@ const silkFacts = new Memo<{ off: number; depth: number[] }>('silkscreen graphic
 
 /** The panel: of the outline and the panel's settings, not of where the parts stand. */
 const panels = new Memo<ReturnType<typeof panelView>>('panel', 4);
+// (the pours of copper the design keeps: made again from that copper and the board as it is now)
+const pours = new Memo<Zone[]>('pours', 4);
 
 /**
  * The board as placed now. Shared with whoever else asks (derive.ts): read it, and take a copy to
@@ -320,7 +321,9 @@ export function routerCopperIds(d: Design, placed: BoardView, copper: { tracks: 
 }
 
 /** Bump when what StoredCopper holds changes meaning: copper kept by an older version is routed again. */
-const COPPER_FORMAT = 2;
+// (3: what a pour joins is read from its polygons, and a pour keeps its minimum width everywhere: copper routed
+// before may lean on a passage narrower than that. See docs/design/layout.md §20.)
+const COPPER_FORMAT = 3;
 
 /**
  * The board as placed (`b`): routed and its copper checked when the route step was taken for this placement (or `route`).
@@ -414,7 +417,6 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     key,
     tracks: r.tracks,
     vias: r.vias,
-    zones: r.zones,
     groups: r.groups,
     open: r.failed.map(({ netId, a, b: pb, ...why }) => ({ netId, a: index.get(a)!, b: index.get(pb)!, ...why })),
     nets: r.netsTotal,
@@ -427,9 +429,15 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     ...(r.laid?.length ? { laid: r.laid } : {}),
     ...(r.locked?.length ? { locked: r.locked } : {}),
   });
+  // (the pours of a board just routed come with its result)
+  let fresh: Zone[] | null = null;
+  const routedNow = (r: ReturnType<typeof route>) => {
+    fresh = r.zones;
+    return toCopper(r);
+  };
   const copper =
     kept ??
-    toCopper(
+    routedNow(
       route(
         boardRouteInput(d, b, {
           ...(keep ? { keep } : {}),
@@ -465,11 +473,8 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     routing: 'done',
     tracks: copper.tracks,
     vias: copper.vias,
-    // (planes kept from before 0.6.1: an oval pad of another net cut as the capsule it is; from
-    // 0.7.0 or earlier: their own vias joined solid, without the relief they had, and their dead
-    // islands cut with the clearance round them, and their relief spokes square-ended inside the pour;
-    // and cut again round a pad set_footprint changed)
-    zones: kept ? squareSpokes(padCutsNow(regrowDeadCuts(solidVias(capsuleCuts(copper.zones, pads), copper.vias), b.outline), pads, planes, b.rules.clearance, holeCopper), pads) : copper.zones,
+    // the pours: made for the copper as it lies and the board as it is now (pours.ts), never kept
+    zones: fresh ?? pourZones(d, b, copper),
     planes,
     ratsnest: ratsnest(b.parts, connected),
     stats: {
@@ -500,10 +505,6 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     ...(copper.stopped ? { stopped: true } : {}),
     ...(copper.reused ? { reused: copper.reused } : {}),
   };
-  // pour copper narrower than a pour is left (layout.md §5.1), then narrower than the fab makes (fab-rules.md), is
-  // taken out before anything reads or checks the pours
-  trimPours(routed);
-  const slivers = dropSlivers(routed);
   // the polarity marks again, clear of the vias the routing put down
   const marked = placeMarks(routed);
   routed.parts = marked.parts;
@@ -513,7 +514,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
   routed.current = currentCheck(d, routed);
   const viaIds = b.drawn ? undefined : new Map(routerCopperIds(d, b, routed).vias);
   const carriers = powerCarriers(d, b.rules.track);
-  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...slivers, ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...bulkCapViaDrc(routed, bulkCaps(d, b)), ...userRuleDrc(d, routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed, undefined, (id) => carriers.has(id)) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
+  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds),  ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...bulkCapViaDrc(routed, bulkCaps(d, b)), ...userRuleDrc(d, routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed, undefined, (id) => carriers.has(id)) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
   // a connection the agent laid that found no way: the router routed it its own way, and says why
   for (const t of routed.laid ?? []) {
     if (t.laid !== false) continue;
@@ -589,6 +590,14 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
  * The router's input for the board as placed (`b`, from placeBoard): parts, outline, planes, the
  * vias placed on purpose and, with drawn copper, that copper; `extra` adds to it.
  */
+/** The pours of the copper a design keeps, for the board as it stands (remembered by what they are made from). */
+function pourZones(d: Design, b: BoardView, copper: Pick<StoredCopper, 'tracks' | 'vias'>): Zone[] {
+  const { outline, layers, rules, parts, cornerRadius, shape, cutouts, keepouts, planes, holeCopper, pourGaps, pourMinWidth } = boardRouteInput(d, b);
+  const input = { outline, layers, rules, parts, cornerRadius, shape, cutouts, keepouts, planes, holeCopper, pourGaps, pourMinWidth };
+  const pads = parts.map((p) => p.pads.map((q) => [q.x, q.y, q.w, q.h, q.shape, q.layers, q.netId, q.drill, q.slot, q.npth]));
+  return pours.get(JSON.stringify([{ ...input, parts: pads }, copper.tracks, copper.vias]), () => fillPours(input, copper.tracks, copper.vias).zones);
+}
+
 export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInput> = {}): RouteInput {
   const { powerNets, planes, netWidths, trunks, branches, gaps, routeFirst, netLayers, holeCopper, bulk } = routeSetup(d, b);
   // the lines at a set impedance and the planes under them (the router keeps those planes whole)
@@ -613,6 +622,7 @@ export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInp
     ...(Object.keys(netLayers).length ? { netLayers } : {}),
     ...(Object.keys(gaps).length ? { pourGaps: gaps } : {}),
     ...(holeCopper ? { holeCopper } : {}),
+    ...((b.fab?.limits.track ?? 0) > POUR_MIN_WIDTH ? { pourMinWidth: b.fab!.limits.track } : {}),
     ...(lines.length ? { lines } : {}),
     ...(b.impedance?.some((v) => v.layers.length) ? { controlled: b.impedance.filter((v) => v.layers.length).map((v) => ({ id: v.id, nets: v.nets, layers: v.layers.map((l) => ({ layer: l.layer, width: l.width, ...(l.gap !== undefined ? { gap: l.gap } : {}) })) })), netNames: b.netNames } : {}),
     planes: planes.map(({ netId, layer, area, style }) => ({ netId, layer, ...(area ? { area } : {}), ...(style ? { style } : {}) })),

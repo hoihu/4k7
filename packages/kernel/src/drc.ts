@@ -1,9 +1,9 @@
 /**
- * Copper design-rule check on exact geometry, independent of the router's grid: clearance
- * between tracks, vias and pads of different nets on the same layer.
+ * Copper design-rule check on exact geometry, independent of the router's grid and of the pours'
+ * filler: clearance between tracks, vias, pads and pours of different nets on the same layer.
  */
-import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen, zoneAddPiece } from '@4k7/schema';
-import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track, TrackCap } from '@4k7/schema';
+import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
+import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track, TrackCap, Zone } from '@4k7/schema';
 import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, reversePts, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
 import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, trackTakesPad, viaHoleInPad } from './keep.ts';
 
@@ -28,7 +28,6 @@ export interface CopperItem {
 }
 
 const EPS = 0.005;
-
 
 /** How a track or via is named in a finding: by its id where it is drawn copper. */
 export const copperName = (b: Pick<BoardView, 'netNames'>, kind: 'track' | 'via', x: { netId: string }) => {
@@ -107,24 +106,6 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
     const r = v.pad / 2;
     for (const layer of b.layers) items.push({ net: v.netId, layer, shape: { kind: 'seg', ax: v.x, ay: v.y, bx: v.x, by: v.y, r }, bb: [v.x - r, v.y - r, v.x + r, v.y + r], what: copperName(b, 'via', v), ...(idOf(v) ? { id: idOf(v) } : {}), track: true });
   }
-
-  for (const z of b.zones) {
-    for (let i = 0; i + 3 < z.rects.length; i += 4) {
-      const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
-      items.push({ net: z.netId, layer: z.layer, shape: { kind: 'rect', x0: x, y0: y, x1: x + w, y1: y + h }, bb: [x, y, x + w, y + h], what: `${b.netNames[z.netId] ?? z.netId} pour`, track: true });
-    }
-    // its thermal-relief spokes are copper of it too, past the grid's fill (docs/design/layout.md §5.1)
-    for (const a of z.shape?.adds ?? []) {
-      const piece = zoneAddPiece(a);
-      const shape: Shape = 'poly' in piece ? { kind: 'poly', pts: piece.poly } : { kind: 'seg', ax: piece.stroke[0]!, ay: piece.stroke[1]!, bx: piece.stroke.at(-2)!, by: piece.stroke.at(-1)!, r: piece.w / 2 };
-      const pts = 'poly' in piece ? piece.poly : piece.stroke;
-      const xs = pts.filter((_, i) => i % 2 === 0);
-      const ys = pts.filter((_, i) => i % 2 === 1);
-      const g = 'poly' in piece ? 0 : piece.w / 2;
-      const of = b.parts.flatMap((p) => p.pads.filter((q) => Math.abs(q.x - a.pts[0]!) < 0.002 && Math.abs(q.y - a.pts[1]!) < 0.002).map((q) => `${p.refdes}.${q.number}`))[0];
-      items.push({ net: z.netId, layer: z.layer, shape, bb: [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g], what: `the ${b.netNames[z.netId] ?? z.netId} pour's thermal spoke${of ? ` at ${of}` : ''}`, track: true });
-    }
-  }
   const c = b.rules.clearance;
   const viaIssues: Diagnostic[] = [];
   if (!b.rules.viaInPad) {
@@ -169,10 +150,10 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
   // the hint that it is open (the hint must not hide the error)
   const off = new Set(viaIssues.filter((x) => x.code === 'DRC.VIA_IN_PAD').map((x) => `${x.at!.x},${x.at!.y}`));
   const vias = viaIssues.filter((x) => x.code !== 'DRC.VIA_IN_PAD_FILL' || !off.has(`${x.at!.x},${x.at!.y}`));
-  // what is close enough to look at: leftmost first, as the findings are listed
+  // what is close enough to look at: leftmost first, as the findings are listed, then what is too close to a pour
   const out: Diagnostic[] = [];
   const seen = new Set<string>();
-  for (const [A, B, gap] of closePairs(items, c, focus)) {
+  for (const [A, B, gap] of [...closePairs(items, c, focus), ...pourPairs(b, items, c, focus)]) {
     const nets = [A.net, B.net].sort().join('|');
     const at = centre(A.shape);
     const key = `${nets}@${Math.round(at.x)},${Math.round(at.y)}`;
@@ -290,16 +271,13 @@ const ROW_MM = 1;
 
 /**
  * The pairs of items of different nets on one layer that are closer than `c`, with their gap, the
- * leftmost first (each pair as leftmost, other). A pour is thousands of rectangles of one net, so
- * per layer the items are listed by row of the board, and only what is not a pour's rectangle goes
- * looking for its neighbours; rectangles only look for those of another net's pour. `focus`: only
- * from these drawn tracks and vias (by id). Pad-to-pad spacing is the footprint's and the placer's
- * business.
+ * leftmost first (each pair as leftmost, other). Per layer the items are listed by row of the
+ * board, and each looks for its neighbours in its rows. `focus`: only from these drawn tracks and
+ * vias (by id). Pad-to-pad spacing is the footprint's and the placer's business.
  */
 export function closePairs(items: CopperItem[], c: number, focus?: Set<string>): [CopperItem, CopperItem, number][] {
   const before = (a: number, b: number) => items[a]!.bb[0] < items[b]!.bb[0] || (items[a]!.bb[0] === items[b]!.bb[0] && a < b);
-  const pour = (it: CopperItem) => it.shape.kind === 'rect' && it.track;
-  const asks = (it: CopperItem, pours: Set<string>) => (focus ? !!it.id && focus.has(it.id) : !pour(it) || pours.size > 1);
+  const asks = (it: CopperItem) => !focus || (!!it.id && focus.has(it.id));
   const hits: [number, number, number][] = [];
   const byLayer = new Map<CopperLayer, number[]>();
   items.forEach((it, i) => {
@@ -309,7 +287,6 @@ export function closePairs(items: CopperItem[], c: number, focus?: Set<string>):
   });
   const lastAsker = new Int32Array(items.length).fill(-1);
   for (const list of byLayer.values()) {
-    const pours = new Set(list.filter((i) => pour(items[i]!)).map((i) => items[i]!.net));
     let [y0, y1] = [Infinity, -Infinity];
     for (const i of list) {
       y0 = Math.min(y0, items[i]!.bb[1]);
@@ -320,7 +297,7 @@ export function closePairs(items: CopperItem[], c: number, focus?: Set<string>):
     for (const i of list) for (let r = rowOf(items[i]!.bb[1]); r <= rowOf(items[i]!.bb[3]); r++) rows[r]!.push(i);
     for (const a of list) {
       const A = items[a]!;
-      if (!asks(A, pours)) continue;
+      if (!asks(A)) continue;
       const [from, to] = [Math.max(0, rowOf(A.bb[1] - c)), Math.min(rows.length - 1, rowOf(A.bb[3] + c))];
       for (let r = from; r <= to; r++) {
         for (const b of rows[r]!) {
@@ -329,7 +306,7 @@ export function closePairs(items: CopperItem[], c: number, focus?: Set<string>):
           const B = items[b]!;
           if (A.net === B.net || (!A.track && !B.track)) continue;
           // (two that both ask: the one further left takes it)
-          if (asks(B, pours) && before(b, a)) continue;
+          if (asks(B) && before(b, a)) continue;
           const [l, m] = before(a, b) ? [A, B] : [B, A];
           if (m.bb[0] > l.bb[2] + c || m.bb[1] > l.bb[3] + c || l.bb[1] > m.bb[3] + c) continue;
           const gap = shapeGap(l.shape, m.shape);
@@ -342,11 +319,122 @@ export function closePairs(items: CopperItem[], c: number, focus?: Set<string>):
   return hits.map(([l, m, gap]) => [items[l]!, items[m]!, gap]);
 }
 
+/** A pour's edges (ax, ay, bx, by, flat) by the rows of the board they cross, remembered per pour. See docs/design/layout.md §20. */
+const pourRows = new WeakMap<object, Map<number, number[]>>();
+function rowsOf(z: Pick<Zone, 'polys'>): Map<number, number[]> {
+  let rows = pourRows.get(z.polys);
+  if (rows) return rows;
+  pourRows.set(z.polys, (rows = new Map()));
+  for (const p of z.polys) {
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      const [ax, ay, bx, by] = [p[j]!, p[j + 1]!, p[i]!, p[i + 1]!];
+      for (let r = Math.floor(Math.min(ay, by) / ROW_MM); r <= Math.floor(Math.max(ay, by) / ROW_MM); r++) (rows.get(r) ?? rows.set(r, []).get(r)!).push(ax, ay, bx, by);
+    }
+  }
+  return rows;
+}
+
+/** Whether a point lies in a pour's copper (even-odd, as zoneContains), by the edges of its row only. */
+export function inPour(z: Pick<Zone, 'polys'>, x: number, y: number): boolean {
+  const e = rowsOf(z).get(Math.floor(y / ROW_MM)) ?? [];
+  let inside = false;
+  for (let k = 0; k < e.length; k += 4) {
+    const ay = e[k + 1]!;
+    const by = e[k + 3]!;
+    if (ay > y !== by > y && x < e[k]! + ((y - ay) * (e[k + 2]! - e[k]!)) / (by - ay)) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * The gap between a shape and a pour's copper, its polygons as they are: to the nearest edge within
+ * `reach` of the shape (Infinity with none), 0 or less where they touch or the shape lies in the copper.
+ */
+export function pourGap(z: Pick<Zone, 'polys'>, s: Shape, reach: number): number {
+  const rows = rowsOf(z);
+  const bb = shapeBox(s);
+  const [x0, y0, x1, y1] = [bb[0] - reach, bb[1] - reach, bb[2] + reach, bb[3] + reach];
+  let gap = Infinity;
+  for (let r = Math.floor(y0 / ROW_MM); r <= Math.floor(y1 / ROW_MM); r++) {
+    const e = rows.get(r);
+    if (!e) continue;
+    for (let k = 0; k < e.length; k += 4) {
+      const ax = e[k]!;
+      const ay = e[k + 1]!;
+      const bx = e[k + 2]!;
+      const by = e[k + 3]!;
+      if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1)) continue;
+      gap = Math.min(gap, shapeGap(s, { kind: 'seg', ax, ay, bx, by, r: 0 }));
+    }
+  }
+  // (no edge on it: all of it lies in the copper, or none)
+  const at = centre(s);
+  return gap > 0 && inPour(z, at.x, at.y) ? 0 : gap;
+}
+
+/**
+ * The copper of other nets closer than `c` to a pour on its layer (each pair as that copper, the
+ * pour, their gap), and two nets' pours on a layer closer than that (at each edge of one). Measured
+ * on the pour's polygons, which hold its thermal spokes; the filler keeps the clearance by
+ * construction, and this is the check of it. `focus`: only these drawn tracks and vias (by id).
+ * See docs/design/layout.md §20.
+ */
+function pourPairs(b: BoardView, items: CopperItem[], c: number, focus?: Set<string>): [CopperItem, CopperItem, number][] {
+  const out: [CopperItem, CopperItem, number][] = [];
+  const name = (z: Zone) => `${b.netNames[z.netId] ?? z.netId} pour`;
+  // (a pour as an item: where it is too close)
+  const as = (z: Zone, shape: Shape, what = name(z)): CopperItem => ({ net: z.netId, layer: z.layer, shape, bb: shapeBox(shape), what, track: true });
+  for (const z of b.zones) {
+    for (const A of items) {
+      if (A.layer !== z.layer || A.net === z.netId || (focus && !(A.id && focus.has(A.id)))) continue;
+      const gap = pourGap(z, A.shape, c - EPS);
+      if (gap >= c - EPS) continue;
+      // (named as the thermal spoke where that is the pour's copper nearest to it)
+      const spoke = z.spokes.find((s) => shapeGap(A.shape, { kind: 'poly', pts: buttCorners(s.pts, s.w) }) <= Math.max(0, gap) + EPS);
+      const of = spoke && b.parts.flatMap((p) => p.pads.filter((q) => Math.abs(q.x - spoke.pts[0]!) < 0.002 && Math.abs(q.y - spoke.pts[1]!) < 0.002).map((q) => `${p.refdes}.${q.number}`))[0];
+      out.push([A, as(z, A.shape, spoke ? `the ${name(z)}'s thermal spoke${of ? ` at ${of}` : ''}` : undefined), gap]);
+    }
+  }
+  if (focus) return out;
+  // two nets' pours on a layer: the edges of the one with fewer against the other; with none too
+  // close their outlines do not cross, and a ring of the other may still lie in the first's copper
+  const size = (z: Zone) => z.polys.reduce((n, p) => n + p.length, 0);
+  for (const [i, z] of b.zones.entries()) {
+    for (const o of b.zones.slice(i + 1)) {
+      if (o.layer !== z.layer || o.netId === z.netId) continue;
+      const [small, big] = size(z) <= size(o) ? [z, o] : [o, z];
+      const before = out.length;
+      for (const p of small.polys) {
+        for (let k = 0, j = p.length - 2; k < p.length; j = k, k += 2) {
+          const edge: Shape = { kind: 'seg', ax: p[j]!, ay: p[j + 1]!, bx: p[k]!, by: p[k + 1]!, r: 0 };
+          const gap = pourGap(big, edge, c - EPS);
+          if (gap < c - EPS) out.push([as(small, edge), as(big, edge), gap]);
+        }
+      }
+      if (out.length > before) continue;
+      for (const p of big.polys) {
+        const at: Shape = { kind: 'seg', ax: p[0]!, ay: p[1]!, bx: p[0]!, by: p[1]!, r: 0 };
+        if (inPour(small, p[0]!, p[1]!)) out.push([as(big, at), as(small, at), 0]);
+      }
+    }
+  }
+  return out;
+}
+
 export const padShape = (pad: BoardPad): Shape =>
   pad.shape === 'round' ? { kind: 'seg', ...padCapsule(pad) } : { kind: 'rect', x0: pad.x - pad.w / 2, y0: pad.y - pad.h / 2, x1: pad.x + pad.w / 2, y1: pad.y + pad.h / 2 };
 
 /** The gap between the copper of two pads (0 where they touch). */
 export const padGap = (a: BoardPad, b: BoardPad) => Math.max(0, shapeGap(padShape(a), padShape(b)));
+
+/** The box round a shape (x0, y0, x1, y1). */
+function shapeBox(s: Shape): [number, number, number, number] {
+  if (s.kind === 'rect') return [s.x0, s.y0, s.x1, s.y1];
+  if (s.kind === 'seg') return [Math.min(s.ax, s.bx) - s.r, Math.min(s.ay, s.by) - s.r, Math.max(s.ax, s.bx) + s.r, Math.max(s.ay, s.by) + s.r];
+  const xs = s.pts.filter((_, i) => i % 2 === 0);
+  const ys = s.pts.filter((_, i) => i % 2 === 1);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
 
 function centre(s: Shape) {
   if (s.kind === 'poly') return { x: s.pts.filter((_, i) => i % 2 === 0).reduce((u, v) => u + v, 0) / (s.pts.length / 2), y: s.pts.filter((_, i) => i % 2 === 1).reduce((u, v) => u + v, 0) / (s.pts.length / 2) };
@@ -541,14 +629,7 @@ function padPlane(b: BoardView, pad: Pad, netId: string) {
 
 /** Whether the pad lies in its own net's pour on its own layer (the pour spreads the current). */
 function padPoured(b: BoardView, pad: Pad, netId: string): boolean {
-  return b.zones.some((z) => {
-    if (z.netId !== netId || !pad.layers.includes(z.layer)) return false;
-    for (let i = 0; i + 3 < z.rects.length; i += 4) {
-      const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
-      if (x < pad.x + pad.w / 2 + 0.5 && x + w > pad.x - pad.w / 2 - 0.5 && y < pad.y + pad.h / 2 + 0.5 && y + h > pad.y - pad.h / 2 - 0.5) return true;
-    }
-    return false;
-  });
+  return b.zones.some((z) => z.netId === netId && pad.layers.includes(z.layer) && pourGap(z, padShape(pad), 0.5) < 0.5);
 }
 
 /**
@@ -948,7 +1029,7 @@ export function drawnDrc(b: BoardView, focus?: Set<string>, power?: (netId: stri
       b.tracks.some((o) => (o as { id?: string }).id !== id && o.netId === t.netId && o.layer === t.layer && segmentsOf(o.pts).some(([ax, ay, bx, by]) => segDist(ax, ay, bx, by)(x, y) <= (o.width + t.width) / 2 + EPS));
     // (a pour: as filled, or where it will fill when only the placement is known, as for the check of an op)
     const poured = (x: number, y: number) =>
-      b.zones.length ? b.zones.some((z) => z.netId === t.netId && z.layer === t.layer && inRects(z.rects, x, y)) : b.planes.some((pl) => pl.netId === t.netId && pl.layer === t.layer && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
+      b.zones.length ? b.zones.some((z) => z.netId === t.netId && z.layer === t.layer && inPour(z, x, y)) : b.planes.some((pl) => pl.netId === t.netId && pl.layer === t.layer && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
     const ends = [[t.pts[0]!, t.pts[1]!, 'start'], [t.pts.at(-2)!, t.pts.at(-1)!, 'end']] as const;
     // one straight piece square at both ends is a rectangle (draw_rect): it has no loose end where it
     // overlaps copper of its net anywhere, as a pour would
@@ -1040,7 +1121,7 @@ function redundantViaDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
   // whether a point lies in the net's pour or plane on a layer (with a filled pour: a ring round it too)
   const pourAt = (netId: string, l: CopperLayer, x: number, y: number, r: number): object[] =>
     b.zones.length
-      ? b.zones.filter((z) => z.netId === netId && z.layer === l && (inRects(z.rects, x, y) || [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => inRects(z.rects, x + dx! * (r + 0.3), y + dy! * (r + 0.3)))))
+      ? b.zones.filter((z) => z.netId === netId && z.layer === l && (inPour(z, x, y) || [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => inPour(z, x + dx! * (r + 0.3), y + dy! * (r + 0.3)))))
       : b.planes.filter((pl) => pl.netId === netId && pl.layer === l && (!pl.area || (x >= pl.area[0] && y >= pl.area[1] && x <= pl.area[2] && y <= pl.area[3])));
   const gone = new Set<object>();
   // (newest first: of two that make each other redundant, the one drawn later is named)
@@ -1089,7 +1170,7 @@ function redundantViaDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
           for (let s = 0; s <= steps; s++) {
             const [x, y] = [v.x + ((hx - v.x) * s) / steps, v.y + ((hy - v.y) * s) / steps];
             const clear = Math.hypot(x - v.x, y - v.y) <= v.pad / 2 + 0.6 || (h.k === 'pad' ? padPointDist(h.pad, x, y) : Math.hypot(x - hx, y - hy) - hr) <= 0.6;
-            if (!clear && !inRects(z.rects, x, y)) return false;
+            if (!clear && !inPour(z, x, y)) return false;
           }
           return true;
         });
@@ -1134,11 +1215,6 @@ export function jogOf(pts: number[], width: number): { what: string; x: number; 
   }
   return null;
 }
-
-const inRects = (rects: number[], x: number, y: number) => {
-  for (let i = 0; i + 3 < rects.length; i += 4) if (x >= rects[i]! && y >= rects[i + 1]! && x <= rects[i]! + rects[i + 2]! && y <= rects[i + 1]! + rects[i + 3]!) return true;
-  return false;
-};
 
 /** The angle (degrees, 0–180) between two directions. */
 const angleBetween = (a: [number, number], b: [number, number]) => (Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b))))) * 180) / Math.PI;
@@ -1202,7 +1278,7 @@ export function acidDrc(b: BoardView, focus?: Set<string>): Diagnostic[] {
         const filled =
           pads.some((pd) => pd.netId === n.netId && (pd.drill || pd.layers.includes(n.layer)) && padPointDist(pd, px, py) < EPS) ||
           b.vias.some((v) => v.netId === n.netId && Math.hypot(v.x - px, v.y - py) < v.pad / 2) ||
-          b.zones.some((z) => z.netId === n.netId && z.layer === n.layer && inRects(z.rects, px, py)) ||
+          b.zones.some((z) => z.netId === n.netId && z.layer === n.layer && inPour(z, px, py)) ||
           all.some((o) => o.t.netId === n.netId && o.t.layer === n.layer && segDist(o.a[0], o.a[1], o.b[0], o.b[1])(px, py) < o.t.width / 2);
         if (!filled) worst = deg;
       }
@@ -1267,8 +1343,8 @@ export function neckDrc(b: BoardView, widthOf: (netId: string, layer: CopperLaye
 }
 
 /**
- * Pads joined to their pour through thermal reliefs (a ring cut round the pad, spokes drawn back
- * where no other net is in the way): with fewer than two spokes the joint is weak, and a pad left
+ * Pads joined to their pour through thermal reliefs (a ring left open round the pad, spokes across
+ * it where no other net is in the way, Zone.spokes): with fewer than two spokes the joint is weak, and a pad left
  * with none is cut off from the pour (an error for a surface pad that no track of its net reaches
  * either). A pad of a plane styled `thermal: false`, or with thermal vias, is joined solid and not
  * counted; a pad a track of the net joins on the layer is let be.
@@ -1276,7 +1352,6 @@ export function neckDrc(b: BoardView, widthOf: (netId: string, layer: CopperLaye
 export function thermalDrc(b: BoardView): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const z of b.zones) {
-    if (!z.shape) continue;
     if (b.planes.find((pl) => pl.netId === z.netId && pl.layer === z.layer)?.style?.thermal === false) continue;
     const net = b.netNames[z.netId] ?? z.netId;
     for (const part of b.parts) {
@@ -1284,8 +1359,8 @@ export function thermalDrc(b: BoardView): Diagnostic[] {
         if (pad.netId !== z.netId || pad.npth || !(pad.drill || pad.layers.includes(z.layer))) continue;
         if (b.vias.some((v) => v.inPad && v.netId === z.netId && padPointDist(pad, v.x, v.y) < EPS)) continue;
         // (a pad the pour does not reach has no ring: no pour a little way out from it)
-        if (![[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => inRects(z.rects, pad.x + dx! * (pad.w / 2 + 0.5), pad.y + dy! * (pad.h / 2 + 0.5)))) continue;
-        const spokes = z.shape.adds.filter((a) => Math.abs(a.pts[0]! - pad.x) < 0.002 && Math.abs(a.pts[1]! - pad.y) < 0.002).length;
+        if (![[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => inPour(z, pad.x + dx! * (pad.w / 2 + 0.5), pad.y + dy! * (pad.h / 2 + 0.5)))) continue;
+        const spokes = z.spokes.filter((a) => Math.abs(a.pts[0]! - pad.x) < 0.002 && Math.abs(a.pts[1]! - pad.y) < 0.002).length;
         if (spokes >= 2 || b.tracks.some((t) => t.netId === z.netId && t.layer === z.layer && segmentsOf(t.pts).some(([ax, ay, bx, by]) => padSegDist(pad, ax, ay, bx, by) < EPS))) continue;
         const cut = spokes === 0 && !pad.drill;
         out.push({
