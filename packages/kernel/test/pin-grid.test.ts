@@ -4,14 +4,14 @@ import { buck, twoBoards } from './fixtures.ts';
 
 /**
  * place_symbol puts a symbol so its pin ends land on the 100-mil grid: the result is snapped, not
- * the move, so a part the auto-layout left off the grid comes onto it (hoihu/4k7#459, #461).
+ * the move, so a part off the grid (drawn by an older version) comes onto it (hoihu/4k7#459, #461).
  * See docs/design/schematic-drawing.md §2a.
  */
 
 const GRID = 100;
 const onGrid = (v: number) => ((v % GRID) + GRID) % GRID === 0;
 
-/** C1 and R1 side by side on A3: the auto-layout puts them 30 mil off the grid in y. */
+/** C1 and R1 side by side on A3 (the auto-layout put them 30 mil off the grid in y before #461). */
 function capAndResistor(): Kernel {
   const k = new Kernel();
   const r = k.transact({
@@ -37,9 +37,9 @@ const place = (k: Kernel, ref: string, x: number, y: number, extra: object = {})
 };
 
 describe('place_symbol puts pin ends on the grid', () => {
-  it('an upright capacitor the layout left off the grid lands with its pins on it, at y 8300 and 8340', () => {
+  it('an upright capacitor lands with its pins on the grid, at y 8300 and 8340', () => {
     const k = capAndResistor();
-    expect(allOnGrid(k, 'C1')).toBe(false); // the layout's offset this test is about
+    expect(allOnGrid(k, 'C1')).toBe(true); // the layout puts it on the grid too (autolayout-grid.test.ts)
     place(k, 'C1', 3000, 8300);
     expect(pinEnds(k, 'C1')).toEqual([{ x: 3000, y: 8100 }, { x: 3000, y: 8500 }]);
     place(k, 'C1', 3000, 8340);
@@ -52,7 +52,7 @@ describe('place_symbol puts pin ends on the grid', () => {
 
   it('a lying capacitor lands with its pins on the grid', () => {
     const k = buck({ accept: true });
-    expect(allOnGrid(k, 'C1')).toBe(false); // the layout put it at x …30
+    expect(allOnGrid(k, 'C1')).toBe(true); // (the layout put it at x …30 before #461)
     place(k, 'C1', 2030, 6000, { orient: 'lying' });
     expect(allOnGrid(k, 'C1')).toBe(true);
     expect(pinEnds(k, 'C1').every((p) => p.y === 6000)).toBe(true);
@@ -71,7 +71,7 @@ describe('place_symbol puts pin ends on the grid', () => {
   it('holds on the second board of a two-board design', () => {
     const k = twoBoards();
     const led = k.state().view.sheets.findIndex((s) => s.name === 'LED');
-    expect(allOnGrid(k, 'R4', led)).toBe(false); // the layout put it at x 6085
+    expect(allOnGrid(k, 'R4', led)).toBe(true); // (the layout put it at x 6085 before #461)
     const r = k.transact({ summary: 'cap on LED board', ops: [
       { op: 'add_part', part: 'generic:C', refdes: 'C9', params: { capacitance: '1u' }, sheet: 'LED' },
       { op: 'connect', pins: ['C9.1', 'J3.1'], net: '+3V3' },

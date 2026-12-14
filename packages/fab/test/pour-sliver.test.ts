@@ -11,12 +11,12 @@ const ok = (k: Kernel, ...o: unknown[]) => {
   const r = k.transact({ summary: 'sliver', ops: o as never });
   expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
 };
-/** A track of `net` along y with a GND pour on F.Cu whose top edge leaves a `strip` wide strip above its clearance (as in the kernel's pour-sliver test). */
+/** A track of `net` along y with a GND pour on F.Cu (3 mm deep, its bottom edge clear of the buck's pads) whose top edge leaves a `strip` wide strip above its clearance (as in the kernel's pour-sliver test; 3 mm deep, clear of the buck's pads). */
 const trackUnderPourEdge = (net: string, x0: number, x1: number, y: number, strip: number, on: { board?: string } = {}) => [
   { op: 'set_copper_mode', mode: 'drawn', keep: false, ...on },
   { op: 'erase_copper', all: true, ...on },
   { op: 'draw_track', net, from: [x0, y], to: [x1, y], ...on },
-  { op: 'set_plane', layer: 'F.Cu', net: 'GND', rect: { x_mm: x0 - 1, y_mm: y - 0.325 - strip, width_mm: x1 - x0 + 2, height_mm: 4 }, ...on },
+  { op: 'set_plane', layer: 'F.Cu', net: 'GND', rect: { x_mm: x0 - 1, y_mm: y - 0.325 - strip, width_mm: x1 - x0 + 2, height_mm: 3 }, ...on },
 ];
 /** The F.Cu Gerber read back and drawn on a 0.01 mm grid: the copper area (mm²) inside board box [x0, y0, x1, y1], and outside it within `all`. */
 function copper(b: BoardView, box: number[], all: number[]): { inside: number; outside: number } {

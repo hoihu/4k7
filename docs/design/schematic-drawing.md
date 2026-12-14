@@ -39,8 +39,14 @@ authority to say where components go; the editor wires them up. So, as for the b
 
 - **`place_symbol`** pins a part's symbol centre on a page (mils from the paper's top-left), at
   the nearest spot where its pin ends land on the 100-mil grid: the result is snapped, not the move,
-  so a part the layout left off the grid (a capacitor at …60) comes onto it when it is moved (a
-  turn or flip where it stands leaves it there). An IC or connector takes the small parts at its pins with it, still wired;
+  so a part off the grid (a capacitor at …60, drawn before the layout kept to the grid) comes onto it
+  when it is moved (a turn or flip where it stands leaves it there). The auto-layout keeps to the
+  same grid: within a cell (an IC with its small parts, a regulator in power flow, a chain) the
+  parts stand on it relative to each other (column widths `satWidth` and the decoupling rows in
+  whole 100 mil), and wherever a cell, a line of cells or a block is moved onto its page
+  (`moveOnGrid` in layout.ts, with place_symbol's `onGrid`) the move is the one nearest the wanted
+  spot that puts its pin ends on the grid, so its wires move with them. Only a symbol turned by 45°
+  (a bridge's diodes) has pins off it. An IC or connector takes the small parts at its pins with it, still wired;
   a two-pin part placed on its own stands apart, wired to its neighbours where that draws cleanly
   and connected by labels where not (§2c). The layout flows every part nobody placed around the placed ones.
 - **`get_schematic`** tells the agent each page's paper and where every symbol stands, so it can

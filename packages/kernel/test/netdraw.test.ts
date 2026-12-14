@@ -245,8 +245,8 @@ describe('a supply symbol moved', () => {
     expect(k.committedDesign().drawing).toBeUndefined();
   });
 
-  it('goes back to its pin when its part is turned or mirrored, and no wire stays behind', () => {
-    for (const look of [{ rotate: 90 }, { mirror: true }]) {
+  it('goes back to its pin when its part is turned, and no wire stays behind', () => {
+    for (const look of [{ rotate: 90 }]) {
       const k = kernel();
       const l = vcc(k);
       byUser(k, [move(sheetOf(k), l, 0, -300)]);
@@ -259,6 +259,20 @@ describe('a supply symbol moved', () => {
       expect(s.wires.some((w) => w.netId === l.netId && onWire(l.x, l.y - 300, w.pts))).toBe(false);
       expect(errors(k)).toEqual([]);
     }
+  });
+
+  it('stays where it was moved when its part is mirrored and its pin stays put (VCC on top)', () => {
+    const k = kernel();
+    const l = vcc(k);
+    byUser(k, [move(sheetOf(k), l, 0, -300)]);
+    const r = byUser(k, [{ op: 'place_symbol', ref: 'U1', ...standing(k, 'U1'), mirror: true, rewire: true }]);
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    const s = sheetOf(k);
+    const p = pin(s, 'U1', 'VCC');
+    expect(p).toMatchObject({ x: l.x, y: l.y });
+    expect(labelsOf(s, '+5V').some((x) => x.x === l.x && x.y === l.y - 300)).toBe(true);
+    expect(s.wires.some((w) => w.netId === l.netId && onWire(p.x, p.y, w.pts) && onWire(l.x, l.y - 300, w.pts))).toBe(true);
+    expect(errors(k)).toEqual([]);
   });
 
   it('is replaced by label at its pin, wire and all, and listed by get_schematic', () => {

@@ -209,18 +209,16 @@ const NEXT_BODY = 140;
 /**
  * Width a vertical two-pin part needs: its text on the right (from its axis: textOffset, further
  * out beside an LED's arrows) and room for the next part's body, and for the decoration under it
- * (a rail at the bottom turns aside, see leadEnd). Rounded to a 50-mil grid (the usual schematic
- * grid) to keep columns tight.
+ * (a rail at the bottom turns aside, see leadEnd). Rounded to the 100-mil grid, so the parts of a
+ * row keep their pin ends on it.
  */
 export function satWidth(d: Design, c: Component, bottom?: Net): number {
   const text = Math.max(tw(c.refdes), ...valueLinesOf(d, c).map(tw));
   const card = cardOf(d, c.part);
   const gap = card ? textOffset(card) : 100;
   const below = !bottom ? 0 : supplyDir(bottom) === 'up' ? turnStub(bottom) + tw(bottom.name) / 2 + 80 : tw(bottom.name) / 2 + 80;
-  return Math.max(300, halfGrid(Math.max(gap + text + NEXT_BODY, below + 100)));
+  return Math.max(300, grid(Math.max(gap + text + NEXT_BODY, below + 100)));
 }
-
-const halfGrid = (v: number) => Math.ceil(v / 50) * 50;
 
 /* ------------------------------- decorations ------------------------------ */
 

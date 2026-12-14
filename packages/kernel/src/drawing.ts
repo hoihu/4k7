@@ -701,6 +701,8 @@ function fixConnections(d: Design, sd: SheetDrawing): void {
     const n = (on.find((w) => w.netId === l.netId) ?? on[0])?.netId ?? pins.find((p) => p.pin.x === l.x && p.pin.y === l.y)?.net;
     const net = n ? d.nets[n] : undefined;
     if (!net) return [];
+    // on a pin of another net while its own still is one (set_symbol put another pin there): it goes, and that pin is drawn afresh
+    if (!on.length && net.id !== l.netId && d.nets[l.netId]) return [];
     const kind: LabelView['kind'] = deco(net, 0, 0, 'right').kind;
     if (kind === l.kind) return [{ ...l, netId: net.id }];
     // the net became a supply (or stopped being one): drawn the way such a net is
@@ -1095,14 +1097,20 @@ export function moveSymbol(d: Design, sheetId: string, comp: Component, unit: st
  * The move nearest `by` that puts the most of these pin coordinates on the grid (a symbol whose pins
  * keep to its own grid puts all of them there); undefined for a symbol without pins.
  */
-function onGrid(by: number, at: number[]): number | undefined {
+export function onGrid(by: number, at: number[]): number | undefined {
   let best: { move: number; on: number } | undefined;
   for (const a of at) {
     const move = Math.round((a + by) / GRID) * GRID - a;
-    const on = at.filter((b) => (((b + move) % GRID) + GRID) % GRID === 0).length;
+    const on = at.filter((b) => gridOff(b + move) === 0).length;
     if (!best || on > best.on || (on === best.on && Math.abs(move - by) < Math.abs(best.move - by))) best = { move, on };
   }
   return best?.move;
+}
+
+/** How far a coordinate is from the nearest 100-mil grid line (0 to 50): place_symbol snaps pin ends to it, SCH.OFF_GRID names those off it. */
+export function gridOff(v: number): number {
+  const r = ((v % GRID) + GRID) % GRID;
+  return Math.min(r, GRID - r);
 }
 
 /** Where a small symbol's pins are ("left XTAL2, right XTAL1, bottom GND"); empty for one with many. */

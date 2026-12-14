@@ -22,6 +22,7 @@ import { flowCell, planFlow, type FlowPlan } from './flow.ts';
 import { overlap } from './geom.ts';
 import { clearTexts } from './parttext.ts';
 import { tidyWires } from './tidy.ts';
+import { onGrid } from './drawing.ts';
 import {
   addJunctions,
   deco,
@@ -811,7 +812,7 @@ function paginate(d: Design, rows: CellRow[], placed: Placed[] = []): { scene: S
       let x = 0;
       for (const cell of cur) {
         const bb = sceneBBox(cell.scene);
-        translateScene(cell.scene, x - bb.x, topExtent);
+        moveOnGrid(cell.scene, x - bb.x, topExtent);
         x += bb.w + row.gap;
         mergeScene(scene, cell.scene);
       }
@@ -892,11 +893,11 @@ function paginate(d: Design, rows: CellRow[], placed: Placed[] = []): { scene: S
     const mine = fixed.filter((f) => f.page === i);
     if (mine.length) {
       for (const [j, line] of p.lines.entries()) {
-        translateScene(line.scene, rect.x + PAGE.margin - line.bbox.x, rect.y + PAGE.margin + p.ys[j]! - line.bbox.y);
+        moveOnGrid(line.scene, rect.x + PAGE.margin - line.bbox.x, rect.y + PAGE.margin + p.ys[j]! - line.bbox.y);
         mergeScene(scene, line.scene);
       }
       for (const f of mine) {
-        translateScene(f.cell.scene, rect.x + f.dx, rect.y + f.dy);
+        moveOnGrid(f.cell.scene, rect.x + f.dx, rect.y + f.dy);
         mergeScene(scene, f.cell.scene);
       }
     } else {
@@ -905,7 +906,7 @@ function paginate(d: Design, rows: CellRow[], placed: Placed[] = []): { scene: S
       const x0 = rect.x + PAGE.margin + centred(rect.w - 2 * PAGE.margin, blockW);
       let y = rect.y + PAGE.margin + centred(rect.h - 2 * PAGE.margin - PAGE.title, p.used);
       for (const line of p.lines) {
-        translateScene(line.scene, x0 - line.bbox.x, y - line.bbox.y);
+        moveOnGrid(line.scene, x0 - line.bbox.x, y - line.bbox.y);
         mergeScene(scene, line.scene);
         y = grid(y + line.bbox.h + CELL_GAP);
       }
@@ -1065,17 +1066,29 @@ function packPages(d: Design, cells: Cell[], placed: Placed[]): { scene: Scene; 
       cy = area.y + centred(area.h, y1 - y0) - y0;
     }
     for (const p of s.packed) {
-      translateScene(p.cell.scene, rect.x + p.dx + cx, rect.y + p.dy + cy);
+      moveOnGrid(p.cell.scene, rect.x + p.dx + cx, rect.y + p.dy + cy);
       mergeScene(scene, p.cell.scene);
     }
     for (const f of mine) {
-      translateScene(f.cell.scene, rect.x + f.dx, rect.y + f.dy);
+      moveOnGrid(f.cell.scene, rect.x + f.dx, rect.y + f.dy);
       mergeScene(scene, f.cell.scene);
     }
     const heads = [...s.packed.flatMap((p) => p.cell.heads), ...mine.flatMap((f) => f.cell.heads)];
     pages.push({ number: i + 1, name: pageName(d, heads), rect, ...(oversized ? { oversized: true } : {}) });
   });
   return { scene, pages };
+}
+
+/**
+ * Move a cell, or a line of cells, by about (dx, dy): by the move nearest it that puts its pin ends
+ * on the 100-mil grid (drawing.ts onGrid, as place_symbol does), so wires run straight into them.
+ * A cell's own parts keep to one grid, so the move takes them all there, and the wires with them.
+ */
+function moveOnGrid(scene: Scene, dx: number, dy: number): { dx: number; dy: number } {
+  const pins = scene.symbols.flatMap((s) => s.pins);
+  const by = { dx: onGrid(dx, pins.map((p) => p.x)) ?? dx, dy: onGrid(dy, pins.map((p) => p.y)) ?? dy };
+  translateScene(scene, by.dx, by.dy);
+  return by;
 }
 
 /** Offset that centres `size` in `room`, rounded down to the grid; never negative. */
@@ -1125,8 +1138,7 @@ function stackCells(cells: Cell[]): Cell {
   let y: number | null = null;
   for (const cell of cells) {
     const bb = sceneBBox(cell.scene);
-    const dy: number = y === null ? 0 : y - bb.y;
-    translateScene(cell.scene, 0, dy);
+    const dy: number = y === null ? 0 : moveOnGrid(cell.scene, 0, y - bb.y).dy;
     y = bb.y + dy + bb.h + STACK_GAP;
     mergeScene(out, cell.scene);
   }
@@ -1826,7 +1838,7 @@ function buildCell(ctx: Ctx, plan: AnchorPlan): Scene {
     const order = [...new Set(plan.decaps.map(key))];
     const caps = [...plan.decaps].sort((a, b) => order.indexOf(key(a)) - order.indexOf(key(b)));
     let x = 0;
-    let y = grid(bb.y + bb.h + 300) + 260 + 200; // room for the rail symbols above
+    let y = grid(bb.y + bb.h + 300) + 500; // room for the rail symbols above, the pins on the grid
     let bottom = y;
     let run: { key: string; rails: (Net | undefined)[]; top: Point[]; bot: Point[] } | null = null;
     const closeRun = () => {
@@ -1846,7 +1858,7 @@ function buildCell(ctx: Ctx, plan: AnchorPlan): Scene {
       if (x > 0 && x + w > rowW) {
         closeRun();
         x = 0;
-        y = grid(bottom + 100) + 260 + 100; // the next row's rail symbol above it
+        y = grid(bottom + 100) + 400; // the next row's rail symbol above it
       }
       if (run && run.key !== k) closeRun();
       const card = cardOf(d, c.part)!;

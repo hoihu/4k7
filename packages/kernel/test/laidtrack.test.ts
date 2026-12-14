@@ -53,11 +53,13 @@ describe('draw_track with router copper', () => {
     const k = buck();
     k.transact({ summary: 'sw', ops: [{ op: 'draw_track', from: 'U1.8', to: 'D1.1', layer: 'F.Cu', via: [[14, 8]] }] });
     const d1 = k.board().parts.find((p) => p.refdes === 'D1')!;
+    const was = d1.pads.find((p) => p.number === '1')!;
     k.transact({ summary: 'move', ops: [{ op: 'place', ref: 'D1', x_mm: d1.x - 1, y_mm: d1.y }] });
     const b0 = k.board();
     const pad = b0.parts.find((p) => p.refdes === 'D1')!.pads.find((p) => p.number === '1')!;
-    // (14, 8) was nearer D1.1 (14, 6.9) than U1.8: it keeps its place relative to that pad
-    expect(b0.laid![0]!.through).toEqual([{ x: Math.round(pad.x * 1000) / 1000, y: Math.round((pad.y + 1.1) * 1000) / 1000 }]);
+    // (14, 8) was nearer D1.1 (14, 7) than U1.8: it keeps its place relative to that pad
+    expect(Math.hypot(was.x - 14, was.y - 8)).toBeLessThan(1.5);
+    expect(b0.laid![0]!.through).toEqual([{ x: Math.round((pad.x + 14 - was.x) * 1000) / 1000, y: Math.round((pad.y + 8 - was.y) * 1000) / 1000 }]);
     k.transact({ summary: 'route', ops: [{ op: 'route' }] });
     const b = k.board();
     expect(b.laid![0]!.laid).toBe(true);
