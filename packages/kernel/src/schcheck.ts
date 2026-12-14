@@ -136,8 +136,8 @@ function supplyChecks(ctx: Ctx, sheet: SheetView) {
 
 /**
  * A symbol's pin ends stand on the 100-mil grid, so wires to them run straight into IC pins and
- * rails: one finding per symbol, naming the pins off it and by how much. place_symbol fixes it (it
- * snaps the pin ends, the same gridOff); the check changes nothing itself. Only on a sheet drawn as
+ * rails: one finding per symbol, naming the pins off it and by how much. snap_to_grid fixes the
+ * sheet, place_symbol one part (both snap the pin ends, the same gridOff); the check changes nothing itself. Only on a sheet drawn as
  * arranged: the auto-layout keeps to the grid but for a bridge's 45° diodes, which it would name.
  */
 function offGridChecks(ctx: Ctx, sheet: SheetView) {
@@ -151,7 +151,7 @@ function offGridChecks(ctx: Ctx, sheet: SheetView) {
     const shown = off.slice(0, 4).map((p) => `${p.name} (${p.at}${same ? '' : `, ${p.by} mil`})`);
     if (off.length > 4) shown.push(`${off.length - 4} more`);
     const what = `${s.refdes} ${off.length > 1 ? 'pins' : 'pin'} ${list(shown)} ${off.length > 1 ? 'are' : 'is'}${same ? ` ${off[0]!.by} mil` : ''} off the 100-mil grid`;
-    push(ctx, 'SCH.OFF_GRID', [s.refdes], `${what}: move it with place_symbol, which puts its pin ends on the grid`);
+    push(ctx, 'SCH.OFF_GRID', [s.refdes], `${what}: snap_to_grid puts every part of the sheet on it, or move it with place_symbol`, [{ op: 'snap_to_grid', sheet: sheet.name }]);
   }
 }
 

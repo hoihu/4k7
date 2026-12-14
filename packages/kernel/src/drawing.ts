@@ -1113,6 +1113,45 @@ export function gridOff(v: number): number {
   return Math.min(r, GRID - r);
 }
 
+/**
+ * Every symbol of a stored sheet whose pin ends are off the grid moves by the least that puts them
+ * all on it (snap_to_grid); one that cannot have them all there (a bridge's 45° diodes) stays. The
+ * wires and labels that hang only on pins of symbols moving the same way go with them; the wires to
+ * what stays are left for the sync to cut back and the caller to draw again (drawops.ts rewire).
+ * See docs/design/schematic-drawing.md §2a.
+ */
+export function snapSymbols(d: Design, sd: SheetDrawing): { moved: DrawnSymbol[]; stuck: DrawnSymbol[] } {
+  const symbols = sd.symbols.map((s) => symbolOf(d, s)!);
+  const pins = pinsOf(d, symbols);
+  const on = (ends: PinView[], dx: number, dy: number) => ends.every((p) => !gridOff(p.x + dx) && !gridOff(p.y + dy));
+  const shift = new Map<number, { dx: number; dy: number }>();
+  const stuck: DrawnSymbol[] = [];
+  symbols.forEach((sym, i) => {
+    if (on(sym.pins, 0, 0)) return;
+    const dx = onGrid(0, sym.pins.map((p) => p.x))!;
+    const dy = onGrid(0, sym.pins.map((p) => p.y))!;
+    if (on(sym.pins, dx, dy)) shift.set(i, { dx, dy });
+    else stuck.push(sd.symbols[i]!);
+  });
+  const step = (sym: number) => {
+    const m = shift.get(sym);
+    return m ? `${m.dx},${m.dy}` : '0,0';
+  };
+  for (const g of groups(pins, sd.wires, sd.labels)) {
+    const steps = new Set(g.pins.map((p) => step(pins[p]!.sym)));
+    const [only] = steps;
+    if (steps.size !== 1 || !only || only === '0,0') continue;
+    const [dx, dy] = only.split(',').map(Number) as [number, number];
+    for (const w of g.wires) sd.wires[w]!.pts = sd.wires[w]!.pts.map((v, k) => v + (k % 2 ? dy : dx));
+    for (const l of g.labels) {
+      sd.labels[l]!.x += dx;
+      sd.labels[l]!.y += dy;
+    }
+  }
+  for (const [i, m] of shift) moveSymbolBy(sd.symbols[i]!, m.dx, m.dy);
+  return { moved: [...shift.keys()].map((i) => sd.symbols[i]!), stuck };
+}
+
 /** Where a small symbol's pins are ("left XTAL2, right XTAL1, bottom GND"); empty for one with many. */
 function pinSides(sym: SymbolView): string {
   const names = (side: PinView['side']) => [...new Set(sym.pins.filter((p) => p.side === side).map((p) => p.name))];

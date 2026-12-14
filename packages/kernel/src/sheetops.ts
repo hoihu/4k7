@@ -6,11 +6,44 @@ import { GRID, isTwoPin, unitCount } from '@4k7/parts';
 import { DEFAULT_PAPER, type DescriptionView, type Design, type EditOp, type OpResult, PAGE, PAPERS, type Rect } from '@4k7/schema';
 import { wirePlaced } from './autowire.ts';
 import { cardOf, closest, natCmp, nextId, reject, resolveComponent, resolveUnitRef } from './doc.ts';
-import { isDrawn, moveSymbol, ownSheet, redrawBlock, redrawParts, releaseSheet, syncDrawing, viewOf } from './drawing.ts';
+import { isDrawn, moveSymbol, ownSheet, snapSymbols, syncSheet, redrawBlock, redrawParts, releaseSheet, syncDrawing, viewOf } from './drawing.ts';
 import { rewire, wiredPins } from './drawops.ts';
 import { sheetByName } from './sheets.ts';
 import { overlap } from './geom.ts';
 import { blockAssignment } from './layout.ts';
+
+/**
+ * Every part of an arranged sheet (or of each) whose pin ends are off the grid goes onto it
+ * (drawing.ts snapSymbols); the wires the move cut are drawn again as after the app's drag
+ * (rewire). A sheet the auto-layout draws is left: it keeps to the grid itself. See
+ * docs/design/schematic-drawing.md §2a.
+ */
+export function snapToGrid(d: Design, op: Extract<EditOp, { op: 'snap_to_grid' }>): OpResult {
+  syncDrawing(d); // parts added earlier in this transaction are drawn first
+  const ids = op.sheet !== undefined ? [sheetByName(d, op.sheet, '')] : Object.values(d.sheets).sort((a, b) => a.order - b.order).map((s) => s.id);
+  const moved: string[] = [];
+  const stuck: string[] = [];
+  const touched: string[] = [];
+  const name = (s: { comp: string; unit?: string | undefined }) => `${d.components[s.comp]!.refdes}${s.unit ?? ''}`;
+  for (const id of ids.filter((x) => isDrawn(d, x))) {
+    const sd = ownSheet(d, id);
+    const before = wiredPins(d, sd);
+    const r = snapSymbols(d, sd);
+    moved.push(...r.moved.map(name));
+    stuck.push(...r.stuck.map(name));
+    touched.push(...r.moved.map((s) => s.comp));
+    if (!r.moved.length) continue;
+    syncSheet(d, id);
+    rewire(d, id, before);
+  }
+  const byLayout = ids.filter((x) => !isDrawn(d, x)).map((x) => d.sheets[x]?.name ?? x);
+  const parts = [
+    moved.length ? `${moved.length} ${moved.length === 1 ? 'part' : 'parts'} put on the grid: ${moved.sort(natCmp).join(', ')}` : 'no part moved: their pin ends are on the grid',
+    stuck.length ? `left where ${stuck.length === 1 ? 'it stands' : 'they stand'}, turned so that not all ${stuck.length === 1 ? 'its' : 'their'} pins can be on the grid: ${stuck.sort(natCmp).join(', ')}` : '',
+    byLayout.length ? `drawn by the auto-layout, which keeps to the grid itself: ${byLayout.join(', ')}` : '',
+  ].filter(Boolean);
+  return { op: op.op, effect: parts.join('; '), ids: [...new Set(touched)] };
+}
 
 /**
  * Move a part on the schematic (drawing.ts moveSymbol): the first move on a sheet stores its

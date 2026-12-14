@@ -1750,6 +1750,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   place_symbol: null,
   place_text: null,
   auto_draw: null,
+  snap_to_grid: null,
   place_block: 'follow',
   wire: null,
   label: null,
