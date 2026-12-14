@@ -87,6 +87,13 @@ export const PackageInfo = z.object({
     'Which way the drawing the pads (and body_chamfer, mating) were read off is seen: top, or bottom ("bottom view", "viewed from below", "pad side", as many LED, connector and module datasheets draw it). Give the coordinates as drawn; a bottom view is mirrored to the top view once, on import. Required with pads',
   ),
   mating: Mating.optional().describe('Connectors, card slots, switches: where the plug, card or finger comes in (from the package drawing)'),
+  standard: z
+    .string()
+    .min(2)
+    .optional()
+    .describe(
+      'Only where the datasheet names the package but gives none of its dimensions (its package section only refers to the maker\'s website for the outline and land pattern): the standard package whose land pattern to use instead, with the same pin count: "SOT-23" (3 pins), "SOT-23-5", "SOT-23-6", "SOT-223", "SOIC-8", "SOD-123", "SMA", "0603" … e.g. "SOT-23-5" for a 5-pin package the datasheet calls DBV or "SOT-23". Not needed where the package name already is one of these; leave it out where the datasheet gives the dimensions. On a saved part: the footprint came from this standard package, not from the datasheet',
+    ),
 });
 export type PackageInfo = z.infer<typeof PackageInfo>;
 

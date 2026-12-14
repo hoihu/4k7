@@ -80,6 +80,20 @@ the user's local Claude Code through the server, like the app chat.
      does not fit the body (end to end below 0.7× or over 2.5 mm beyond its length, across below
      half or well over its width), and `compareDrafts` compares `land_mm` and explicit `pads` too
      (hoihu/4k7#449);
+   - a **standard package where the datasheet gives no dimensions** (hoihu/4k7#491: the XC6206's
+     package section only links to Torex's website for the SOT-23 outline): when the draft's own
+     dimensions are not enough for a footprint, `draftToCard` takes the land of the standard
+     package (`standardPackage` in `packages.ts`) named in `package.standard`, else the one the
+     package's own name is, if the library knows it with the same pin count and family and the
+     dimensions the draft does give (pitch, body) do not contradict it. The card's `packageInfo` is
+     then the standard package, marked `standard` with its name (the draft's name stays the card's
+     `package`), and the import warns that the land is the library's, not read from the datasheet,
+     so the part goes to review rather than straight into the library; Parts shows "standard
+     SOT-23" over the footprint. A `standard` that is unknown, has another pin count, or is given
+     with enough dimensions for the part's own footprint is an error; a name that would match but
+     does not fit (a 5-pin part called SOT-23) leaves the footprint ungenerated, the warning naming
+     the standard packages with that pin count to put in `package.standard`. The two passes are
+     compared on `standard`;
    - **3D bodies** (boxes and balls: body, gull-wing leads, no-lead terminals, BGA balls, DIP pins,
      pin-1 mark), shown with three.js (`apps/web/src/lib/three-body.ts`, loaded on demand), the same
      renderer and data the board's 3D view will use. Export (STEP/GLB) comes with the board work.

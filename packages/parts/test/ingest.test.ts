@@ -357,3 +357,80 @@ describe('a regulator\'s pins by role (hoihu/4k7#457)', () => {
     expect(draftToCard(mcuDraft()).card!.symbolLayout!.right.length).toBeGreaterThan(0); // an MCU keeps its ports
   });
 });
+
+describe('a package the datasheet names but does not draw (hoihu/4k7#491)', () => {
+  /** An XC6206-like LDO: the datasheet says SOT-23 and links to the maker's site for the outline. */
+  const ldo = (pkg: Partial<PackageInfo> = {}, pins = 3): PartDraft => ({
+    mpn: 'XC6206P332MR-G', manufacturer: 'Torex', description: '3.3 V 200 mA LDO regulator', category: 'ic',
+    package: { name: 'SOT-23', family: 'SOT', pins, page: 13, ...pkg },
+    pins: [
+      { number: '1', name: 'VSS', type: 'pwr_in', page: 4 },
+      { number: '2', name: 'VOUT', type: 'pwr_out', page: 4 },
+      { number: '3', name: 'VIN', type: 'pwr_in', page: 4 },
+      ...Array.from({ length: pins - 3 }, (_, i) => ({ number: String(i + 4), name: `NC${i + 1}`, type: 'nc' as const, page: 4 })),
+    ],
+  });
+  const standardNote = (issues: { message: string }[]) => issues.filter((i) => /standard .* land pattern/.test(i.message));
+
+  it('takes the standard SOT-23 land pattern on its own, and says it is not from the datasheet', () => {
+    const { card, issues } = draftToCard(ldo());
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+    expect(issues.some((i) => /Footprint not generated/.test(i.message))).toBe(false);
+    const note = standardNote(issues);
+    expect(note).toHaveLength(1);
+    expect(note[0]).toMatchObject({ severity: 'warning' });
+    expect(note[0]!.message).toMatch(/SOT-23/);
+    expect(note[0]!.message).toMatch(/not read from the datasheet/);
+    const pkg = card!.packageInfo!;
+    expect(pkg).toMatchObject({ name: 'SOT-23', family: 'SOT', pins: 3, pitch_mm: 0.95, standard: 'SOT-23', page: 13 });
+    const fp = footprintFor(pkg, ['1', '2', '3']);
+    if (!fp.ok) throw new Error(fp.reason);
+    expect(fp.footprint.pads.map((p) => p.number).sort()).toEqual(['1', '2', '3']);
+  });
+
+  it('takes a standard package named in package.standard where the datasheet calls it its own way', () => {
+    const { card, issues } = draftToCard(ldo({ name: 'DBV', standard: 'SOT-23-5' }, 5));
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+    expect(standardNote(issues)).toHaveLength(1);
+    expect(card!.package).toBe('DBV');
+    expect(card!.packageInfo).toMatchObject({ name: 'SOT-23-5', pins: 5, standard: 'SOT-23-5' });
+    expect(footprintFor(card!.packageInfo!, ['1', '2', '3', '4', '5']).ok).toBe(true);
+  });
+
+  it('refuses a named standard package with another pin count, or one it does not know', () => {
+    const wrong = draftToCard(ldo({ name: 'SOT-23-5', standard: 'SOT-23' }, 5));
+    expect(wrong.card).toBeNull();
+    expect(wrong.issues.find((i) => i.severity === 'error')!.message).toMatch(/SOT-23 has 3 pins.*5/);
+    const unknown = draftToCard(ldo({ standard: 'SOT-999' }));
+    expect(unknown.card).toBeNull();
+    expect(unknown.issues.find((i) => i.severity === 'error')!.message).toMatch(/SOT-999.*SOT-23/);
+  });
+
+  it('does not take it on its own when the pins do not match: it says which standard package to name', () => {
+    // makers call the 5-pin package "SOT-23" too; the 3-pin land would leave two pins without a pad
+    const { card, issues } = draftToCard(ldo({}, 5));
+    expect(card!.packageInfo!.standard).toBeUndefined();
+    const w = issues.find((i) => /Footprint not generated/.test(i.message))!;
+    expect(w.severity).toBe('warning');
+    expect(w.message).toMatch(/SOT-23 has 3 pins/);
+    expect(w.message).toMatch(/package\.standard/);
+    expect(w.message).toMatch(/SOT-23-5/);
+  });
+
+  it('does not take it where the given dimensions say otherwise, nor over the datasheet\'s own drawing', () => {
+    const sc70 = draftToCard(ldo({ pitch_mm: 0.65 }));
+    expect(sc70.card!.packageInfo!.standard).toBeUndefined();
+    expect(sc70.issues.some((i) => /Footprint not generated/.test(i.message) && /pitch/.test(i.message))).toBe(true);
+    const drawn = draftToCard(ldo({ pitch_mm: 0.95, body_mm: [2.9, 1.6], span_mm: [2.9, 2.8] }));
+    expect(drawn.card!.packageInfo!.standard).toBeUndefined();
+    expect(standardNote(drawn.issues)).toEqual([]);
+    const both = draftToCard(ldo({ pitch_mm: 0.95, body_mm: [2.9, 1.6], span_mm: [2.9, 2.8], standard: 'SOT-23' }));
+    expect(both.card).toBeNull();
+    expect(both.issues.find((i) => i.severity === 'error')!.message).toMatch(/standard/);
+  });
+
+  it('is compared between the two passes', async () => {
+    const { compareDrafts } = await import('../src/index.ts');
+    expect(compareDrafts(ldo({ name: 'DBV', standard: 'SOT-23-5' }, 5), ldo({ name: 'DBV', standard: 'SOT-23-6' }, 5)).map((d) => d.key)).toEqual(['package:standard']);
+  });
+});
