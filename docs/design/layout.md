@@ -1549,6 +1549,19 @@ load, run at the class width. The trunk's connections are routed before the net'
 branch joins the trunk's copper, not the other way round. `DRC.NECK` then holds such a net to its
 class width (the current check judges the trunk). A net without stated loads is laid as before.
 
+**Small pads are branches, not stops on the trunk** (2026-12-14, hoihu/4k7#458). The tree above is
+a minimum spanning tree of the pads by distance, so a pad lying between the source and a load (the
+VBUS end of an ADC divider between the USB connector and the LDO) was a stop on it: the 3 A trunk
+ran into R25.1 and on out of it, through the 0603's pad (and two vias where it changed layer). Now,
+on a net of 1 A or more (`max_current`, else the sum of its stated loads), the pads that draw
+little (`branchPads`, current.ts: a stated load under a tenth of that, or with none stated on the
+pad, a resistor's, capacitor's or LED's pad) are leaves of the tree: it spans the other pads first,
+then joins each of these to the nearest pad already in it, and these connections are routed after
+all others (in every pass), so each starts at its pad and ends on the nearest copper of the net, a
+T. Their width is as before (the trunk rules above decide it). A net with fewer than two other
+pads, and a net under 1 A or without `max_current` and loads, is laid as before. Not in the copper
+key: setting `max_current` lays nothing again until the net is routed again.
+
 **Relief joints** (2026-11-21, `DRC.SPOKE_CURRENT`). A pad or via of a net with a current that
 joins its pour through thermal-relief spokes (a ring with four spokes, drawn back where no other
 net is in the way) is often the narrowest copper on the current's way. Its capacity is the spokes
