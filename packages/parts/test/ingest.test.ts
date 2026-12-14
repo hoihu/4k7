@@ -324,3 +324,36 @@ describe('3D bodies', () => {
     expect(body3dFor({ name: 'X', family: 'QFP', pins: 64 })).toEqual({ ok: false, reason: 'needs pitch_mm, body_mm from the package drawing' });
   });
 });
+
+describe('a regulator\'s pins by role (hoihu/4k7#457)', () => {
+  type Pin = PartDraft['pins'][number];
+  const regulator = (pins: [string, Pin['type']][], mpn = 'BUCK1'): PartDraft => ({
+    mpn,
+    manufacturer: 'Acme',
+    description: 'Step-down converter',
+    category: 'ic',
+    package: { name: `QFN${pins.length}`, family: 'QFN', pins: pins.length, pitch_mm: 0.5, body_mm: [3, 3], span_mm: [3, 3] },
+    pins: pins.map(([name, type], i) => ({ number: String(i + 1), name, type })),
+  });
+  const sides = (card: PartCard) => {
+    const sym = symbolFor(card);
+    const on = (side: string) => [...new Set(sym.pins.filter((p) => p.side === side).sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.name))];
+    return { left: on('left'), right: on('right'), top: on('top'), bottom: on('bottom') };
+  };
+
+  it('puts the inputs and enable left, switch node, output, feedback, power-good and soft-start right, ground below', () => {
+    const { card } = draftToCard(regulator([['AVIN', 'pwr_in'], ['PVIN', 'pwr_in'], ['EN', 'in'], ['SW', 'pwr_out'], ['VOS', 'in'], ['FB', 'in'], ['PG', 'oc'], ['SS', 'passive'], ['GND', 'pwr_in']]));
+    expect(sides(card!)).toEqual({ left: ['AVIN', 'PVIN', 'EN'], right: ['SW', 'VOS', 'FB', 'PG', 'SS'], top: [], bottom: ['GND'] });
+  });
+
+  it('does so for a TLV62095-like part of 16 pins too, its repeated pins stacked', () => {
+    const { card } = draftToCard(regulator([['PVIN', 'pwr_in'], ['PVIN', 'pwr_in'], ['AVIN', 'pwr_in'], ['EN', 'in'], ['DEF', 'in'], ['CP', 'passive'], ['CN', 'passive'], ['SS', 'passive'], ['FB', 'in'], ['VOS', 'in'], ['PG', 'oc'], ['SW', 'pwr_out'], ['SW', 'pwr_out'], ['PGND', 'pwr_in'], ['PGND', 'pwr_in'], ['AGND', 'pwr_in']], 'TLV62095'));
+    expect(sides(card!)).toEqual({ left: ['AVIN', 'PVIN', 'EN', 'CN', 'CP', 'DEF'], right: ['SW', 'VOS', 'FB', 'PG', 'SS'], top: [], bottom: ['AGND', 'PGND'] });
+  });
+
+  it('leaves a part without such pins as it was', () => {
+    const { card } = draftToCard(regulator([['VCC', 'pwr_in'], ['A', 'in'], ['B', 'in'], ['Y', 'out'], ['GND', 'pwr_in']], 'GATE1'));
+    expect(card!.symbolLayout).toBeUndefined();
+    expect(draftToCard(mcuDraft()).card!.symbolLayout!.right.length).toBeGreaterThan(0); // an MCU keeps its ports
+  });
+});
