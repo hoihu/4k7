@@ -124,10 +124,79 @@ describe('SCH.OFF_GRID', () => {
     expect(offGrid(k)).toEqual([]);
     storedOffGrid(k, 'R4', -15, 0); // at x 6085, as the layout put it before #461
     expect(offGrid(k).map((x) => x.message)).toEqual([
-      'R4 pins 1 (x 6085) and 2 (x 6085) are 15 mil off the 100-mil grid: move it with place_symbol, which puts its pin ends on the grid',
+      'R4 pins 1 (x 6085) and 2 (x 6085) are 15 mil off the 100-mil grid: snap_to_grid puts every part of the sheet on it, or move it with place_symbol',
     ]);
     const r = k.transact({ summary: 'R4 onto the grid', ops: [{ op: 'place_symbol', ref: 'R4', page: 2, x: 6060, y: 4500 }] } as never);
     expect(r.status).toBe('ok');
     expect(offGrid(k)).toEqual([]);
+  });
+});
+
+/** snap_to_grid puts every part of an arranged sheet that is off the grid on it in one op (#461 point 3). */
+describe('snap_to_grid', () => {
+  const offGrid = (k: Kernel) => k.state().diagnostics.filter((x) => x.code === 'SCH.OFF_GRID');
+  const snap = (k: Kernel, sheet?: string) => {
+    const r = k.transact({ summary: 'snap', ops: [{ op: 'snap_to_grid', ...(sheet ? { sheet } : {}) }] } as never);
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    return (r as { results: { effect: string }[] }).results[0]!.effect;
+  };
+  /** The connections the reload cut wired again to the pins off the grid, as an older drawing had them. */
+  const wire = (k: Kernel, pairs: [string, string][]) => {
+    const r = k.transact({ summary: 'wire', ops: pairs.map(([from, to]) => ({ op: 'wire', from, to })) } as never);
+    expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
+    k.accept();
+  };
+  const sheetOf = (k: Kernel, name: string) => k.state().view.sheets.findIndex((s) => s.name === name);
+  const symbols = (k: Kernel, sheet: number) => k.state().view.sheets[sheet]!.symbols.map((s) => `${s.refdes} ${s.bbox.x} ${s.bbox.y}`);
+  /** Each pin of these parts that is wired: a wire ends on it or runs through it. */
+  const wiredEnds = (k: Kernel, refs: string[], sheet: number) => {
+    const sh = k.state().view.sheets[sheet]!;
+    const on = (x: number, y: number) => sh.wires.some((w) => w.pts.some((_, i) => i % 2 === 0 && i + 3 < w.pts.length && onSegment(w.pts.slice(i, i + 4) as [number, number, number, number], x, y)));
+    return sh.symbols.filter((s) => refs.includes(s.refdes)).flatMap((s) => s.pins.map((p) => `${s.refdes}.${p.number} ${on(p.x, p.y)}`));
+  };
+  const onSegment = ([x1, y1, x2, y2]: [number, number, number, number], x: number, y: number) =>
+    (x1 === x2 || y1 === y2) && x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
+
+  it('puts two parts an older drawing left off the grid on it, wired as before; the rest stays; twice changes nothing; undo brings them back', () => {
+    const k = buck({ accept: true });
+    place(k, 'J1', 1500, 3000); // the sheet is arranged now
+    storedOffGrid(k, 'C3', 0, 60);
+    storedOffGrid(k, 'R3', -15, 0);
+    wire(k, [['C3.1', 'U1.SS'], ['C3.2', 'U1.GND'], ['R3.1', 'U1.COMP'], ['R3.2', 'C5.1']]);
+    const wiredBefore = wiredEnds(k, ['C3', 'R3'], 0);
+    expect(wiredBefore.every((p) => p.endsWith('true'))).toBe(true);
+    expect(offGrid(k).map((x) => x.entities[0]).sort()).toEqual(['C3', 'R3']);
+    const before = symbols(k, 0);
+    const effect = snap(k);
+    k.accept();
+    expect(effect).toMatch(/^2 parts put on the grid: C3, R3/);
+    expect(offGrid(k)).toEqual([]);
+    expect(allOnGrid(k, 'C3') && allOnGrid(k, 'R3')).toBe(true);
+    const after = symbols(k, 0);
+    expect(after.filter((s, i) => s !== before[i]).map((s) => s.split(' ')[0]).sort()).toEqual(['C3', 'R3']);
+    expect(wiredEnds(k, ['C3', 'R3'], 0)).toEqual(wiredBefore);
+    expect(snap(k)).toMatch(/^no part moved/);
+    expect(symbols(k, 0)).toEqual(after);
+    k.reject();
+    expect(k.undo()?.summary).toBe('snap');
+    expect(symbols(k, 0)).toEqual(before);
+  });
+
+  it('works on the LED sheet of the second board', () => {
+    const k = twoBoards();
+    const led = sheetOf(k, 'LED');
+    expect(k.transact({ summary: 'arrange the LED sheet', ops: [{ op: 'place_symbol', ref: 'J3', page: 2, x: 3000, y: 3000 }] } as never).status).toBe('ok');
+    storedOffGrid(k, 'R4', -15, 0);
+    storedOffGrid(k, 'D2', 30, 40);
+    wire(k, [['R4.1', 'J3.1'], ['R4.2', 'D2.A'], ['D2.K', 'J3.2']]);
+    const wiredBefore = wiredEnds(k, ['R4', 'D2'], led);
+    expect(wiredBefore.every((p) => p.endsWith('true'))).toBe(true);
+    const main = symbols(k, 0);
+    const effect = snap(k, 'LED');
+    expect(effect).toMatch(/^2 parts put on the grid: D2, R4/);
+    expect(offGrid(k)).toEqual([]);
+    expect(allOnGrid(k, 'R4', led) && allOnGrid(k, 'D2', led)).toBe(true);
+    expect(wiredEnds(k, ['R4', 'D2'], led)).toEqual(wiredBefore);
+    expect(symbols(k, 0)).toEqual(main);
   });
 });

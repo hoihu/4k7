@@ -37,7 +37,7 @@ export const SCHEMATIC_CHECKS: readonly SchematicCheck[] = [
   { id: 'SCH.TEXT_OVERLAP', title: 'Text stays readable', text: 'Names, values and labels do not run into each other, a part or a wire.', level: 'warning', layout: false },
   { id: 'SCH.JOG', title: 'Parts in line', text: 'Two parts joined by a wire (a divider, parts in series) sit on one line, so the wire runs straight.', level: 'warning', layout: false },
   { id: 'SCH.DETOUR', title: 'No wire doubles back', text: 'A wire does not turn back the way it came where it could run straight. Going round a part or another wire in its way is fine.', level: 'warning', layout: false },
-  { id: 'SCH.OFF_GRID', title: 'Pins on the grid', text: 'A part\'s pin ends stand on the 100-mil grid, so wires to them meet other pins without a step. The auto-layout keeps to it; checked on a sheet drawn as arranged, where a turn or flip in place or an older drawing can leave a part off it. place_symbol puts a part on it.', level: 'info', layout: false },
+  { id: 'SCH.OFF_GRID', title: 'Pins on the grid', text: 'A part\'s pin ends stand on the 100-mil grid, so wires to them meet other pins without a step. The auto-layout keeps to it; checked on a sheet drawn as arranged, where a turn or flip in place or an older drawing can leave a part off it. snap_to_grid puts every part of the sheet on it, place_symbol one part.', level: 'info', layout: false },
   { id: 'SCH.CROSSING', title: 'Few wire crossings', text: 'Counted per net; more than the limit is reported.', level: 'info', max: 0, layout: false },
 ];
 

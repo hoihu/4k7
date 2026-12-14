@@ -902,6 +902,11 @@ export const AutoDrawOp = z.object({
   refs: z.array(componentRef).optional().describe('Only these parts: taken out of your drawing and drawn afresh together, in free space'),
 }).describe('Let the auto-layout draw: without refs it redraws the whole sheet from the netlist and the left_of/right_of/above/below hints, and keeps redrawing it after every change until you arrange it again (place_symbol); with refs it redraws just those parts in free space and the rest of your drawing stays.');
 
+export const SnapToGridOp = z.object({
+  op: z.literal('snap_to_grid'),
+  sheet: sheetRef.optional().describe('Sheet (name or id); omit it for every sheet you arranged'),
+}).describe('Put every part of a sheet you arranged whose pin ends are off the 100-mil grid on it (SCH.OFF_GRID): each moves by less than 50 mils to the nearest spot where its pin ends are on the grid, the wires at its pins drawn again to them; parts already on the grid stay. A part whose pins cannot all be on it (turned by 45 degrees) stays, and the result says so. A sheet the auto-layout draws keeps to the grid itself. Safe to run again.');
+
 /** A main part's place in an arrangement the agent decides (propose_placement, try_placements). */
 export const PartPlacement = z.object({
   ref: componentRef,
@@ -1244,6 +1249,7 @@ export const EditOp = z.discriminatedUnion('op', [
   MoveSupplyOp,
   PlaceTextOp,
   AutoDrawOp,
+  SnapToGridOp,
   PlaceBlockOp,
   ProposePlacementOp,
   RefinePlacementOp,

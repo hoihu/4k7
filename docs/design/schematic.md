@@ -126,6 +126,11 @@ The user may move parts by hand too (drag, R, F in the app). `get_schematic` mar
 and `auto_draw` keep them where they are; arrange round them, and move one only when the drawing
 cannot do without it (then say which and why).
 
+A part whose pin ends stand off the 100-mil grid (`SCH.OFF_GRID`: a turn in place, or a drawing
+from an older version) makes every straight wire to it step. `snap_to_grid` (every sheet you
+arranged, or `sheet`) moves each such part by less than 50 mils onto the grid in one op and wires it
+again; the parts already on it stay. Run it before you finish a sheet you arranged.
+
 ## 6. Names and values, last
 
 A sheet the layout draws keeps each part's name and value clear by itself: there is nothing to do

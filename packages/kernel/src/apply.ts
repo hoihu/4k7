@@ -14,7 +14,7 @@ import { addKeepout, editKeepout, removeKeepout } from './keepout.ts';
 import { removeImpedance, setImpedance, setStackup } from './lineops.ts';
 import { addPart, addSheet, clearSheet, connect, constrain, disconnect, moveToSheet, noConnect, remove, removeSheet, rename, setDnp, setNet, setParam, swapPins } from './netops.ts';
 import { editPads, renamePart, setFootprint, setMating, setPackageDefaults, setPinDescriptions, setPolarity, setSymbol, setValueSeries } from './partops.ts';
-import { autoDraw, describe, placeBlock, placeSymbol, setPaper } from './sheetops.ts';
+import { autoDraw, describe, placeBlock, placeSymbol, setPaper, snapToGrid } from './sheetops.ts';
 import { addTestPoints } from './testpoints.ts';
 import { tuneLength } from './tune.ts';
 import { addMate, removeMate, tidyMates } from './mates.ts';
@@ -235,6 +235,8 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return textOp(d, op, by);
     case 'auto_draw':
       return autoDraw(d, op);
+    case 'snap_to_grid':
+      return snapToGrid(d, op);
     case 'place_block':
       return placeBlock(d, op, by);
     case 'wire':

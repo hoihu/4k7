@@ -48,7 +48,13 @@ so a part off the grid (a capacitor at …60, drawn before the layout kept to th
   spot that puts its pin ends on the grid, so its wires move with them. Only a symbol turned by 45°
   (a bridge's diodes) has pins off it. The check `SCH.OFF_GRID` names each part with pin
   ends off that grid, once per part, with the pins and by how much (same grid test, `gridOff`); it
-  changes nothing. It runs only on a sheet drawn as arranged, where a turn or flip in place or a
+  changes nothing. Its fix is **`snap_to_grid`** (one sheet, or every sheet drawn as arranged; a
+  sheet the layout draws is left): each symbol with a pin end off the grid moves by the least that
+  puts them all on it (`onGrid` from no move, so under 50 mil per axis), symbols already on it stay,
+  and one whose pins cannot all be on it (45° diodes) stays and is named in the result. Wires and
+  labels hanging only on pins that move the same way go along; the wires to what stays are cut
+  back and drawn again by the path finder, as after the app's drag (`rewire`), so a connection with
+  no clear path shows as a label. Run again it moves nothing (`snapSymbols` in drawing.ts). It runs only on a sheet drawn as arranged, where a turn or flip in place or a
   drawing from before the layout kept to the grid can leave a part off it, and ships as a note
   (info). An auto-drawn sheet is not checked: the layout keeps to the grid, and the one exception,
   a bridge's 45° diodes, would be named on every sheet with a bridge. Wire corners off the grid
