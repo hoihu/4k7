@@ -8,7 +8,7 @@ import { boardName, ownTrackWidth, powerCarriers } from './boards.ts';
 import { stableJson } from './canonical.ts';
 import { type Board as CongestionBoard, congestion } from './congestion.ts';
 import { boardInputs, Memo } from './derive.ts';
-import { currentCheck, currentDrc, routeTrunks } from './current.ts';
+import { branchPads, currentCheck, currentDrc, routeTrunks } from './current.ts';
 import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isPowerNet, natCmp, valueOf } from './doc.ts';
 import { viewOf } from './drawing.ts';
 import { userRuleDrc } from './userrules.ts';
@@ -584,7 +584,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
  * vias placed on purpose and, with drawn copper, that copper; `extra` adds to it.
  */
 export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInput> = {}): RouteInput {
-  const { powerNets, planes, netWidths, trunks, gaps, routeFirst, netLayers, holeCopper, bulk } = routeSetup(d, b);
+  const { powerNets, planes, netWidths, trunks, branches, gaps, routeFirst, netLayers, holeCopper, bulk } = routeSetup(d, b);
   // the lines at a set impedance and the planes under them (the router keeps those planes whole)
   const lines: NonNullable<RouteInput['lines']> = [];
   for (const v of b.impedance ?? []) {
@@ -602,6 +602,7 @@ export function boardRouteInput(d: Design, b: BoardView, extra: Partial<RouteInp
     ...(bulk.length ? { bulkCaps: bulk } : {}),
     netWidths,
     ...(Object.keys(trunks).length ? { trunks } : {}),
+    ...(Object.keys(branches).length ? { branches } : {}),
     ...(routeFirst.size ? { routeFirst } : {}),
     ...(Object.keys(netLayers).length ? { netLayers } : {}),
     ...(Object.keys(gaps).length ? { pourGaps: gaps } : {}),
@@ -694,6 +695,9 @@ function routeSetup(d: Design, b: BoardView) {
   const trunks = routeTrunks(d, b);
   // (in the keys only where the net has a width of its own: else the trunk changes nothing the router lays)
   const keyTrunks = Object.entries(trunks).filter(([id]) => netWidths[id]);
+  // the pads of a net of 1 A or more that draw little: branches off its copper (layout.md §14; not
+  // in the key, as bulk below: copper routed before stays until the net is routed again)
+  const branches = branchPads(d, b);
   // how far the pours keep from a line at a set impedance
   const gaps = pourGaps(b.impedance);
   // the fab's distance from a hole's wall to other copper, which the pours keep (routepours.ts)
@@ -728,7 +732,7 @@ function routeSetup(d: Design, b: BoardView) {
         .map((id) => [id, hash(stableJson([powerNets.has(id), netWidths[id] ?? null, drops.filter((g) => g.netId === id).map((g) => [g.pad, g.offsets ?? g.count ?? null, g.drill ?? null, g.size ?? null]), planes.filter((pl) => pl.netId === id).map((pl) => [pl.layer, !!pl.area, pl.style ?? null]), ...(gaps[id] !== undefined ? [gaps[id]] : []), ...(laid.some((t) => t.netId === id) ? ['laid', laid.filter((t) => t.netId === id)] : []), ...(locked.some((l) => l.netId === id) ? ['locked', locked.filter((l) => l.netId === id)] : []), ...(routeFirst.has(id) ? ['first'] : []), ...(netLayers[id] ? ['layer', netLayers[id]] : []), ...(trunks[id] && netWidths[id] ? ['trunk', trunks[id]] : [])]))]),
     ),
   };
-  return { powerNets, planes, netWidths, trunks, gaps, routeFirst, netLayers, holeCopper, bulk, key, basis };
+  return { powerNets, planes, netWidths, trunks, branches, gaps, routeFirst, netLayers, holeCopper, bulk, key, basis };
 }
 
 /** The key copper routed for this design's board now would be kept under (see BoardSettings.copper). */

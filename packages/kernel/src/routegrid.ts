@@ -51,6 +51,8 @@ export interface Conn {
   len: number;
   /** Off its net's trunk (RouteInput.trunks): laid at the class width, not the net's. */
   thin?: boolean;
+  /** To a pad that draws little on a net of 1 A or more (RouteInput.branches): routed after the rest, a branch off its copper. */
+  leaf?: boolean;
 }
 
 /** The pads (index into the parts' pads) of the nets with a trunk that are their source's or a load's (RouteInput.trunks). */
