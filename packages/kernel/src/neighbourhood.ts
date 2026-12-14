@@ -1,4 +1,4 @@
-import { padCapsule, type BoardPad, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
+import { buttCorners, padCapsule, trackPieces, type BoardPad, type BoardView, type CopperLayer, type Track, type Via } from '@4k7/schema';
 
 /**
  * get_neighbourhood: every piece of copper, courtyard and keep-out within r mm of a pad, a track,
@@ -39,10 +39,16 @@ export function padShape(p: BoardPad): Shape {
   return { pts: rect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h), r: 0 };
 }
 
+/**
+ * A track's copper as DRC and the Gerbers have it (trackPieces): its round part as segments grown by
+ * half its width, a square end (Track.caps, a draw_rect's ends) and a taper as the polygons they are.
+ */
 export function trackShapes(t: Track): Shape[] {
-  const out: Shape[] = [];
-  if (t.pts.length <= 2) return [{ pts: t.pts.slice(0, 2), r: t.width / 2 }];
-  for (let i = 0; i + 3 < t.pts.length; i += 2) out.push({ pts: t.pts.slice(i, i + 4), r: t.width / 2 });
+  const { round, butt, poly } = t.fill ? { round: t.pts, butt: [], poly: [] } : trackPieces(t);
+  const r = t.fill ? 0 : t.width / 2;
+  const out: Shape[] = [...butt.map((sq) => ({ pts: buttCorners(sq, t.width), r: 0 })), ...poly.map((pts) => ({ pts, r: 0 }))];
+  if (round.length === 2) out.push({ pts: round.slice(0, 2), r });
+  for (let i = 0; i + 3 < round.length; i += 2) out.push({ pts: round.slice(i, i + 4), r });
   return out;
 }
 
