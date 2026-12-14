@@ -2,7 +2,7 @@
  * One pass of the router, its planes and pours (router.ts): the areas they may fill on the grid, in
  * islands, and their exact geometry.
  */
-import { boardPolygon, buttCorners, cutoutBounds, trackPieces, type Track, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeAreaGap, planeClearance, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, buttCorners, cutoutBounds, insidePolygon, trackPieces, type Track, holeToCopper, cutoutDistance, keepoutDistance, padCapsule, planeAreaGap, planeClearance, planeGoesRound, type BoardPad, type Via, type Zone, type ZoneAdd, type ZoneCut, type ZoneShape } from '@4k7/schema';
 import { r3, segDist } from './geom.ts';
 import { G, islandsOf, type PassGrid, type Plane } from './routegrid.ts';
 
@@ -206,29 +206,19 @@ export function passPours(grid: PassGrid) {
     for (const v of vias) if (v.netId !== pl.netId) cuts.push({ k: 'circle', x: v.x, y: v.y, d: r3(Math.max(v.pad + 2 * gapOf(v.netId), 2 * viaReach(v, pl.layer))) });
     // thermal reliefs round its own pads (not its vias): a ring cut, spokes back where no other net is in the way
     const gap = look.ring;
-    const spokeW = look.spoke;
-    const spokesOf = (x: number, y: number, hx: number, hy: number) => {
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const x1 = x + dx * (hx + gap + G);
-        const y1 = y + dy * (hy + gap + G);
-        let clear = true;
-        for (let t = 0; t <= 1.0001 && clear; t += 0.1) {
-          const i = Math.round((x + (x1 - x) * t) / G);
-          const j = Math.round((y + (y1 - y) * t) / G);
-          if (Math.hypot((x1 - x) * t, (y1 - y) * t) <= Math.min(hx, hy)) continue; // on the pad itself
-          if (i < 0 || j < 0 || i >= W || j >= H || !rg.okOthers[j * W + i]) clear = false;
-        }
-        if (clear) adds.push({ pts: [r3(x), r3(y), r3(x1), r3(y1)], w: spokeW });
-      }
-    };
+    const rings = new Set<ZoneCut>();
+    const relieved: BoardPad[] = [];
     pads.forEach((p, idx) => {
       if (padNet[idx] !== rg.pnet || !(p.drill || p.layers.includes(pl.layer)) || !look.thermal || solidPads.has(idx)) return;
-      if (p.shape === 'round' && p.w === p.h) cuts.push({ k: 'circle', x: p.x, y: p.y, d: r3(p.w + 2 * gap) });
+      let ring: ZoneCut;
+      if (p.shape === 'round' && p.w === p.h) ring = { k: 'circle', x: p.x, y: p.y, d: r3(p.w + 2 * gap) };
       else if (p.shape === 'round') {
         const c = padCapsule(p); // an oval pad
-        cuts.push({ k: 'stroke', pts: [r3(c.ax), r3(c.ay), r3(c.bx), r3(c.by)], w: r3(2 * c.r + 2 * gap) });
-      } else cuts.push({ k: 'rect', x: r3(p.x - p.w / 2 - gap), y: r3(p.y - p.h / 2 - gap), w: r3(p.w + 2 * gap), h: r3(p.h + 2 * gap) });
-      spokesOf(p.x, p.y, p.w / 2, p.h / 2);
+        ring = { k: 'stroke', pts: [r3(c.ax), r3(c.ay), r3(c.bx), r3(c.by)], w: r3(2 * c.r + 2 * gap) };
+      } else ring = { k: 'rect', x: r3(p.x - p.w / 2 - gap), y: r3(p.y - p.h / 2 - gap), w: r3(p.w + 2 * gap), h: r3(p.h + 2 * gap) };
+      cuts.push(ring);
+      rings.add(ring);
+      relieved.push(p);
     });
     // milled cutouts and rounded board corners, with the edge clearance around them
     for (const co of input.cutouts ?? []) {
@@ -264,6 +254,31 @@ export function passPours(grid: PassGrid) {
       const [x0, y0, x1, y1] = outline;
       const [W0, H0] = [input.outline.w, input.outline.h];
       for (const [x, y, w, h] of [[0, 0, W0, y0], [0, y1, W0, H0 - y1], [0, y0, x0, y1 - y0], [x1, y0, W0 - x1, y1 - y0]] as const) if (w > 0 && h > 0) cuts.push({ k: 'rect', x: r3(x), y: r3(y), w: r3(w), h: r3(h) });
+    }
+    /*
+     * The spokes, once every cut is known: square-ended, one grid cell into the pour past the ring,
+     * each kept where the grid has room for it along its middle and its whole copper lies in the
+     * pour as the cuts other than the rings leave it (spokeClear). A round end, as spokes had up to
+     * 0.7.0, reached half the spoke's width further, past a strip of pour narrower than that and
+     * into another net's clearance (issues #495, #496). See docs/design/layout.md §5.1.
+     */
+    const others = cuts.filter((c) => !rings.has(c));
+    const spokeW = look.spoke;
+    for (const p of relieved) {
+      const [x, y, hx, hy] = [p.x, p.y, p.w / 2, p.h / 2];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const x1 = x + dx * (hx + gap + G);
+        const y1 = y + dy * (hy + gap + G);
+        let clear = true;
+        for (let t = 0; t <= 1.0001 && clear; t += 0.1) {
+          const i = Math.round((x + (x1 - x) * t) / G);
+          const j = Math.round((y + (y1 - y) * t) / G);
+          if (Math.hypot((x1 - x) * t, (y1 - y) * t) <= Math.min(hx, hy)) continue; // on the pad itself
+          if (i < 0 || j < 0 || i >= W || j >= H || !rg.okOthers[j * W + i]) clear = false;
+        }
+        const spoke: ZoneAdd = { pts: [r3(x), r3(y), r3(x1), r3(y1)], w: spokeW, square: true };
+        if (clear && spokeClear(spoke, others, outline, clip)) adds.push(spoke);
+      }
     }
     return { outline, ...(clip ? { clip } : {}), cuts, adds };
   };
@@ -416,6 +431,103 @@ export function regrowDeadCuts(zones: Zone[], outline: { w: number; h: number })
     }
     const next = { ...z, shape: { ...z.shape, cuts: [...z.shape.cuts.filter((c) => !oldDeadCut(c)), ...deadIslandCuts(kind, W, H)] } };
     regrown.set(z, next);
+    return next;
+  });
+  return changed ? out : zones;
+}
+
+/** A spoke's copper as a box x0, y0, x1, y1 (spokes run along x or y). */
+function spokeBox(a: ZoneAdd): [number, number, number, number] {
+  const [x0, y0, x1, y1] = a.pts as [number, number, number, number];
+  const r = a.w / 2;
+  const [ex, ey] = a.square ? [0, 0] : [r, r]; // (a round end reaches half the width past its point)
+  return Math.abs(y1 - y0) < 1e-9 ? [Math.min(x0, x1) - ex, y0 - r, Math.max(x0, x1) + ex, y0 + r] : [x0 - r, Math.min(y0, y1) - ey, x0 + r, Math.max(y0, y1) + ey];
+}
+
+/** How far a point is from a box (0 inside). */
+const boxDist = (b: readonly number[], x: number, y: number) => Math.hypot(Math.max(b[0]! - x, 0, x - b[2]!), Math.max(b[1]! - y, 0, y - b[3]!));
+
+/** How far a segment is from a box (0 where it passes through it). */
+function segBoxDist(b: readonly number[], ax: number, ay: number, bx: number, by: number): number {
+  // (Liang–Barsky: whether some of the segment lies in the box)
+  let [t0, t1] = [0, 1];
+  let inside = true;
+  for (const [q, d] of [[ax - bx, ax - b[0]!], [bx - ax, b[2]! - ax], [ay - by, ay - b[1]!], [by - ay, b[3]! - ay]] as const) {
+    if (Math.abs(q) < 1e-12) {
+      if (d < 0) inside = false;
+      continue;
+    }
+    const u = d / q;
+    if (q < 0) t0 = Math.max(t0, u);
+    else t1 = Math.min(t1, u);
+  }
+  if (inside && t0 <= t1) return 0;
+  const seg = (px: number, py: number) => segDist(ax, ay, bx, by)(px, py);
+  return Math.min(boxDist(b, ax, ay), boxDist(b, bx, by), seg(b[0]!, b[1]!), seg(b[2]!, b[1]!), seg(b[2]!, b[3]!), seg(b[0]!, b[3]!));
+}
+
+/** Whether a cut takes copper out of the inside of box `b` (touching its edge is not). */
+function cutsInto(b: readonly number[], c: ZoneCut): boolean {
+  const e = 1e-6;
+  if (c.k === 'circle') return boxDist(b, c.x, c.y) < c.d / 2 - e;
+  if (c.k === 'rect') return b[0]! < c.x + c.w - e && b[2]! > c.x + e && b[1]! < c.y + c.h - e && b[3]! > c.y + e;
+  if (c.k === 'stroke') {
+    if (c.pts.length === 2) return boxDist(b, c.pts[0]!, c.pts[1]!) < c.w / 2 - e;
+    for (let i = 0; i + 3 < c.pts.length; i += 2) if (segBoxDist(b, c.pts[i]!, c.pts[i + 1]!, c.pts[i + 2]!, c.pts[i + 3]!) < c.w / 2 - e) return true;
+    return false;
+  }
+  // a polygon: an edge through the box's inside, or the box wholly in it
+  const inner = [b[0]! + e, b[1]! + e, b[2]! - e, b[3]! - e];
+  const n = c.pts.length;
+  for (let i = 0; i + 1 < n; i += 2) if (segBoxDist(inner, c.pts[i]!, c.pts[i + 1]!, c.pts[(i + 2) % n]!, c.pts[(i + 3) % n]!) === 0) return true;
+  return insidePolygon(c.pts, (b[0]! + b[2]!) / 2, (b[1]! + b[3]!) / 2) > e;
+}
+
+/**
+ * Whether a thermal spoke's copper lies wholly in the pour: inside its outline (and clip polygon) and
+ * clear of `cuts` (the pour's cuts other than the relief rings: other nets' copper with their
+ * clearance, the edge, keep-outs, dead islands). Copper there is at the clearance from every other
+ * net by the cuts' making, so no spoke reaches into a clearance band. See docs/design/layout.md §5.1.
+ */
+export function spokeClear(a: ZoneAdd, cuts: ZoneCut[], outline: readonly number[], clip?: number[]): boolean {
+  const b = spokeBox(a);
+  const e = 1e-6;
+  if (b[0] < outline[0]! - e || b[1] < outline[1]! - e || b[2] > outline[2]! + e || b[3] > outline[3]! + e) return false;
+  if (clip && [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].some(([x, y]) => insidePolygon(clip, x!, y!) < -e)) return false;
+  return !cuts.some((c) => cutsInto(b, c));
+}
+
+const squared = new WeakMap<Zone, Zone>();
+
+/**
+ * Planes routed with 0.7.0 or earlier drew their relief spokes with round ends, half the spoke's
+ * width past the pour's edge where the pour beyond the ring was narrower than that: into another
+ * net's clearance (a 0603's GND spokes 0.06 mm from 0.127 mm tracks at a 0.127 mm clearance, issues
+ * #495, #496). A design keeps its planes' shapes with its copper, so this squares their ends, as
+ * planeShape now draws them, and drops a spoke whose copper still leaves the pour (spokeClear; a
+ * relief ring is the cut centred on a pad of the plane's net), when the board is built: no routing
+ * again. See docs/design/layout.md §5.1.
+ */
+export function squareSpokes(zones: Zone[], pads: BoardPad[]): Zone[] {
+  let changed = false;
+  const out = zones.map((z) => {
+    const sh = z.shape;
+    if (!sh?.adds.some((a) => !a.square)) return z;
+    changed = true;
+    const done = squared.get(z);
+    if (done) return done;
+    const own = pads.filter((p) => p.netId === z.netId);
+    const at = (x: number, y: number) => own.some((p) => Math.abs(p.x - x) < 0.002 && Math.abs(p.y - y) < 0.002);
+    const ring = (c: ZoneCut) => (c.k === 'circle' ? at(c.x, c.y) : c.k === 'rect' ? at(c.x + c.w / 2, c.y + c.h / 2) : c.k === 'stroke' && c.pts.length === 4 && at((c.pts[0]! + c.pts[2]!) / 2, (c.pts[1]! + c.pts[3]!) / 2));
+    const others = sh.cuts.filter((c) => !ring(c));
+    const adds = sh.adds.flatMap((a): ZoneAdd[] => {
+      const along = a.pts.length === 4 && (Math.abs(a.pts[0]! - a.pts[2]!) < 1e-9 || Math.abs(a.pts[1]! - a.pts[3]!) < 1e-9);
+      if (a.square || !along) return [a];
+      const spoke: ZoneAdd = { pts: a.pts, w: a.w, square: true };
+      return spokeClear(spoke, others, sh.outline, sh.clip) ? [spoke] : [];
+    });
+    const next = { ...z, shape: { ...sh, adds } };
+    squared.set(z, next);
     return next;
   });
   return changed ? out : zones;

@@ -22,7 +22,7 @@ import { panelTabDrc, panelView } from './panel.ts';
 import { CORNER, cornerAt, type Item, padNet, placeParts, rotate, settingsPlanes, swapped } from './placer.ts';
 import { testPointLabel } from './testpoints.ts';
 import { route, type RouteInput, type RouteProgress } from './router.ts';
-import { capsuleCuts, padCutsNow, regrowDeadCuts, solidVias } from './routepours.ts';
+import { capsuleCuts, padCutsNow, regrowDeadCuts, solidVias, squareSpokes } from './routepours.ts';
 
 /**
  * A drop via's spot on the board, from its offset to the pad's centre in the footprint's own frame
@@ -466,8 +466,9 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     vias: copper.vias,
     // (planes kept from before 0.6.1: an oval pad of another net cut as the capsule it is; from
     // 0.7.0 or earlier: their own vias joined solid, without the relief they had, and their dead
-    // islands cut with the clearance round them; and cut again round a pad set_footprint changed)
-    zones: kept ? padCutsNow(regrowDeadCuts(solidVias(capsuleCuts(copper.zones, pads), copper.vias), b.outline), pads, planes, b.rules.clearance, holeCopper) : copper.zones,
+    // islands cut with the clearance round them, and their relief spokes square-ended inside the pour;
+    // and cut again round a pad set_footprint changed)
+    zones: kept ? squareSpokes(padCutsNow(regrowDeadCuts(solidVias(capsuleCuts(copper.zones, pads), copper.vias), b.outline), pads, planes, b.rules.clearance, holeCopper), pads) : copper.zones,
     planes,
     ratsnest: ratsnest(b.parts, connected),
     stats: {

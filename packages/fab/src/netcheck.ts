@@ -51,9 +51,11 @@ export interface NetDesign {
   areas?: { net: string; layer: string; box: Box }[];
   /** Copper meant to be joined to nothing (a panel's fiducials), by a point in it. */
   loose?: { x: number; y: number }[];
+  /** The narrowest gap between copper of two nets (mm): closer copper is a `clearance` finding (absent: not looked for). */
+  clearance?: number;
 }
 
-export type CopperFindingKind = 'short' | 'open' | 'pad' | 'floating';
+export type CopperFindingKind = 'short' | 'open' | 'pad' | 'clearance' | 'floating';
 
 export interface CopperFinding {
   kind: CopperFindingKind;
@@ -71,7 +73,7 @@ export interface CopperFinding {
 }
 
 export interface CopperCheck {
-  /** Shorts first, then opens, pads without copper and copper joined to nothing; each kind's worst first. */
+  /** Shorts first, then opens, pads without copper, copper of two nets too close and copper joined to nothing; each kind's worst first. */
   findings: CopperFinding[];
   /** The design's pads (plated ones) the files have where the board has them, and all of them. */
   found: number;
@@ -102,6 +104,8 @@ const FLOATING_MM2 = 2;
 /** Shorts: spots per pair of nets listed; and spots this close are one. */
 const SPOTS = 3;
 const SPOT_APART = 2;
+/** Copper of two nets is too close when it is nearer than the clearance by this much (mm): the design's own rounding, as its DRC allows. */
+const GAP_TOL = 0.005;
 
 /* shapes as polygons */
 
@@ -241,6 +245,8 @@ export interface Islands {
   point: { x: number; y: number }[];
   /** Calls run(j, i0, i1) for each run of cells of island k (row j, columns i0 to i1). */
   runs(k: number, run: (j: number, i0: number, i1: number) => void): void;
+  /** Every run, row by row and left to right in a row: row j's are rowStart[j] to rowStart[j + 1] − 1, each from column i0 to i1, of island id. */
+  table: { rowStart: Int32Array; i0: Int32Array; i1: Int32Array; id: Int32Array };
 }
 
 export function islandsOf(g: Grid, px: Uint8Array): Islands {
@@ -328,7 +334,7 @@ export function islandsOf(g: Grid, px: Uint8Array): Islands {
       for (let r = rowStart[j]!; r < rowStart[j + 1]!; r++) if (id[r] === k) run(j, i0s[r]!, i1s[r]!);
     }
   };
-  return { at, count, area, box, point, runs };
+  return { at, count, area, box, point, runs, table: { rowStart, i0: i0s, i1: i1s, id } };
 }
 
 /** A meeting of two sources' copper on an island: the two (indices), and the middle of where they meet. */
@@ -828,7 +834,17 @@ export function checkCopper(layers: { id: string; objects: FabObject[] }[], hole
     });
   }
 
-  const rank: Record<CopperFindingKind, number> = { short: 0, open: 1, pad: 2, floating: 3 };
+  /* copper of two nets closer than the clearance */
+  if (design.clearance && design.clearance > 0) {
+    const islandNet = (li: number, k: number) => {
+      const n = nodeOf.get(`${li}:${k}`);
+      const nets = n === undefined ? undefined : byRoot.get(find(n));
+      return nets?.size === 1 ? [...nets.keys()][0]! : null; // (copper of two nets is a short, above)
+    };
+    findings.push(...gapFindings(g, islandsByLayer, ids, islandNet, pads, design.clearance));
+  }
+
+  const rank: Record<CopperFindingKind, number> = { short: 0, open: 1, pad: 2, clearance: 3, floating: 4 };
   findings.sort((a, b) => rank[a.kind] - rank[b.kind]);
   const copper = Object.fromEntries(
     islandsByLayer.map((isl, li) => [ids[li]!, { area: Math.round(isl.area.reduce((a, v) => a + v, 0) * 1000) / 1000, islands: isl.count }]),
@@ -848,6 +864,90 @@ export function checkCopper(layers: { id: string; objects: FabObject[] }[], hole
   };
 }
 
+/**
+ * Copper of two nets nearer each other than `limit` on a layer, from the islands' runs: the centres
+ * of two copper cells of islands of different nets closer than the limit (less GAP_TOL) are copper of
+ * both, so the gap there is narrower for certain; one closer than the limit by less than about two
+ * cells may pass. Islands joined to no pad, or to pads of two nets (a short), are not held to it, nor
+ * two pads (a footprint's pads keep the spacing it gives them, as in the board's DRC). One finding
+ * per spot, the narrowest first; at most SPOTS per pair of nets on a layer, SPOT_APART apart. The
+ * gap given is the cells' distance: the copper's is at most that. See docs/design/fab-check.md.
+ */
+function gapFindings(g: Grid, layers: Islands[], ids: string[], islandNet: (li: number, k: number) => string | null, pads: NetPad[], limit: number): CopperFinding[] {
+  const { res } = g;
+  const reach = Math.ceil(limit / res);
+  const out: { d: number; f: CopperFinding }[] = [];
+  layers.forEach((isl, li) => {
+    const layer = ids[li]!;
+    const { rowStart, i0, i1, id } = isl.table;
+    const net = Array.from({ length: isl.count }, (_, k) => islandNet(li, k));
+    // the layer's pads, in 1 mm buckets
+    const bucket = new Map<string, NetPad[]>();
+    for (const p of pads) {
+      if (!p.layers.includes(layer)) continue;
+      for (let bx = Math.floor((p.x - p.w / 2) / 1); bx <= Math.floor((p.x + p.w / 2) / 1); bx++)
+        for (let by = Math.floor((p.y - p.h / 2) / 1); by <= Math.floor((p.y + p.h / 2) / 1); by++) {
+          const k = `${bx},${by}`;
+          (bucket.get(k) ?? bucket.set(k, []).get(k)!).push(p);
+        }
+    }
+    const onPad = (x: number, y: number, n: string) => (bucket.get(`${Math.floor(x)},${Math.floor(y)}`) ?? []).some((p) => (p.net ?? `${p.name} (not connected)`) === n && gapOf(padShape(p), { k: 'seg', ax: x, ay: y, bx: x, by: y, r: 0 }) <= res / 2);
+    const found: { a: string; b: string; d: number; x: number; y: number; box: Box }[] = [];
+    const H = rowStart.length - 1;
+    const from = new Int32Array(reach + 1);
+    for (let j = 0; j < H; j++) {
+      for (let dj = 1; dj <= reach && j + dj < H; dj++) from[dj] = rowStart[j + dj]!;
+      for (let r = rowStart[j]!; r < rowStart[j + 1]!; r++) {
+        const na = net[id[r]!] ?? null;
+        if (na === null) continue;
+        for (let dj = 0; dj <= reach && j + dj < H; dj++) {
+          const jj = j + dj;
+          let q = dj ? from[dj]! : r + 1;
+          if (dj) {
+            while (q < rowStart[jj + 1]! && i1[q]! < i0[r]! - reach) q++;
+            from[dj] = q;
+          }
+          for (; q < rowStart[jj + 1]! && i0[q]! <= i1[r]! + reach; q++) {
+            const nb = net[id[q]!] ?? null;
+            if (nb === null || nb === na || id[q] === id[r]) continue;
+            const [ia, ib] = i0[q]! > i1[r]! ? [i1[r]!, i0[q]!] : i0[r]! > i1[q]! ? [i0[r]!, i1[q]!] : [Math.max(i0[r]!, i0[q]!), Math.max(i0[r]!, i0[q]!)];
+            const d = Math.hypot(ib - ia, dj) * res;
+            if (d >= limit - GAP_TOL) continue;
+            const [ax, ay, bx, by] = [g.x0 + (ia + 0.5) * res, g.y0 + (j + 0.5) * res, g.x0 + (ib + 0.5) * res, g.y0 + (jj + 0.5) * res];
+            if (onPad(ax, ay, na) && onPad(bx, by, nb)) continue;
+            const [a, b] = na < nb ? [na, nb] : [nb, na];
+            found.push({ a, b, d, x: (ax + bx) / 2, y: (ay + by) / 2, box: [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)] });
+          }
+        }
+      }
+    }
+    found.sort((p, q) => p.d - q.d || p.x - q.x || p.y - q.y);
+    const chosen: typeof found = [];
+    const perPair = new Map<string, number>();
+    for (const f of found) {
+      const pair = `${f.a}|${f.b}`;
+      if ((perPair.get(pair) ?? 0) >= SPOTS || chosen.some((o) => Math.hypot(o.x - f.x, o.y - f.y) < SPOT_APART)) continue;
+      chosen.push(f);
+      perPair.set(pair, (perPair.get(pair) ?? 0) + 1);
+    }
+    const mm3 = (v: number) => `${Math.round(v * 1000) / 1000}`;
+    for (const f of chosen)
+      out.push({
+        d: f.d,
+        f: {
+          kind: 'clearance',
+          nets: [f.a, f.b],
+          text: `copper of ${f.a} and of ${f.b} is ${mm3(f.d)} mm apart or less on ${layer}, under the ${mm3(limit)} mm clearance`,
+          layer,
+          at: { x: f.x, y: f.y },
+          area: around(f.box),
+          pads: [],
+        },
+      });
+  });
+  return out.sort((p, q) => p.d - q.d).map((x) => x.f);
+}
+
 /** The check for a set of files read back (readFabFiles): its copper layers top down and its plated holes; null without copper or without the design's pads in it. */
 export function checkFabSet(set: FabSet, design: NetDesign, opts: { fresh?: boolean } = {}): CopperCheck | null {
   const copper = set.files.filter((f) => f.layer.kind === 'copper').sort((a, b) => (a.layer.order ?? 0) - (b.layer.order ?? 0));
@@ -859,8 +959,8 @@ export function checkFabSet(set: FabSet, design: NetDesign, opts: { fresh?: bool
 /** The check in words: what was compared, then each finding (positions in the files' coordinates). */
 export function copperCheckText(c: CopperCheck, opts: { max?: number } = {}): string {
   const lines: string[] = [];
-  const counts = (['short', 'open', 'pad', 'floating'] as const).map((k) => [k, c.findings.filter((f) => f.kind === k).length] as const).filter(([, n]) => n);
-  const words = { short: ['short', 'shorts'], open: ['open', 'opens'], pad: ['pad without copper', 'pads without copper'], floating: ['piece of copper joined to nothing', 'pieces of copper joined to nothing'] } as const;
+  const counts = (['short', 'open', 'pad', 'clearance', 'floating'] as const).map((k) => [k, c.findings.filter((f) => f.kind === k).length] as const).filter(([, n]) => n);
+  const words = { short: ['short', 'shorts'], open: ['open', 'opens'], pad: ['pad without copper', 'pads without copper'], clearance: ['spot of two nets closer than the clearance', 'spots of two nets closer than the clearance'], floating: ['piece of copper joined to nothing', 'pieces of copper joined to nothing'] } as const;
   const what = `${plural(c.found, 'pad')} of ${c.total} found where the board has them, ${plural(c.nets, 'net')}, ${c.layers.length} copper layers, ${plural(c.holes, 'plated hole')}`;
   lines.push(
     counts.length

@@ -227,6 +227,21 @@ pours last). What changed:
   it left about 0.06 mm of copper round the hole held by four spokes (the file check's ring). Planes
   kept from 0.7.0 or earlier lose those rings and spokes when the board is built (`solidVias`, as
   `capsuleCuts` does), without routing again; other nets' cuts stay.
+- **Spokes end square inside the pour** (2026-12-14, issues #495, #496). A relief's spokes
+  (`ZoneShape.adds`) run from the pad's centre one grid cell (0.1 mm) past the ring into the pour.
+  Up to 0.7.0 they were round-ended strokes, so each reached half its width further: past a strip of
+  pour narrower than that and into another net's clearance (a 0603's GND pad between two 0.127 mm
+  tracks 1.1 mm off its centre, at a 0.127 mm clearance: 0.06 mm to each, in the Gerbers). Now a
+  spoke is cut off square at its end (`square: true`, drawn as its four corners by the Gerber, the
+  views and the sliver raster), and `planeShape` keeps it only where the grid has room along its
+  middle (as before) and its whole copper lies in the pour: inside the outline and the clip polygon,
+  clear of every cut other than the relief rings (`spokeClear`). The cuts are other nets' copper with
+  their clearance, the edge, keep-outs and dead islands, so a spoke never comes nearer another net
+  than the pour does. Planes kept from 0.7.0 or earlier get their spokes squared and checked the same
+  way when the board is built (`squareSpokes`, a ring being a cut centred on a pad of the plane's
+  net), without routing again. `DRC.CLEARANCE` measures each spoke's copper as it is (`copperDrc`),
+  and the production files' read-back holds copper of two nets to the clearance too (`FAB.CLEARANCE`,
+  fab-check.md). The KiCad export writes no pours, so no spokes either.
 - **Dead islands cut whole** (2026-12-10). The fill is worked out on the 0.1 mm grid, whose cells keep
   `margin` (0.075 mm) further from other copper than the exact shape (`ZoneShape`) does, so the exact
   shape reaches past an island's cells into the band round it. A dead island (pour copper that touches

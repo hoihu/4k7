@@ -55,5 +55,7 @@ export function boardNetDesign(b: BoardView, panel?: PanelView): NetDesign {
     }
   }
   const loose = (panel?.fiducials ?? []).map((f) => ({ x: f.x, y: H - f.y }));
-  return { pads, vias, open, areas, ...(loose.length ? { loose } : {}) };
+  // copper of two nets is held to the fab's gap where a profile gives one (the board's rule is at least that), else to the rule
+  const clearance = Math.min(b.rules.clearance, b.fab?.limits.clearance ?? Infinity);
+  return { pads, vias, open, areas, ...(loose.length ? { loose } : {}), clearance };
 }

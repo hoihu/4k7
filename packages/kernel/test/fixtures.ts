@@ -74,3 +74,41 @@ export function twoBoards(): Kernel {
   k.accept();
   return k;
 }
+
+function ok(k: Kernel, ...o: unknown[]) {
+  const r = k.transact({ summary: 'fixture', ops: o as never });
+  if (r.status !== 'ok') throw new Error(JSON.stringify(r.rejection));
+}
+
+/**
+ * The issue's spot: a 0603 capacitor C15 whose GND pad sits between two 0.127 mm tracks of other nets
+ * 1.1 mm above and below its centre, in a full F.Cu GND pour at a 0.127 mm clearance, thermal reliefs
+ * on (the default). `apart`: the tracks' distance from the pad's centre. Issues #495, #496.
+ */
+export function reliefBoard(apart = 1.1): Kernel {
+  const k = new Kernel();
+  ok(
+    k,
+    { op: 'add_part', part: 'generic:C', refdes: 'C15', params: { capacitance: '100nF', voltage: '16V', package: '0603' } },
+    { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '1k', package: '0603' } },
+    { op: 'add_part', part: 'generic:R', refdes: 'R2', params: { resistance: '1k', package: '0603' } },
+    { op: 'connect', pins: ['C15.2', 'R1.2', 'R2.2'], net: 'GND' },
+    { op: 'connect', pins: ['C15.1'], net: '+3V3' },
+    { op: 'connect', pins: ['R1.1'], net: 'LED_RED' },
+    { op: 'connect', pins: ['R2.1'], net: 'LED_GRN' },
+    { op: 'set_board', width_mm: 30, height_mm: 20, clearance_mm: 0.127, track_mm: 0.127 },
+    { op: 'place', ref: 'C15', x_mm: 15, y_mm: 10, rot: 0, lock: true },
+    // (turned: pin 1 on the right, its track running on past C15 clear of R's GND pin)
+    { op: 'place', ref: 'R1', x_mm: 10, y_mm: 10 - apart, rot: 180, lock: true },
+    { op: 'place', ref: 'R2', x_mm: 10, y_mm: 10 + apart, rot: 180, lock: true },
+    { op: 'set_copper_mode', mode: 'drawn', keep: false },
+  );
+  const pad = k.board().parts.find((p) => p.refdes === 'C15')!.pads.find((p) => p.number === '2')!;
+  ok(
+    k,
+    { op: 'draw_track', net: 'LED_RED', from: 'R1.1', to: [pad.x + 3, pad.y - apart], width_mm: 0.127 },
+    { op: 'draw_track', net: 'LED_GRN', from: 'R2.1', to: [pad.x + 3, pad.y + apart], width_mm: 0.127 },
+    { op: 'set_plane', layer: 'F.Cu', net: 'GND' },
+  );
+  return k;
+}

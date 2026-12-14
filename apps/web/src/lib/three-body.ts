@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { boardBodies, type Body3D } from '@4k7/parts';
 import { enclosureFacts } from '@4k7/fab';
-import { boardPolygon, cutoutPolygon, trackPieces, type BoardPlace, type BoardView } from '@4k7/schema';
+import { boardPolygon, cutoutPolygon, trackPieces, zoneAddPiece, type BoardPlace, type BoardView } from '@4k7/schema';
 
 export type ViewPreset = 'iso' | 'isoBelow' | 'top' | 'bottom' | 'front';
 
@@ -397,7 +397,11 @@ function zoneTexture(z: BoardView['zones'][number], w: number, h: number, drills
       else stroke(c.pts, c.w);
     }
     ctx.globalCompositeOperation = 'source-over';
-    for (const a of z.shape.adds) stroke(a.pts, a.w);
+    for (const a of z.shape.adds) {
+      const piece = zoneAddPiece(a);
+      if ('poly' in piece) polyFill(ctx, piece.poly);
+      else stroke(piece.stroke, piece.w);
+    }
   } else {
     for (let i = 0; i + 3 < z.rects.length; i += 4) ctx.fillRect(z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!);
   }

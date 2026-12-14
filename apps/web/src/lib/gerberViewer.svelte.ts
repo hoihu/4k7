@@ -211,6 +211,7 @@ export function checkLine(c: CopperCheck, against: 'board' | 'netlist' | null): 
     [n('short'), 'short', 'shorts'],
     [n('open'), 'open', 'opens'],
     [n('pad'), 'pad without copper', 'pads without copper'],
+    [n('clearance'), 'spot of two nets closer than the clearance', 'spots of two nets closer than the clearance'],
     [n('floating'), 'piece of copper joined to nothing', 'pieces of copper joined to nothing'],
   ] as const;
   const found = words.filter(([k]) => k).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
