@@ -727,9 +727,49 @@ export function planSymbolLayout(pins: PartPin[]): SymbolLayout {
   return { left, right, top: [], bottom: g.ground };
 }
 
-/** The arrangement the import gives a part (large ICs: planSymbolLayout); undefined when its pins go by their type. */
+/** A regulator's pins that say it is one: a switch node, an output sensed, a feedback input. */
+const REGULATOR = /^(SW\d*|LX\d*|VOS|VOUT\d*|V?FB\d*)$/;
+/** The right side of a regulator, in this order: switch node, bootstrap, output, feedback, power good, soft-start. */
+const OUT_ROLES = [/^(SW|LX|PH)\d*$/, /^(BST|BOOT|CB)$/, /^(VOS|VOUT\d*|OUT\d*)$/, /^V?FB\d*$/, /^(PG|PGOOD|POK)$/, /^(SS|TR|SS\/TR|SS_TR)$/];
+const ENABLE = /^(EN\w*|SHDN|ON)$/;
+
+/**
+ * A regulator drawn by the roles of its pins, as its typical application reads (hoihu/4k7#457):
+ * supply inputs and then the enables on the left, the switch node, output, feedback, power good
+ * and soft-start on the right, grounds along the bottom. The roles come from the pin names (and
+ * a power output's type); undefined for a part without a switch node, output or feedback pin,
+ * or one with GPIO ports. See docs/design/part-ingest.md.
+ */
+export function regulatorLayout(pins: PartPin[]): SymbolLayout | undefined {
+  const name = (p: PartPin) => p.name.trim().toUpperCase();
+  if (!pins.some((p) => REGULATOR.test(name(p)))) return undefined;
+  const rank = (p: PartPin) => {
+    const i = OUT_ROLES.findIndex((re) => re.test(name(p)));
+    return i >= 0 ? i : p.type === 'pwr_out' ? OUT_ROLES.length : -1;
+  };
+  const out = pins.filter((p) => !GROUND.test(name(p)) && rank(p) >= 0);
+  const g = groupPins(pins.filter((p) => !out.includes(p)));
+  if (g.ports.length) return undefined;
+  const left: Side = [];
+  const right: Side = [];
+  pushGroup(left, g.supply);
+  const enables = g.system.filter((p) => ENABLE.test(name(p)));
+  pushGroup(left, [...enables, ...g.system.filter((p) => !enables.includes(p))].map((p) => [p.number]));
+  const stacked = new Map<string, string[]>();
+  for (const p of out.sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b), 'en', { numeric: true }))) stacked.set(name(p), [...(stacked.get(name(p)) ?? []), p.number]);
+  pushGroup(right, [...stacked.values()]);
+  if (g.nc.length) pushGroup(right, [g.nc.map((p) => p.number)]);
+  return { left, right, top: [], bottom: g.ground };
+}
+
+/** The arrangement the import gives a part's pins: a regulator's by role, a large IC's planSymbolLayout; undefined where they go by their type. */
+export function importLayout(pins: PartPin[]): SymbolLayout | undefined {
+  return regulatorLayout(pins) ?? (pins.length >= 12 ? planSymbolLayout(pins) : undefined);
+}
+
+/** The arrangement the import gives a part (importLayout); undefined when its pins go by their type. */
 export function generatedLayout(card: Pick<PartCard, 'pins' | 'provenance'>): SymbolLayout | undefined {
-  return card.provenance.source === 'datasheet' && card.pins.length >= 12 ? planSymbolLayout(card.pins) : undefined;
+  return card.provenance.source === 'datasheet' ? importLayout(card.pins) : undefined;
 }
 
 /** A layout in words, side by side: "left: VIN, UVLO, EN; right: SW ×2, BST; bottom: GND ×3". */

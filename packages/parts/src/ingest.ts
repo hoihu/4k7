@@ -6,7 +6,7 @@
  */
 import { PartDraft, padPins, type DatasheetPages, type IngestIssue, type LandPad, type PackageInfo, type PartCard, type PartRequirement } from '@4k7/schema';
 import { bgaRowName, footprintFor, toTopView, type Footprint } from './footprint.ts';
-import { planSymbolLayout } from './symbolgen.ts';
+import { importLayout } from './symbolgen.ts';
 
 export interface IngestResult {
   card: PartCard | null;
@@ -126,8 +126,8 @@ export function draftToCard(input: unknown): IngestResult {
     ...(draft.notes?.length ? { notes: draft.notes } : {}),
     ...(datasheetPages(draft.pages) ? { datasheetPages: datasheetPages(draft.pages) } : {}),
     packageInfo: pkg,
-    // large ICs get the conventional arrangement (supplies top, grounds bottom, ports grouped)
-    ...(pins.length >= 12 ? { symbolLayout: planSymbolLayout(pins) } : {}),
+    // a regulator's pins by role, large ICs the conventional arrangement (supplies left, grounds bottom, ports grouped)
+    ...(importLayout(pins) ? { symbolLayout: importLayout(pins) } : {}),
   };
   return { card: issues.some((i) => i.severity === 'error') ? null : card, issues };
 }
