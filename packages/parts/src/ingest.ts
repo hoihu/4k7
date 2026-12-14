@@ -6,6 +6,7 @@
  */
 import { PartDraft, padPins, type DatasheetPages, type IngestIssue, type LandPad, type PackageInfo, type PartCard, type PartRequirement } from '@4k7/schema';
 import { bgaRowName, footprintFor, toTopView, type Footprint } from './footprint.ts';
+import { closestPackages, standardPackage } from './packages.ts';
 import { importLayout } from './symbolgen.ts';
 
 export interface IngestResult {
@@ -80,13 +81,21 @@ export function draftToCard(input: unknown): IngestResult {
   if (noPage) warn(`${noPage} pin(s) without a datasheet page; give the page of each pin's table row.`);
 
   /* ---- footprint ---- */
-  const fp = footprintFor(pkg, draft.pins.map((p) => p.number));
-  if (!fp.ok) warn(`Footprint not generated: ${fp.reason}.`);
+  const numbers = draft.pins.map((p) => p.number);
+  // a datasheet that names its package but does not draw it gets the library's standard land (hoihu/4k7#491)
+  const std = standardLand(pkg, numbers);
+  if (std.error) err(std.error);
+  const land = std.pkg ?? pkg;
+  if (std.pkg) {
+    warn(`Footprint: the standard ${std.pkg.name} land pattern from the library, not read from the datasheet (the draft gives no package dimensions). Check it against the maker's package drawing before boards are made.`);
+  }
+  const fp = footprintFor(land, numbers);
+  if (!fp.ok) warn(`Footprint not generated: ${fp.reason}.${std.hint ? ` ${std.hint}` : ''}`);
   else if (!grid) {
     const padNums = new Set(fp.footprint.pads.flatMap((p) => padPins(p)).map((n) => n.toUpperCase()));
     const noPad = draft.pins.filter((p) => !padNums.has(p.number.toUpperCase()));
-    if (noPad.length) err(`Pins without a pad in the generated ${pkg.name} footprint: ${noPad.slice(0, 10).map((p) => p.number).join(', ')}.`);
-    const misfit = landMisfit(pkg, fp.footprint);
+    if (noPad.length) err(`Pins without a pad in the generated ${land.name} footprint: ${noPad.slice(0, 10).map((p) => p.number).join(', ')}.`);
+    const misfit = landMisfit(land, fp.footprint);
     if (misfit) warn(misfit);
   }
 
@@ -125,11 +134,72 @@ export function draftToCard(input: unknown): IngestResult {
     provenance: { source: 'datasheet', ...(draft.datasheet ? { document: draft.datasheet } : {}), ...(draft.pages?.pinout?.[0] ? { page: draft.pages.pinout[0] } : {}) },
     ...(draft.notes?.length ? { notes: draft.notes } : {}),
     ...(datasheetPages(draft.pages) ? { datasheetPages: datasheetPages(draft.pages) } : {}),
-    packageInfo: pkg,
+    packageInfo: land,
     // a regulator's pins by role, large ICs the conventional arrangement (supplies left, grounds bottom, ports grouped)
     ...(importLayout(pins) ? { symbolLayout: importLayout(pins) } : {}),
   };
   return { card: issues.some((i) => i.severity === 'error') ? null : card, issues };
+}
+
+/**
+ * The standard package to take the land pattern from, where the draft names a package but gives none
+ * of the dimensions its footprint needs (the datasheet only links to the maker's outline): the one
+ * named in `standard`, else the package's own name when the library knows it with this pin count
+ * and family. A named one that does not fit is an error; an unnamed one that does not fit leaves
+ * the footprint ungenerated, with a hint what to name. See docs/design/part-ingest.md.
+ */
+function standardLand(pkg: PackageInfo, numbers: string[]): { pkg?: PackageInfo; error?: string; hint?: string } {
+  const nearest = (name: string) => {
+    const same = closestPackages(name, pkg.pins, 40).filter((n) => standardPackage(n, pkg.pins)?.pins === pkg.pins);
+    // the draft's own family first: an SOT part is not offered a pin header
+    const family = same.filter((n) => standardPackage(n, pkg.pins)?.family === pkg.family);
+    const list = family.length ? family : same;
+    return list.length ? list.slice(0, 4).join(', ') : `none of the library's standard packages has ${pkg.pins} pins`;
+  };
+  const named = pkg.standard;
+  const own = footprintFor({ ...pkg, standard: undefined }, numbers);
+  if (!named) {
+    if (own.ok || pkg.pads?.length || !(own.reason.startsWith('needs ') || pkg.family === 'other')) return {};
+    const std = standardPackage(pkg.name, pkg.pins);
+    const ask = `Where the datasheet gives no dimensions (only a link to the maker's outline), name the standard package with ${pkg.pins} pins in package.standard (${nearest(pkg.name)}).`;
+    if (!std) return { hint: ask };
+    if (std.pins !== pkg.pins) return { hint: `The standard ${std.name} has ${std.pins} pins, this part ${pkg.pins}. ${ask}` };
+    if (std.family !== pkg.family && pkg.family !== 'other') return { hint: `The standard ${std.name} is a ${std.family} package, the draft says ${pkg.family}. ${ask}` };
+    const clash = clashes(pkg, std);
+    if (clash) return { hint: `The standard ${std.name} was not taken: ${clash}.` };
+    return { pkg: fromStandard(pkg, std) };
+  }
+  const std = standardPackage(named, pkg.pins);
+  if (!std) return { error: `package.standard: ${named} is not a standard package the library knows; the nearest with ${pkg.pins} pins: ${nearest(named)}.` };
+  if (std.pins !== pkg.pins) return { error: `package.standard: ${std.name} has ${std.pins} pins, the part ${pkg.pins}; name one with ${pkg.pins} pins (${nearest(named)}), or give the dimensions if the datasheet has them.` };
+  if (own.ok) {
+    return { error: `package.standard is only for a datasheet that gives no package dimensions; this draft gives enough for its own footprint (from the drawing on page ${pkg.page ?? '?'}): leave standard out.` };
+  }
+  const clash = clashes(pkg, std);
+  if (clash) return { error: `package.standard ${std.name}: ${clash}; check the package, or leave standard out.` };
+  return { pkg: fromStandard(pkg, std) };
+}
+
+/** Where dimensions the draft does give contradict the standard package, in words; null when they do not. */
+function clashes(pkg: PackageInfo, std: PackageInfo): string | null {
+  const out: string[] = [];
+  if (pkg.pitch_mm !== undefined && std.pitch_mm !== undefined && Math.abs(pkg.pitch_mm - std.pitch_mm) > 0.03) out.push(`the draft's pitch ${pkg.pitch_mm} mm is not ${std.name}'s ${std.pitch_mm} mm`);
+  if (pkg.body_mm && std.body_mm) {
+    const [a, b] = [[...pkg.body_mm].sort((x, y) => x - y), [...std.body_mm].sort((x, y) => x - y)];
+    if (a.some((v, i) => Math.abs(v - b[i]!) > 0.25)) out.push(`the draft's body ${pkg.body_mm.join(' × ')} mm is not ${std.name}'s ${std.body_mm.join(' × ')} mm`);
+  }
+  return out.length ? out.join(', ') : null;
+}
+
+/** The standard package, marked as such, with the draft's drawing page and what the standard does not say. */
+function fromStandard(pkg: PackageInfo, std: PackageInfo): PackageInfo {
+  return {
+    ...std,
+    standard: std.name,
+    ...(pkg.height_mm && !std.height_mm ? { height_mm: pkg.height_mm } : {}),
+    ...(pkg.page ? { page: pkg.page } : {}),
+    ...(pkg.mating ? { mating: pkg.mating } : {}),
+  };
 }
 
 /**
@@ -195,7 +265,7 @@ export interface Disagreement {
   b: string;
 }
 
-const PKG_FIELDS = ['pads_view', 'family', 'pins', 'pitch_mm', 'body_mm', 'span_mm', 'lead_length_mm', 'lead_width_mm', 'exposed_pad_mm', 'land_mm', 'pads', 'grid', 'ball_mm'] as const;
+const PKG_FIELDS = ['pads_view', 'standard', 'family', 'pins', 'pitch_mm', 'body_mm', 'span_mm', 'lead_length_mm', 'lead_width_mm', 'exposed_pad_mm', 'land_mm', 'pads', 'grid', 'ball_mm'] as const;
 
 const normName = (s: string) => s.toUpperCase().replace(/[\s_]/g, '');
 /** Main name without the suffixes datasheets add for extra functions: "PH0-OSC_IN" → "PH0", "PA13(JTMS)" → "PA13". */

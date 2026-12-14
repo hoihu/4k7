@@ -464,6 +464,7 @@
               <button class="link" onclick={() => setPicture(card, undefined)}>remove picture</button>
             {/if}
           {/if}
+          {#if card.packageInfo.standard}<span class="muted" title="The datasheet gives no package dimensions: this land pattern is the library's standard one. Check it against the maker's package drawing.">standard {card.packageInfo.standard}</span>{/if}
           {#if card.packageInfo.page && sheetDoc}<button class="link" onclick={() => showPackage(card)}>drawing p. {card.packageInfo.page}</button>{/if}
         </div>
         <div class="mech">
