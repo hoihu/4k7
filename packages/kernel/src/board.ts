@@ -13,7 +13,7 @@ import { applyWaivers, boardCopy, cardOf, clone, datasheetPage, isGroundNet, isP
 import { viewOf } from './drawing.ts';
 import { userRuleDrc } from './userrules.ts';
 import { acidDrc, type BulkCap, bulkCapViaDrc, copperDrc, deadCopperDrc, drawnDrc, edgeDrc, neckDrc, padGap, padShorts, planeGapDrc, planeViaDrc, splitDrc, thermalDrc, viaRuleDrc } from './drc.ts';
-import { fabCopperDrc, fabPlacementDrc, holeCopperDrc } from './fabdrc.ts';
+import { dropSlivers, fabCopperDrc, fabPlacementDrc, holeCopperDrc } from './fabdrc.ts';
 import { polyLength, r3 } from './geom.ts';
 import { keepoutDrc } from './keepout.ts';
 import { impedanceDrc, pourGaps, resolveImpedance, ruleWidth } from './lines.ts';
@@ -498,6 +498,8 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
     ...(copper.stopped ? { stopped: true } : {}),
     ...(copper.reused ? { reused: copper.reused } : {}),
   };
+  // pour copper narrower than the fab makes is left out before anything reads or checks the pours (fab-rules.md)
+  const slivers = dropSlivers(routed);
   // the polarity marks again, clear of the vias the routing put down
   const marked = placeMarks(routed);
   routed.parts = marked.parts;
@@ -507,7 +509,7 @@ export function layoutBoard(d: Design, b: BoardView, opts: { budgetMs?: number; 
   routed.current = currentCheck(d, routed);
   const viaIds = b.drawn ? undefined : new Map(routerCopperIds(d, b, routed).vias);
   const carriers = powerCarriers(d, b.rules.track);
-  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...bulkCapViaDrc(routed, bulkCaps(d, b)), ...userRuleDrc(d, routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed, undefined, (id) => carriers.has(id)) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
+  const diags = [...b.diagnostics.filter((x) => x.code !== 'DRC.SILK_POLARITY' && x.code !== 'DRC.KEEPOUT' && !x.code.startsWith('PANEL.TAB_')).map((x) => ({ ...x })), ...marked.diagnostics, ...panelTabDrc(routed), ...keepoutDrc(routed), ...copperDrc(routed), ...edgeDrc(routed, !!b.drawn), ...fabCopperDrc(routed, viaIds), ...slivers, ...holeCopperDrc(routed, viaIds), ...splitDrc(routed, (id) => !powerNets.has(id)), ...planeGapDrc(routed), ...planeViaDrc(routed), ...bulkCapViaDrc(routed, bulkCaps(d, b)), ...userRuleDrc(d, routed), ...acidDrc(routed), ...neckDrc(routed, (id, layer) => ruleWidth(b.impedance, id, layer) ?? (trunks[id] ? undefined : netWidths[id]) ?? (powerNets.has(id) ? b.rules.powerTrack : b.rules.track)), ...thermalDrc(routed), ...currentDrc(routed, routed.current), ...deadCopperDrc(routed), ...(b.drawn ? drawnDrc(routed, undefined, (id) => carriers.has(id)) : []), ...impedanceDrc(routed, undefined, powerNets)].map((x) => (b.drawn ? softened(x) : x));
   // a connection the agent laid that found no way: the router routed it its own way, and says why
   for (const t of routed.laid ?? []) {
     if (t.laid !== false) continue;
