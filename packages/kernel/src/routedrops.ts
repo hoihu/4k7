@@ -49,6 +49,16 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
   const dropPads = input.drawn?.only?.drops ? new Set(input.drawn.only.drops) : null;
   const wholeNets = new Set(input.drawn?.only?.nets ?? []);
   const mayDropPad = (netId: string, idx: number) => !dropPads || wholeNets.has(netId) || dropPads.has(pads[idx]!);
+  /** Room for the pour round a via at grid point i: the four points a via's ring, the pour's margin and the clearance from its centre are `ok`. */
+  const rr = rules.viaPad / 2 + margin + rules.clearance;
+  const roomRound = (i: number, ok: (ii: number) => boolean) => {
+    const vx = (i % W) * G;
+    const vy = Math.floor(i / W) * G;
+    return ([[rr, 0], [-rr, 0], [0, rr], [0, -rr]] as const).every(([dx, dy]) => {
+      const ii = Math.round((vx + dx) / G) + Math.round((vy + dy) / G) * W;
+      return ii >= 0 && ii < N && ok(ii);
+    });
+  };
   /*
    * Drop sites for outer pours, reserved before the signals: every SMD pad of the pour's net off
    * the pour layer gets the nearest via site with a short stub (on its own layer, within
@@ -63,7 +73,6 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       const l = layerIdx.get(pl.layer)!;
       const pnet = numOf(pl.netId);
       const viaFree = viaFreeFor(pnet);
-      const rr = rules.viaPad / 2 + margin + rules.clearance;
       pads.forEach((p, idx) => {
         if (padNet[idx] !== pnet || p.drill || p.layers.includes(pl.layer) || now() > clock.until || !mayDropPad(pl.netId, idx)) return;
         // its copper already reaches the pour's layer (a kept drop, thermal vias)
@@ -74,15 +83,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
             if (Math.floor(st / N) === l) return false;
             const i = st % N;
             if (viaAt[i] === pnet) return true; // another pad's site
-            if (!viaFree(i)) return false;
-            // room for the pour round the via
-            const vx = (i % W) * G;
-            const vy = Math.floor(i / W) * G;
-            for (const [dx, dy] of [[rr, 0], [-rr, 0], [0, rr], [0, -rr]] as const) {
-              const ii = Math.round((vx + dx) / G) + Math.round((vy + dy) / G) * W;
-              if (ii < 0 || ii >= N || !free(l, ii)) return false;
-            }
-            return true;
+            return viaFree(i) && roomRound(i, (ii) => free(l, ii));
           }, p, undefined, 0, false, 2 * MAX_STUB);
           // (a long way to a via site, or one over other layers, would block more than it saves)
           return path && path.length <= MAX_STUB && path.every((st) => Math.floor(st / N) === Math.floor(path[0]! / N)) ? path : null;
@@ -113,18 +114,8 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
   for (const pl of list) {
     const rg = region(pl);
     if (rg.main === undefined || rg.sizes[rg.main]! * G * G < 1) continue;
-    const rr = rules.viaPad / 2 + margin + rules.clearance;
     /** A new via site well inside the main area (the via then joins the plane). */
-    const siteOk = (i: number) => {
-      if (rg.island[i] !== rg.main || !viaFreeFor(rg.pnet)(i)) return false;
-      const vx = (i % W) * G;
-      const vy = Math.floor(i / W) * G;
-      for (const [dx, dy] of [[rr, 0], [-rr, 0], [0, rr], [0, -rr]] as const) {
-        const ii = Math.round((vx + dx) / G) + Math.round((vy + dy) / G) * W;
-        if (rg.island[ii] !== rg.main) return false;
-      }
-      return true;
-    };
+    const siteOk = (i: number) => rg.island[i] === rg.main && viaFreeFor(rg.pnet)(i) && roomRound(i, (ii) => rg.island[ii] === rg.main);
     // (an area plane: only the groups with a pad inside the area; the others are joined by tracks)
     const roots = [...new Set(pads.map((_, idx) => find(idx)).filter((r) => padNet[r] === rg.pnet))].filter((r) => !pl.area || pads.some((p, idx) => find(idx) === r && inArea(pl, p))).filter((r) => groupPads(r).some((idx) => mayDropPad(pl.netId, idx)));
     // copper of the drops so far → the via it leads down to: a later drop may simply join it
@@ -175,6 +166,16 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
             })
         : [],
     );
+    /** Lay group r's drop along `path` (width class k) from pad `from`: down its own via at the end, or onto an earlier drop's copper there. */
+    const layDrop = (r: number, path: number[], k: number, from: number) => {
+      const joins = dropCopper.get(path.at(-1)!);
+      const copper = commit(pl.netId, rg.pnet, k, path, from, -1, !joins, undefined, widths[k]);
+      groupCells.get(r)!.push(...copper);
+      const end = path.at(-1)! % N;
+      const via = joins ?? { x: (end % W) * G, y: Math.floor(end / W) * G };
+      for (const st of copper) dropCopper.set(st, via);
+      dropVias.set(r, [...(dropVias.get(r) ?? []), via]);
+    };
     for (const r of roots) {
       const reaches = groupCells.get(r)!.some((st) => Math.floor(st / N) === rg.l && rg.island[st % N] === rg.main);
       if (reaches || onPlane.has(r) || joinPour(r)) continue;
@@ -182,14 +183,7 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       // so even once the time is up)
       const site = pads.findIndex((_, idx) => find(idx) === r && reserved.has(idx) && rg.island[reserved.get(idx)!.path.at(-1)! % N] === rg.main);
       if (site >= 0) {
-        const { path, k: ks } = reserved.get(site)!;
-        const joins = dropCopper.get(path.at(-1)!);
-        const copper = commit(pl.netId, rg.pnet, ks, path, site, -1, !joins, undefined, widths[ks]);
-        groupCells.get(r)!.push(...copper);
-        const end = path.at(-1)! % N;
-        const via = joins ?? { x: (end % W) * G, y: Math.floor(end / W) * G };
-        for (const st of copper) dropCopper.set(st, via);
-        dropVias.set(r, [...(dropVias.get(r) ?? []), via]);
+        layDrop(r, reserved.get(site)!.path, reserved.get(site)!.k, site);
         continue;
       }
       if (now() > deadline) continue;
@@ -208,7 +202,6 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
       let path = wayAt(k);
       if (!path && k && now() <= deadline) path = wayAt((k = 0));
       if (!path) continue;
-      const joins = dropCopper.get(path.at(-1)!);
       // a way that changed layer itself already has a via: not another one right next to it
       const end = path.at(-1)! % N;
       const crowded = (q: number) => {
@@ -216,13 +209,8 @@ export function passDrops(grid: PassGrid, finder: PassSearch, lay: PassTracks, p
         const d = Math.hypot(((path[q]! % N) % W) - (end % W), Math.floor((path[q]! % N) / W) - Math.floor(end / W)) * G;
         return d > 1e-9 && d < VIA_SPACING;
       };
-      if (!joins && path.some((_, q) => crowded(q) && q < path.length - 1)) continue;
-      const from = padAt(r, path[0]!);
-      const copper = commit(pl.netId, rg.pnet, k, path, from, -1, !joins, undefined, widths[k]);
-      groupCells.get(r)!.push(...copper);
-      const via = joins ?? { x: (end % W) * G, y: Math.floor(end / W) * G };
-      for (const st of copper) dropCopper.set(st, via);
-      dropVias.set(r, [...(dropVias.get(r) ?? []), via]);
+      if (!dropCopper.has(path.at(-1)!) && path.some((_, q) => crowded(q) && q < path.length - 1)) continue;
+      layDrop(r, path, k, padAt(r, path[0]!));
     }
   }
   };

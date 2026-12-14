@@ -11,34 +11,46 @@ import { type PassSearch } from './routesearch.ts';
 export function passTracks(grid: PassGrid, finder: PassSearch) {
   const { input, pads, rules, layers, W, H, N, L, numOf, padNet, widths, trackClass, padDist, stampSeg, stampVia, copperCells, addVia, padCells, escapes, offMiddle, gaps, clips, find, tracks, vias } = grid;
   const { freeFor, classAt } = finder;
-  /** Turn a path into tracks and vias, reserve its copper; pad ends start/stop at pad centres. */
+  type Free = (l: number, i: number) => boolean;
+  type Clip = (l: number, i: number, dx: number, dy: number) => boolean;
+  /** The grid points after a on the straight line (0, 45 or 90°) to b, b included. */
+  const toward = (a: number, b: number) => {
+    const out: number[] = [];
+    let x = a % W;
+    let y = (a - x) / W;
+    const bx = b % W;
+    const by = (b - bx) / W;
+    while (x !== bx || y !== by) {
+      x += Math.sign(bx - x);
+      y += Math.sign(by - y);
+      out.push(y * W + x);
+    }
+    return out;
+  };
+  /**
+   * Whether a track fits along the straight line (0, 45 or 90°) from grid point a to b on layer l:
+   * every step free and not clipping an own pad, a diagonal one with both its orthogonal
+   * neighbours free. `path`: in the gaps between IC pins only on these grid points.
+   */
+  const fitsLine = (l: number, a: number, b: number, free: Free, clip: Clip, path?: Set<number>) => {
+    let at = a;
+    for (const c of toward(a, b)) {
+      const [x, y, nx, ny] = [at % W, (at - (at % W)) / W, c % W, (c - (c % W)) / W];
+      if (!free(l, c) || clip(l, c, nx - x, ny - y) || (path && offMiddle[l * N + c]! > 0.05 && !path.has(c))) return false;
+      if (nx !== x && ny !== y && (!free(l, y * W + nx) || !free(l, ny * W + x))) return false;
+      at = c;
+    }
+    return true;
+  };
   /**
    * Straighten a run of grid cells on one layer into long 0/45/90° pieces (the maze path zigzags
    * when the direction is not octilinear): from each vertex, jump to the farthest cell that one
    * straight piece plus one diagonal piece (either order) reaches through free cells. Returns the
    * vertices and every cell the straightened track covers.
    */
-  const straighten = (l: number, cells: number[], free: (l: number, i: number) => boolean, clip: (l: number, i: number, dx: number, dy: number) => boolean) => {
+  const straighten = (l: number, cells: number[], free: Free, clip: Clip) => {
     // in the gaps between IC pins the pieces keep to the maze path (it found the gap's middle)
     const onPath = new Set(cells);
-    const walk = (a: number, b: number, out: number[]): boolean => {
-      let x = a % W;
-      let y = (a - x) / W;
-      const bx = b % W;
-      const by = (b - bx) / W;
-      const sx = Math.sign(bx - x);
-      const sy = Math.sign(by - y);
-      while (x !== bx || y !== by) {
-        const nx = x + sx;
-        const ny = y + sy;
-        if (!free(l, ny * W + nx) || clip(l, ny * W + nx, sx, sy) || (offMiddle[l * N + ny * W + nx]! > 0.05 && !onPath.has(ny * W + nx))) return false;
-        if (sx && sy && (!free(l, y * W + nx) || !free(l, ny * W + x))) return false;
-        x = nx;
-        y = ny;
-        out.push(y * W + x);
-      }
-      return true;
-    };
     const octo = (a: number, b: number, ok: (corner: number) => boolean = () => true): { corner: number; cells: number[] } | null => {
       const ax = a % W;
       const ay = (a - ax) / W;
@@ -48,8 +60,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       const diagFirst = (ay + Math.sign(dy) * m) * W + ax + Math.sign(dx) * m;
       const straightFirst = (ay + dy - Math.sign(dy) * m) * W + ax + dx - Math.sign(dx) * m;
       for (const corner of [diagFirst, straightFirst]) {
-        const out: number[] = [];
-        if (ok(corner) && walk(a, corner, out) && walk(corner, b, out)) return { corner, cells: out };
+        if (ok(corner) && fitsLine(l, a, corner, free, clip, onPath) && fitsLine(l, corner, b, free, clip, onPath)) return { corner, cells: [...toward(a, corner), ...toward(corner, b)] };
       }
       return null;
     };
@@ -92,19 +103,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     }
     if (!recentre(l, verts, free, clip) && !unhooked) return { verts, covered };
     // pieces moved: the copper they cover now
-    const moved = [verts[0]!];
-    for (let q = 0; q + 1 < verts.length; q++) {
-      let x = verts[q]! % W;
-      let y = (verts[q]! - x) / W;
-      const bx = verts[q + 1]! % W;
-      const by = (verts[q + 1]! - bx) / W;
-      while (x !== bx || y !== by) {
-        x += Math.sign(bx - x);
-        y += Math.sign(by - y);
-        moved.push(y * W + x);
-      }
-    }
-    return { verts, covered: moved };
+    return { verts, covered: [verts[0]!, ...verts.flatMap((v, q) => (q + 1 < verts.length ? toward(v, verts[q + 1]!) : []))] };
   };
 
   /*
@@ -112,7 +111,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
    * column), if the copper fits there. Its neighbours keep their directions: they get longer or
    * shorter along their own line, so everything stays 0/45/90°.
    */
-  const recentre = (l: number, verts: number[], free: (l: number, i: number) => boolean, clip: (l: number, i: number, dx: number, dy: number) => boolean) => {
+  const recentre = (l: number, verts: number[], free: Free, clip: Clip) => {
     let changed = false;
     const xy = (c: number) => [c % W, (c - (c % W)) / W] as const;
     for (let q = 1; q + 2 < verts.length; q++) {
@@ -151,21 +150,7 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
       const nb = slide(verts[q + 1]!, verts[q + 2]!);
       if (na === null || nb === null) continue;
       // the three new pieces must be clear
-      const ok = (a: number, b: number) => {
-        let [x, y] = xy(a);
-        const [tx, ty] = xy(b);
-        const sx = Math.sign(tx - x);
-        const sy = Math.sign(ty - y);
-        while (x !== tx || y !== ty) {
-          const nx = x + sx;
-          const ny = y + sy;
-          if (!free(l, ny * W + nx) || clip(l, ny * W + nx, sx, sy)) return false;
-          if (sx && sy && (!free(l, y * W + nx) || !free(l, ny * W + x))) return false;
-          x = nx;
-          y = ny;
-        }
-        return true;
-      };
+      const ok = (a: number, b: number) => fitsLine(l, a, b, free, clip);
       if (!ok(verts[q - 1]!, na) || !ok(na, nb) || !ok(nb, verts[q + 2]!)) continue;
       verts[q] = na;
       verts[q + 1] = nb;
@@ -218,19 +203,6 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     }
     // a path starting or ending inside a pad runs on to (from) the pad's centre cell, so the
     // straightening can aim its last piece at the pad centre (not at some cell off to the side)
-    const toward = (from: number, to: number) => {
-      const out: number[] = [];
-      let x = from % W;
-      let y = (from - x) / W;
-      const tx = to % W;
-      const ty = (to - tx) / W;
-      while (x !== tx || y !== ty) {
-        x += Math.sign(tx - x);
-        y += Math.sign(ty - y);
-        out.push(y * W + x);
-      }
-      return out;
-    };
     const centreCell = (p: BoardPad) => Math.round(p.y / G) * W + Math.round(p.x / G);
     const startsInPad = startPad >= 0 && !(escapes[startPad]?.state === path[0]) && padCells[startPad]!.includes(path[0]!);
     const endsInPad = endPad >= 0 && !(escapes[endPad]?.state === path.at(-1)) && padCells[endPad]!.includes(path.at(-1)!);
@@ -238,12 +210,6 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     if (endsInPad && runs.at(-1)) {
       const run = runs.at(-1)!;
       run.cells = [...run.cells, ...toward(run.cells.at(-1)!, centreCell(pads[endPad]!))];
-    }
-    if (startsInPad && runs[0]) {
-      // (the cells toward the centre were listed from the path outwards: put the centre first)
-      const c0 = centreCell(pads[startPad]!);
-      const i0 = runs[0].cells.indexOf(c0);
-      if (i0 > 0) runs[0].cells = [...runs[0].cells.slice(0, i0 + 1).reverse(), ...runs[0].cells.slice(i0 + 1)];
     }
     const covered: number[] = [];
     const lines = runs.map((run, ri) => {
@@ -706,7 +672,6 @@ export function passTracks(grid: PassGrid, finder: PassSearch) {
     return out;
   };
 
-  /** The segments (of the given width, on layer l) keep the clearance from all copper of other nets. */
   // drop sites reserved for pours (see reserveDrops): pad → its drop path (pad → via site) and
   // width class, and the copper held for them (a via's on every layer: l = -1)
   const reserved = new Map<number, { path: number[]; k: number }>();
