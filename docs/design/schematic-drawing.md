@@ -40,7 +40,12 @@ authority to say where components go; the editor wires them up. So, as for the b
 - **`place_symbol`** pins a part's symbol centre on a page (mils from the paper's top-left), at
   the nearest spot where its pin ends land on the 100-mil grid: the result is snapped, not the move,
   so a part the layout left off the grid (a capacitor at …60) comes onto it when it is moved (a
-  turn or flip where it stands leaves it there). An IC or connector takes the small parts at its pins with it, still wired;
+  turn or flip where it stands leaves it there). The check `SCH.OFF_GRID` names each part with pin
+  ends off that grid, once per part, with the pins and by how much (same grid test, `gridOff`); it
+  changes nothing. It runs only on a sheet drawn as arranged and ships as a note (info), because the
+  auto-layout does not keep to the grid yet (on the buck fixture every part stands 80 mil off in x,
+  wires still straight between them): on every auto-drawn sheet it would name every part. Wire
+  corners off the grid are not checked. An IC or connector takes the small parts at its pins with it, still wired;
   a two-pin part placed on its own stands apart, wired to its neighbours where that draws cleanly
   and connected by labels where not (§2c). The layout flows every part nobody placed around the placed ones.
 - **`get_schematic`** tells the agent each page's paper and where every symbol stands, so it can
@@ -406,7 +411,7 @@ not know stays guidance for the agent (and the settings page says so). Guidance 
   propose: no edit of the design fixes a layout bug). Setting such a rule to `off` lets the layout
   break it (someone who wants sideways rails can have them): planned with step 3, the layout does
   not read the ruleset yet, so today `off` only silences the check.
-- **Checks.** The rest are measured, not enforced (`SCH.TEXT_OVERLAP`, `SCH.JOG`, `SCH.CROSSING`, `SCH.RAIL_SIDE`):
+- **Checks.** The rest are measured, not enforced (`SCH.TEXT_OVERLAP`, `SCH.JOG`, `SCH.CROSSING`, `SCH.RAIL_SIDE`, `SCH.OFF_GRID`):
   the layout tries, the diagnostic reports where it did not manage, the agent improves it with hints.
 - **Guidance.** Read by the agent, checked by nobody. Judgement.
 

@@ -9,6 +9,7 @@ import { cardOf, natCmp } from './doc.ts';
 import { clashWords, textOverlaps } from './parttext.ts';
 import { supplyDir } from './scene.ts';
 import { segmentsOf } from './geom.ts';
+import { gridOff, isDrawn } from './drawing.ts';
 import { labelOverlaps, touches, wireCrossings, wireShape, type PinOn } from './sheetmeasures.ts';
 
 interface Ctx {
@@ -28,6 +29,7 @@ export function schematicChecks(d: Design, view: SchematicView, rules: Record<st
     if (on(ctx, 'SCH.TEXT_OVERLAP')) overlapChecks(ctx, sheet);
     if (on(ctx, 'SCH.JOG') || on(ctx, 'SCH.DETOUR')) shapeChecks(ctx, sheet);
     if (on(ctx, 'SCH.CROSSING')) crossingChecks(ctx, sheet);
+    if (on(ctx, 'SCH.OFF_GRID') && isDrawn(d, sheet.id)) offGridChecks(ctx, sheet);
   }
   return ctx.out;
 }
@@ -127,6 +129,29 @@ function supplyChecks(ctx: Ctx, sheet: SheetView) {
     const p = pinOf(sheet, l);
     const name = netName(ctx, l.netId);
     push(ctx, l.kind === 'ground' ? 'SCH.GND_DOWN' : 'SCH.RAIL_UP', [netRef(ctx, l.netId), ...(p ? [pinRef(p.sym, p.pin)] : [])], `${name} ${p ? `on ${pinRef(p.sym, p.pin)}` : `at ${at(l.x, l.y)}`} points ${l.dir}`);
+  }
+}
+
+/* ---------------------------------- grid ---------------------------------- */
+
+/**
+ * A symbol's pin ends stand on the 100-mil grid, so wires to them run straight into IC pins and
+ * rails: one finding per symbol, naming the pins off it and by how much. place_symbol fixes it (it
+ * snaps the pin ends, the same gridOff); the check changes nothing itself. Only on a sheet drawn as
+ * arranged: the auto-layout does not keep to the grid yet, and would be named on every part.
+ */
+function offGridChecks(ctx: Ctx, sheet: SheetView) {
+  for (const s of sheet.symbols) {
+    const off = s.pins.flatMap((p) => {
+      const axes = [['x', p.x], ['y', p.y]].filter(([, v]) => gridOff(v as number) > 0) as [string, number][];
+      return axes.length ? [{ name: p.name === p.number ? p.number : p.name, at: axes.map(([a, v]) => `${a} ${v}`).join(', '), by: Math.max(...axes.map(([, v]) => gridOff(v))) }] : [];
+    });
+    if (!off.length) continue;
+    const same = off.every((p) => p.by === off[0]!.by);
+    const shown = off.slice(0, 4).map((p) => `${p.name} (${p.at}${same ? '' : `, ${p.by} mil`})`);
+    if (off.length > 4) shown.push(`${off.length - 4} more`);
+    const what = `${s.refdes} ${off.length > 1 ? 'pins' : 'pin'} ${list(shown)} ${off.length > 1 ? 'are' : 'is'}${same ? ` ${off[0]!.by} mil` : ''} off the 100-mil grid`;
+    push(ctx, 'SCH.OFF_GRID', [s.refdes], `${what}: move it with place_symbol, which puts its pin ends on the grid`);
   }
 }
 
