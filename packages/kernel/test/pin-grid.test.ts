@@ -84,3 +84,33 @@ describe('place_symbol puts pin ends on the grid', () => {
     expect(allOnGrid(k, 'R4', led)).toBe(true);
   });
 });
+
+/** SCH.OFF_GRID names each symbol whose pin ends are off the 100-mil grid, once per symbol (#461 point 3). */
+describe('SCH.OFF_GRID', () => {
+  const offGrid = (k: Kernel) => k.state().diagnostics.filter((x) => x.code === 'SCH.OFF_GRID');
+
+  it('names a capacitor the layout left off the grid on an arranged sheet, and is gone once it is moved', () => {
+    const k = capAndResistor();
+    expect(offGrid(k)).toEqual([]); // a sheet the auto-layout draws is not checked
+    place(k, 'R1', 5000, 8300); // the sheet is arranged now; C1 stays where the layout put it
+    const c1 = offGrid(k).filter((x) => x.entities.includes('C1'));
+    expect(c1).toHaveLength(1);
+    expect(c1[0]).toMatchObject({ severity: 'info', entities: ['C1'] });
+    expect(c1[0]!.message).toMatch(/^C1 pins 1 \([xy] -?\d+\) and 2 \([xy] -?\d+\) are \d+ mil off the 100-mil grid/);
+    expect(c1[0]!.message).toContain('place_symbol');
+    place(k, 'C1', 3000, 8300);
+    expect(offGrid(k)).toEqual([]);
+  });
+
+  it('checks each sheet, the second board\'s too', () => {
+    const k = twoBoards();
+    const arrange = k.transact({ summary: 'arrange the LED sheet', ops: [{ op: 'place_symbol', ref: 'J3', page: 2, x: 3000, y: 3000 }] } as never);
+    expect(arrange.status).toBe('ok');
+    expect(offGrid(k).filter((x) => x.entities.includes('R4')).map((x) => x.message)).toEqual([
+      'R4 pins 1 (x 6085) and 2 (x 6085) are 15 mil off the 100-mil grid: move it with place_symbol, which puts its pin ends on the grid',
+    ]);
+    const r = k.transact({ summary: 'R4 onto the grid', ops: [{ op: 'place_symbol', ref: 'R4', page: 2, x: 6060, y: 4500 }] } as never);
+    expect(r.status).toBe('ok');
+    expect(offGrid(k).filter((x) => x.entities.includes('R4'))).toEqual([]);
+  });
+});
