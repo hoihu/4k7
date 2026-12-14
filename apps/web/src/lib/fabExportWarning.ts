@@ -13,6 +13,7 @@ const ADVICE: Record<string, string> = {
   'FAB.SHORT': "Short: two nets touch in the files' copper and would be joined on the boards made. Move or reroute the copper at the spot (Tools → Gerber viewer shows it).",
   'FAB.OPEN': "Open: a net is split in the files' copper and would not be connected on the boards made. Reroute it, or look at the spot in Tools → Gerber viewer.",
   'FAB.PAD_MISSING': 'Pad without copper: a pad of the design is not in the files, so nothing could be soldered there. Look at the spot in Tools → Gerber viewer.',
+  'FAB.CLEARANCE': "Copper too close: two nets' copper is nearer each other in the files than the clearance, which the fab may reject or etch into a short. Look at the spot in Tools → Gerber viewer, then route again (or move the copper there) and export again.",
   'FAB.FLOATING': 'Copper joined to nothing: it is made but carries no net. Remove it, or mark the plane floating if that is meant.',
   'FAB.HOLE_RING': "Thin ring: the hole has too little copper round it to be drilled safely. Raise the via pad or lower the via drill under Design rules (a pin: its footprint's pad), and export again.",
   'FAB.VIA_IN_PAD_OPEN': "Via in a pad left open (a hint): its hole draws some of the joint's solder. Fill and cap it (JLCPCB charges extra on 4 layers), leave it open (vias are tented and get no paste), or move it out of the pad; the layout's checks list it as DRC.VIA_IN_PAD_FILL.",

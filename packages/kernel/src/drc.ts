@@ -2,7 +2,7 @@
  * Copper design-rule check on exact geometry, independent of the router's grid: clearance
  * between tracks, vias and pads of different nets on the same layer.
  */
-import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen } from '@4k7/schema';
+import { buttCorners, cutoutDistance, insideBoard, padCapsule, PLANE_SPLIT_GAP, planeAreaGap, planeGoesRound, roundPadDist, trackPieces, viaInPadOpen, zoneAddPiece } from '@4k7/schema';
 import type { Diagnostic, FabProfile, BoardPad, BoardPart, BoardView, CopperLayer, Track, TrackCap } from '@4k7/schema';
 import { besideOwnPad, BULK_CAP_STUB, idOf, neckReach, reversePts, type Seg, segDist, segmentsOf, segSegDist, triangles, underBody } from './geom.ts';
 import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist, trackTakesPad, viaHoleInPad } from './keep.ts';
@@ -112,6 +112,17 @@ export function copperDrc(b: BoardView, focus?: Set<string>, every = false): Dia
     for (let i = 0; i + 3 < z.rects.length; i += 4) {
       const [x, y, w, h] = [z.rects[i]!, z.rects[i + 1]!, z.rects[i + 2]!, z.rects[i + 3]!];
       items.push({ net: z.netId, layer: z.layer, shape: { kind: 'rect', x0: x, y0: y, x1: x + w, y1: y + h }, bb: [x, y, x + w, y + h], what: `${b.netNames[z.netId] ?? z.netId} pour`, track: true });
+    }
+    // its thermal-relief spokes are copper of it too, past the grid's fill (docs/design/layout.md §5.1)
+    for (const a of z.shape?.adds ?? []) {
+      const piece = zoneAddPiece(a);
+      const shape: Shape = 'poly' in piece ? { kind: 'poly', pts: piece.poly } : { kind: 'seg', ax: piece.stroke[0]!, ay: piece.stroke[1]!, bx: piece.stroke.at(-2)!, by: piece.stroke.at(-1)!, r: piece.w / 2 };
+      const pts = 'poly' in piece ? piece.poly : piece.stroke;
+      const xs = pts.filter((_, i) => i % 2 === 0);
+      const ys = pts.filter((_, i) => i % 2 === 1);
+      const g = 'poly' in piece ? 0 : piece.w / 2;
+      const of = b.parts.flatMap((p) => p.pads.filter((q) => Math.abs(q.x - a.pts[0]!) < 0.002 && Math.abs(q.y - a.pts[1]!) < 0.002).map((q) => `${p.refdes}.${q.number}`))[0];
+      items.push({ net: z.netId, layer: z.layer, shape, bb: [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g], what: `the ${b.netNames[z.netId] ?? z.netId} pour's thermal spoke${of ? ` at ${of}` : ''}`, track: true });
     }
   }
   const c = b.rules.clearance;

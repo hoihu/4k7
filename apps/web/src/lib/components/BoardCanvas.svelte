@@ -459,7 +459,8 @@
                   {:else if c.k === 'poly'}<path d={polyPath(c.pts)} fill="black" />
                   {:else}<path d={path(c.pts)} stroke="black" stroke-width={c.w} fill="none" stroke-linecap="round" stroke-linejoin="round" />{/if}
                 {/each}
-                {#each z.shape.adds as a, ai (ai)}<path d={path(a.pts)} stroke="white" stroke-width={a.w} fill="none" />{/each}
+                <!-- relief spokes: square-ended at their points, or round as planes kept from 0.7.0 or earlier drew them -->
+                {#each z.shape.adds as a, ai (ai)}<path d={path(a.pts)} stroke="white" stroke-width={a.w} fill="none" stroke-linecap={a.square ? 'butt' : 'round'} />{/each}
               </mask>
               <rect class="zone" x={o[0]} y={o[1]} width={o[2] - o[0]} height={o[3] - o[1]} mask="url(#{id})" />
             {:else}

@@ -5,7 +5,7 @@
  */
 import { fabNotes } from './fabnotes.ts';
 import { ipc356 } from './ipc356.ts';
-import { boardPolygon, bodyOutline, buttCorners, trackPieces, type Track, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, type ZoneCut, type ZoneShape } from '@4k7/schema';
+import { boardPolygon, bodyOutline, buttCorners, trackPieces, type Track, cutoutPolygon, figureDepths, MASK_MARGIN, planeGoesRound, pointBounds, refdesHeight, textStrokes, textWidth, type BoardGraphic, type BoardPad, type BoardView, type CopperLayer, type HousePlacement, type PanelView, type Zone, type ZoneCut, type ZoneShape, zoneAddPiece } from '@4k7/schema';
 
 export interface FabFile {
   name: string;
@@ -91,7 +91,7 @@ function zoneReach(z: Zone): Box {
   }
   let b: Box = sh.clip ? pointBounds([sh.clip]) : sh.outline;
   for (const c of sh.cuts) b = joined(b, cutBox(c));
-  for (const a of sh.adds) b = joined(b, cutBox({ k: 'stroke', ...a }));
+  for (const a of sh.adds) b = joined(b, cutBox({ k: 'stroke', pts: a.pts, w: a.w }));
   return b;
 }
 
@@ -214,7 +214,12 @@ class Gerber {
       else this.line(c.pts, c.w);
     }
     this.body.push('%LPD*%');
-    for (const a of sh.adds) this.line(a.pts, a.w);
+    // the spokes: square-ended ones as the region they are (layout.md §5.1), older ones as round strokes
+    for (const a of sh.adds) {
+      const piece = zoneAddPiece(a);
+      if ('poly' in piece) this.region(piece.poly);
+      else this.line(piece.stroke, piece.w);
+    }
   }
   /** One closed polygon as a region, in dark or clear polarity. */
   region(pts: number[], clear = false) {

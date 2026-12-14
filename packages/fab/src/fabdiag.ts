@@ -11,9 +11,10 @@ import { checkHoleClearance, checkHoleRings, checkViasInPads, type ClearanceFind
 import { checkFabSet, type CopperCheck, type CopperFindingKind, type NetDesign } from './netcheck.ts';
 import { boardNetDesign } from './netdesign.ts';
 
-export const FAB_CODES = { short: 'FAB.SHORT', open: 'FAB.OPEN', pad: 'FAB.PAD_MISSING', floating: 'FAB.FLOATING' } as const satisfies Record<CopperFindingKind, string>;
+export const FAB_CODES = { short: 'FAB.SHORT', open: 'FAB.OPEN', pad: 'FAB.PAD_MISSING', clearance: 'FAB.CLEARANCE', floating: 'FAB.FLOATING' } as const satisfies Record<CopperFindingKind, string>;
 
-const SEVERITY: Record<CopperFindingKind, Severity> = { short: 'error', open: 'error', pad: 'error', floating: 'warning' };
+// (FAB.CLEARANCE a warning, as FAB.HOLE_COPPER: the board's DRC.CLEARANCE holds the copper to the rule itself)
+const SEVERITY: Record<CopperFindingKind, Severity> = { short: 'error', open: 'error', pad: 'error', clearance: 'warning', floating: 'warning' };
 
 /** A finding about more pads than this names its nets only (a short of GND lists every GND pad). */
 const NAMED_PADS = 6;

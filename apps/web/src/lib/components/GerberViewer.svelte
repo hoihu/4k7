@@ -220,7 +220,7 @@
   const routed = $derived(board?.parts.length && app.boardStage === 'routed' ? board : null);
   const mm = (v: number) => `${Math.round(v * 1000) / 1000}`;
   const how = { attribute: 'told by its X2 attribute', content: 'a drill file', name: 'told by its name', guess: 'not told: shown as another layer' } as const;
-  const TAGS: Record<string, string> = { 'FAB.SHORT': 'short', 'FAB.OPEN': 'open', 'FAB.PAD_MISSING': 'no copper', 'FAB.FLOATING': 'floating', 'FAB.HOLE_RING': 'ring', 'FAB.HOLE_COPPER': 'hole wall', 'FAB.VIA_IN_PAD_OPEN': 'via in pad' };
+  const TAGS: Record<string, string> = { 'FAB.SHORT': 'short', 'FAB.OPEN': 'open', 'FAB.PAD_MISSING': 'no copper', 'FAB.CLEARANCE': 'clearance', 'FAB.FLOATING': 'floating', 'FAB.HOLE_RING': 'ring', 'FAB.HOLE_COPPER': 'hole wall', 'FAB.VIA_IN_PAD_OPEN': 'via in pad' };
   const plated = (p?: boolean) => (p === true ? 'plated' : p === false ? 'non-plated' : '');
   /** Every layer shown, or none. */
   function toggleAll(on: boolean) {

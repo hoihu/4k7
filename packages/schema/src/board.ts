@@ -1203,8 +1203,24 @@ export interface ZoneShape {
   /** Filled only inside this polygon (a free-form or rounded board outline). */
   clip?: number[];
   cuts: ZoneCut[];
-  /** Copper drawn back after the cuts (thermal-relief spokes). */
-  adds: { pts: number[]; w: number }[];
+  /**
+   * Copper drawn back after the cuts (thermal-relief spokes): a stroke `w` wide along `pts`.
+   * `square`: cut off square at both end points (as a track's square cap), so it ends where it
+   * reaches into the pour; absent, round ends, as planes routed with 0.7.0 or earlier drew their
+   * spokes. See docs/design/layout.md.
+   */
+  adds: ZoneAdd[];
+}
+
+export interface ZoneAdd {
+  pts: number[];
+  w: number;
+  square?: true;
+}
+
+/** A spoke's copper as a polygon (square, its four corners) or a round-ended stroke. */
+export function zoneAddPiece(a: ZoneAdd): { poly: number[] } | { stroke: number[]; w: number } {
+  return a.square && a.pts.length === 4 ? { poly: buttCorners(a.pts, a.w) } : { stroke: a.pts, w: a.w };
 }
 
 export interface RatsLine {

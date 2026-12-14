@@ -3,7 +3,7 @@
  * cannot guarantee by themselves because it comes from parts, holes, per-net widths or the board
  * size. Placement checks need no routing; copper checks (tracks, vias) run with the route.
  */
-import { buttCorners, fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN, trackPieces } from '@4k7/schema';
+import { buttCorners, fabRuleIssues, holeToCopper, insidePolygon, MASK_MARGIN, trackPieces, zoneAddPiece } from '@4k7/schema';
 import type { Diagnostic, BoardPad, BoardView, CopperLayer, Via, Zone, ZoneShape } from '@4k7/schema';
 import { copperName, padGap, padShape, shapeGap, type Shape } from './drc.ts';
 import { natCmp } from './doc.ts';
@@ -412,7 +412,11 @@ export function pourSlivers(zones: Zone[], min: number): Map<Zone, { p: number; 
       else if (c.k === 'poly') poly(c.pts, 0);
       else stroke(c.pts, c.w, 0);
     }
-    for (const a of sh.adds) stroke(a.pts, a.w, 255);
+    for (const a of sh.adds) {
+      const piece = zoneAddPiece(a);
+      if ('poly' in piece) poly(piece.poly, 255);
+      else stroke(piece.stroke, piece.w, 255);
+    }
     // the distance of each copper pixel to the nearest pixel without, in fifths of a pixel (two
     // chamfer passes: 5 to a side, 7 to a corner), up to 255
     const chamfer = (d: Uint8Array) => {
@@ -592,7 +596,7 @@ function planeGap(sh: ZoneShape, h: Capsule, reach: number): number {
   const far = h.r + reach;
   if (!adds.length && cuts.some((c) => c.k === 'circle' && Math.hypot(h.ax - c.x, h.ay - c.y) + Math.hypot(h.bx - h.ax, h.by - h.ay) + far <= c.d / 2)) return Infinity;
   const copper = (x: number, y: number) =>
-    adds.some((a) => strokeDist(a.pts, x, y) <= a.w / 2) || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && (!sh.clip || insidePolygon(sh.clip, x, y) > 0) && !cuts.some((c) => inCut(c, x, y)));
+    adds.some((a) => (a.square ? insidePolygon(buttCorners(a.pts, a.w), x, y) >= 0 : strokeDist(a.pts, x, y) <= a.w / 2)) || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && (!sh.clip || insidePolygon(sh.clip, x, y) > 0) && !cuts.some((c) => inCut(c, x, y)));
   const wall = segDist(h.ax, h.ay, h.bx, h.by);
   const len = Math.hypot(h.bx - h.ax, h.by - h.ay);
   const along = Math.max(1, Math.ceil(len / 0.1));

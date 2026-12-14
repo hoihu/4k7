@@ -23,7 +23,8 @@ It holds the files against the design the way a fab house's netlist test does, f
    joined, beyond the connections the design leaves unrouted itself (an **open**; those it leaves are
    counted, not reported); a pad with no copper on a layer it is on (something drawn after it cleared it);
    copper of 2 mm² and more joined to no pad (**floating**, named after the design's plane or pour
-   there); a plated hole's pad whose layers no hole joins (a hole missing from the drill file).
+   there); a plated hole's pad whose layers no hole joins (a hole missing from the drill file); copper
+   of two nets nearer each other than the clearance (**clearance**, below).
 
 Where a short is: on each island holding sources of two nets (pads, and the walls of holes the design
 has), the copper is split among the sources by distance along it (breadth first from all at once, cells
@@ -32,6 +33,20 @@ whose parts touch is a meeting. Two nets joined only through a third's copper do
 meets each of them. The spot is the meeting itself where the two sources touch (two pads overlapping),
 else the source whose net has fewer sources on that island (the shield pad in a plane). The finding
 says which pad touches which net's copper on which layer; at most three spots per pair of nets.
+
+**Copper of two nets too close** (`gapFindings`; issues #495, #496: a relief spoke's round end
+0.06 mm from a 0.127 mm track that neither the board's DRC nor this check saw). `NetDesign.clearance` is
+the limit: `boardNetDesign` gives the fab profile's `clearance` where there is one (the board's rule is
+at least that), else the board's rule; an IPC-D-356 netlist gives none and the check is skipped. Each
+island takes its net from the pads on its piece of copper (none, or two: not held to it; two is a
+short). On each layer the islands' runs are compared with the runs of the rows up to the limit below
+them: two copper cells of different nets whose centres are nearer than the limit (less 5 µm, the
+design's rounding, as its DRC allows) are a finding, unless both lie on a pad (a footprint's pads keep
+the spacing it gives them, as in the DRC). A cell is copper where its centre is, so the gap there is
+narrower for certain; a gap narrower than the limit by less than about two cells (0.04 mm) may pass,
+and the gap given ("0.08 mm apart or less") is the cells' distance, which the copper's is at most. At
+most three spots per pair of nets on a layer, 2 mm apart, narrowest first. It adds no time that
+shows: about 190 ms for the whole check either way on a 110 × 150 mm four-layer board with pours.
 
 spiral2 (110 × 150 mm, four layers, 455 pads, 348 plated holes) takes about 0.4 s. The app runs it in a
 worker (`apps/web/src/lib/netcheck.worker.ts`): on the routed board for its checks (below), on every
@@ -62,6 +77,7 @@ code per kind:
 | `FAB.SHORT` | error | pads of two nets on one piece of copper |
 | `FAB.OPEN` | error | a net in pieces the board has joined |
 | `FAB.PAD_MISSING` | error | a pad with no copper on a layer it is on |
+| `FAB.CLEARANCE` | warning | copper of two nets nearer each other than the fab's clearance (the board's rule without a profile); the board's `DRC.CLEARANCE` holds the copper to the rule itself |
 | `FAB.FLOATING` | warning | copper joined to no pad (not where the board marks its plane floating itself: `DRC.FLOATING_PLANE` says that) |
 | `FAB.HOLE_RING` | warning | a plated hole's ring thinner than the profile asks, no copper round it on a layer, or the hole off its pad's centre (`checkHoleRings`: RING, NO_PAD, OFFSET) |
 | `FAB.HOLE_COPPER` | warning | copper not joined to a plated hole nearer its wall than the profile asks (`checkHoleClearance`) |
@@ -87,7 +103,7 @@ the header's issues, and `get_diagnostics` adds them to the kernel's when the bo
 (waiting for a check under way). They are not in `BoardView.diagnostics`, so `propose` asks for them
 itself: on a routed or drawn board it waits for the board and its check, and refuses while a `FAB.*`
 error is open (`fabRefusal`), listing each with its spot; no argument lets the agent past it, since the
-files' faults are fixed, not waived. `FAB.FLOATING` (a warning) does not block.
+files' faults are fixed, not waived. `FAB.FLOATING` and `FAB.CLEARANCE` (warnings) do not block.
 
 One message per problem (`mergeFindings`, where the layout's checks, the header's count and
 `get_diagnostics` put the two lists together): a `FAB.HOLE_RING` within 0.05 mm of a `DRC.FAB_VIA_RING`
