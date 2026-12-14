@@ -9,7 +9,7 @@ import { COPPER_ORDER, insidePolygon, IR_BUDGET, padPins, trackCurrentFor, track
 import type { BoardPad, BoardPart, BoardRules, BoardView, CopperLayer, CurrentBasis, CurrentJoint, CurrentStatus, CurrentTrack, CurrentView, CurrentVias, Design, Diagnostic, DropPiece, IrDrop, EditOp, NetLoad, QueryOp, Track } from '@4k7/schema';
 import { cardOf, isGroundNet, isPowerNet } from './doc.ts';
 import { offPads } from './drc.ts';
-import { powerSources } from './power.ts';
+import { powerSources, type PowerSource } from './power.ts';
 import { idOf, pointSegDist, r3, segmentsOf, segSegDist } from './geom.ts';
 import { fillTakesDisc, fillTakesPad, fillTakesTrack, padPointDist, padSegDist } from './keep.ts';
 
@@ -124,7 +124,7 @@ export function currentCheck(d: Design, b: BoardView): CurrentCheck {
     if (!has.has(n.id)) continue;
     const own = n.attrs.maxCurrent && n.attrs.maxCurrent > 0 ? n.attrs.maxCurrent : undefined;
     const fromRails = !own && isGroundNet(n) && railSum ? railSum : undefined;
-    const stated = netLoads(d, b, n.id);
+    const stated = netLoads(d, b, n.id, sources.get(n.id) ?? []);
     const statedSum = loadsDraw(stated);
     const amps = own ?? fromRails ?? (statedSum > 0 ? statedSum : undefined);
     if (!amps) {
@@ -386,12 +386,16 @@ export const loadsDraw = (loads: NetLoad[]): number => Math.max(0, ...loadScenar
 /**
  * The loads stated on a net: set_net loads, and each pad with add_vias drop amps (its current
  * through the pad) that no stated load names already (the stated one wins). Loads of a part or pin
- * no longer on the net are left out.
+ * no longer on the net are left out. A drop on a capacitor's pad (it draws no DC) or on a pad of
+ * the net's own source (`sources`: where the current comes in) only sizes its vias: no load
+ * (hoihu/4k7#493).
  */
-function netLoads(d: Design, b: BoardView, netId: string): NetLoad[] {
+function netLoads(d: Design, b: BoardView, netId: string, sources: readonly PowerSource[]): NetLoad[] {
   const out = statedLoads(d, netId);
   for (const g of d.board?.vias ?? []) {
     if (g.kind !== 'drop' || g.netId !== netId || !g.amps || !g.pad) continue;
+    const c = d.components[g.pad.componentId];
+    if (!c || cardOf(d, c.part)?.category === 'capacitor' || sources.some((x) => x.componentId === c.id)) continue;
     const part = b.parts.find((p) => p.componentId === g.pad!.componentId);
     const pad = part?.pads.find((p) => p.number === g.pad!.number);
     const pins = pad ? padPins(pad) : [g.pad.number];

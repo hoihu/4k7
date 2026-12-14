@@ -320,13 +320,30 @@ describe('loads and the split (set_net loads)', () => {
   });
 
   it('add_vias drop amps on a pad states its load; naming it in loads as well does not count it twice', () => {
-    const drop = { op: 'add_vias', kind: 'drop', ref: 'C2', pad: '1', at: [{ x_mm: 22.1, y_mm: 12.9 }], amps: 1.8 };
-    const k = mainAndStub([drop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'R1.1', amps: 0.001 }] }]);
+    // R1.1 at (15, 16.2): the drop's via just below it
+    const drop = { op: 'add_vias', kind: 'drop', ref: 'R1', pad: '1', at: [{ x_mm: 15, y_mm: 17.8 }], amps: 1.8 };
+    const k = mainAndStub([drop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'C2.1', amps: 0.001 }] }]);
     expect(net(k).loads_a).toBeCloseTo(1.801, 6);
     expect(track(k, 't1').amps).toBeCloseTo(1.801 + 0.199, 6);
-    const both = mainAndStub([drop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'C2.1', amps: 1.5 }, { pin: 'R1.1', amps: 0.001 }] }]);
+    expect(track(k, 't2').amps).toBeCloseTo(1.8 + 0.199, 6);
+    const both = mainAndStub([drop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'R1.1', amps: 1.5 }, { pin: 'C2.1', amps: 0.001 }] }]);
     // the explicit load wins
     expect(net(both).loads_a).toBeCloseTo(1.501, 6);
+  });
+
+  it("add_vias drop amps on a capacitor's pad or on the net's source sizes its vias only: no load (hoihu/4k7#493)", () => {
+    const capDrop = { op: 'add_vias', kind: 'drop', ref: 'C2', pad: '1', at: [{ x_mm: 22.1, y_mm: 12.9 }], amps: 2 };
+    // L1.2 at (17.8, 3.6): where +3V3 comes in
+    const srcDrop = { op: 'add_vias', kind: 'drop', ref: 'L1', pad: '2', at: [{ x_mm: 17.8, y_mm: 1.6 }], amps: 2 };
+    const k = mainAndStub([capDrop, srcDrop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'R1.1', amps: 0.5 }] }]);
+    // only R1's 0.5 A is drawn: the rest of the 2 A is unplaced, never 4.5 A of loads
+    expect(net(k)).toMatchObject({ basis: 'split', loads_a: 0.5, unplaced_a: 1.5 });
+    // the stub to R1 carries R1's load (plus what no load places), not the cap's 2 A on top
+    expect(track(k, 't2').amps).toBeCloseTo(2, 6);
+    expect(map(k).hotspots.filter((h) => h.basis === 'split' && h.amps > 2 + 1e-6)).toEqual([]);
+    // only a drop is left out: a load stated on the capacitor's pad is still its load
+    const stated = mainAndStub([capDrop, { op: 'set_net', net: '+3V3', loads: [{ pin: 'C2.1', amps: 1.2 }, { pin: 'R1.1', amps: 0.5 }] }]);
+    expect(net(stated).loads_a).toBeCloseTo(1.7, 6);
   });
 
   it('two sources and no ratio: the net falls back to bound', () => {
