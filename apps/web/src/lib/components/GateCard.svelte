@@ -17,6 +17,7 @@
   </details>
   {#if v.assumptions.length}<div class="row"><span class="muted">Assumptions</span><ul>{#each v.assumptions as a, n (n)}<li>{a}</li>{/each}</ul></div>{/if}
   {#each v.review as r, n (n)}<div class="row muted">{r}</div>{/each}
+  {#each v.proposals as p, n (n)}<div class="row">{p}</div>{/each}
   {#if v.shown.length}<details class="row"><summary>{v.findings}</summary><ul>{#each v.shown as f, n (n)}<li>{f}</li>{/each}</ul></details>{/if}
   {#if v.questions.length}<div class="row"><span class="muted">Open questions (answer them in the Spec tab)</span><ul>{#each v.questions as q, n (n)}<li>{q}</li>{/each}</ul></div>{/if}
 </div>

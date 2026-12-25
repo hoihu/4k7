@@ -51,6 +51,7 @@ async function setup() {
         const r = k.transact(m.input as never);
         return { text: JSON.stringify(r), isError: r.status !== 'ok' };
       }
+      if (m.tool === 'read_datasheet') return 'page 31: place the input capacitor close to VIN.';
       return { text: `no ${m.tool} here`, isError: true };
     },
   });
@@ -119,7 +120,18 @@ describe('a review through the chat coding agent', () => {
     expect(es.at(-1)).toMatchObject({ kind: 'done', ok: true });
     expect(reply(es).flags.appended).toMatch(/^You review one IC against its datasheet/);
     expect(reply(es).flags.prompt).toContain('Datasheet review of U1');
-    expect(k.draftDesign().reviews![key]).toMatchObject({ kind: 'datasheet', cost: { engine: 'chat' } });
+    expect(k.draftDesign().reviews![key]).toMatchObject({ kind: 'datasheet', findings: [{ code: 'REV.DATASHEET' }], cost: { engine: 'chat' } });
+    expect(reply(es).review.reported).toContain('Recorded');
+    expect(k.state().proposal).toBeFalsy(); // the record committed at once, the constraint only proposed
+    // its fix hint applied as a changeset: pending until the user accepts it, then in the ledger and the finding gone
+    const hint = k.diagnostics().find((d) => d.code === 'REV.DATASHEET')!.fixHints!;
+    expect(hint).toEqual([expect.objectContaining({ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, from: { part: 'U1', page: 31 } })]);
+    expect(k.transact({ summary: 'Add constraint', ops: hint }, 'user').status).toBe('ok');
+    expect(k.state().proposal).toBeTruthy();
+    expect(Object.values(k.committedDesign().ledger).some((c) => c.kind === 'near')).toBe(false);
+    k.accept(undefined, 'user');
+    expect(Object.values(k.committedDesign().ledger).filter((c) => c.kind === 'near')).toEqual([expect.objectContaining({ maxMm: 3, strength: 'soft' })]);
+    expect(k.diagnostics().filter((d) => d.code === 'REV.DATASHEET')).toEqual([]);
   });
 
   it('says so for a scope that does not exist', async () => {

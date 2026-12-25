@@ -44,7 +44,7 @@ import reviewDatasheetGuide from '../../../../docs/design/review-datasheet.md?ra
 import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
-import { reviewBlocked, reviewEach, scopeTitle } from './reviewlines.ts';
+import { constraintChange, reviewBlocked, reviewEach, scopeTitle } from './reviewlines.ts';
 import { FIRST_BOARD_NAME, type ImportSources, type QueryContext } from '@4k7/kernel';
 import { BoardClient, type BoardStage, type RouteProgress } from './boardClient.ts';
 import { IngestState } from './ingest.svelte.ts';
@@ -918,6 +918,28 @@ class AppState {
     await this.kernel.accept(undefined, 'user', summary);
     await this.persist();
     await this.refresh();
+    return true;
+  }
+
+  /**
+   * A reviewer's proposed constraint (a finding's fix hint, the Issues tab's "Add constraint") as a pending changeset:
+   * the user accepts or rejects it as any other. Not put on the board shown: the ops name their parts. See
+   * docs/design/datasheet-reviewer.md §2.
+   */
+  async addConstraint(d: Diagnostic): Promise<boolean> {
+    const tx = constraintChange(d);
+    if (!tx) return false;
+    if (this.k?.proposal) {
+      this.flash('Review the pending changes first.');
+      return false;
+    }
+    const r = await this.transactEdit(tx, 'user');
+    if (r.status !== 'ok') {
+      this.flash(r.rejection?.message ?? 'Rejected');
+      return false;
+    }
+    await this.refresh();
+    this.flash('Constraint proposed: accept or reject the pending change.');
     return true;
   }
 

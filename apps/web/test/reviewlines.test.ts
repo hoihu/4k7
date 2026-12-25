@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { EditOp } from '@4k7/schema';
-import { ScriptedProvider, reviewStale, runKernelTool, type Provider, type ScriptStep } from '@4k7/agent';
-import { reviewBlocked, reviewEach, reviewLines } from '../src/lib/reviewlines.ts';
+import { readFileSync } from 'node:fs';
+import { gateCard, gateText, type EditOp } from '@4k7/schema';
+import { ScriptedProvider, reviewScope, reviewStale, runKernelTool, type Provider, type ScriptStep } from '@4k7/agent';
+import { constraintChange, reviewBlocked, reviewEach, reviewLines } from '../src/lib/reviewlines.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 import { reviewScopes } from '../../../packages/kernel/src/review.ts';
 import type { Kernel } from '../../../packages/kernel/src/index.ts';
@@ -119,5 +120,65 @@ describe('the Review button', () => {
     const lines = reviewLines(k.state().reviews);
     expect(lines).toContainEqual(expect.objectContaining({ text: 'LED: reviewed, 1 finding, 3.9k tokens, 1 s', state: 'fresh', boards: ['LED board'] }));
     expect(lines).toContainEqual(expect.objectContaining({ text: 'Power in: reviewed, nothing found, 1.3k tokens, 1 s', state: 'fresh' }));
+  });
+});
+
+describe('Add constraint (datasheet-reviewer.md §2, A4d)', () => {
+  const doc = (name: string) => readFileSync(new URL(`../../../docs/design/${name}.md`, import.meta.url), 'utf8');
+  const TASK = { schematic: doc('review-schematic'), datasheet: doc('review-datasheet') };
+  const quote = 'Place the input capacitor as close as possible to the VIN pin.';
+  const use = (name: string, input: unknown) => ({ type: 'tool_use' as const, id: '', name, input });
+  const gate = (k: Kernel) => gateCard({ ...k.state(), scorecard: k.scorecard() }, 'schematic');
+  const proposals = (k: Kernel) => k.diagnostics().filter((d) => d.code === 'REV.DATASHEET' && constraintChange(d));
+
+  /** U1's datasheet scope reviewed in the app by a scripted reviewer that proposes near(C1, U1.VIN, 3) from page 31, recorded at once. */
+  async function reviewedU1(): Promise<Kernel> {
+    const k = twoBoards();
+    const key = reviewScopes(k.draftDesign()).find((s) => s.key.startsWith('datasheet:'))!.key;
+    const steps: ScriptStep[] = [
+      [use('read_datasheet', { part: 'U1', page: 31 })],
+      [use('report_finding', { severity: 'warning', message: 'Page 31 asks for C1 as close as possible to VIN; no distance given, so 3 mm.', entities: ['C1', 'U1.VIN'], evidence: [{ kind: 'datasheet', part: 'U1', page: 31 }], constraint: { kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, quote } })],
+      [{ type: 'text', text: 'One finding.' }],
+    ];
+    const provider = new ScriptedProvider([{ name: 'review', match: /./, steps }]);
+    const port = { transact: async (tx: unknown) => k.transact(tx as never), query: async (x: unknown) => k.query(x as never), snapshot: async () => ({}) as never };
+    const exec = async (n: string, i: unknown) => (n === 'read_datasheet' ? { content: 'page 31: place the input capacitor close to VIN.', isError: false, label: n, detail: '' } : (await runKernelTool(port, n, i))!);
+    const op = await reviewScope(k.draftDesign(), key, { provider, exec, task: TASK });
+    edit(k, [op as EditOp]);
+    expect(k.committedDesign().reviews![key]).toMatchObject({ kind: 'datasheet', findings: [{ code: 'REV.DATASHEET' }] });
+    return k;
+  }
+
+  it('is offered only on a finding that proposes a constraint, with what it proposes and its page', async () => {
+    const k = await reviewedU1();
+    const [d] = proposals(k);
+    expect(constraintChange(d!)).toEqual({
+      summary: 'Add constraint near(C1, U1.VIN) ≤ 3 mm, U1 datasheet p. 31',
+      text: 'near(C1, U1.VIN) ≤ 3 mm, U1 datasheet p. 31',
+      ops: [{ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, strength: 'soft', from: { part: 'U1', page: 31 }, quote }],
+    });
+    expect(constraintChange({ fixHints: [{ op: 'set_param', ref: 'R1', params: { resistance: '10k' } }] })).toBeNull();
+    expect(constraintChange({})).toBeNull();
+  });
+
+  it('applies it as a pending changeset: rejected nothing changes; accepted it is in the ledger, the finding clears and the gate card counts 0', async () => {
+    const k = await reviewedU1();
+    expect(gate(k).proposals).toBe(1);
+    expect(gateText(gate(k))).toContain('1 proposed constraint not yet accepted');
+    const tx = constraintChange(proposals(k)[0]!)!;
+    expect(k.transact(tx, 'user').status).toBe('ok');
+    // pending, not committed
+    expect(k.state().proposal?.hunks.length).toBeGreaterThan(0);
+    expect(Object.values(k.committedDesign().ledger).filter((c) => c.kind === 'near')).toEqual([]);
+    k.reject();
+    expect(gate(k).proposals).toBe(1);
+    expect(k.transact(tx, 'user').status).toBe('ok');
+    k.accept(undefined, 'user');
+    const near = Object.values(k.committedDesign().ledger).filter((c) => c.kind === 'near');
+    expect(near).toEqual([expect.objectContaining({ strength: 'soft', maxMm: 3, source: expect.objectContaining({ type: 'agent', datasheet: expect.objectContaining({ page: 31 }) }) })]);
+    expect(proposals(k)).toEqual([]);
+    expect(k.diagnostics().filter((d) => d.code === 'REV.DATASHEET')).toEqual([]);
+    expect(gate(k).proposals).toBeUndefined();
+    expect(gateText(gate(k))).not.toContain('proposed constraint');
   });
 });

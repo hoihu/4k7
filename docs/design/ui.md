@@ -45,8 +45,15 @@ Screen space belongs to the design. Chrome has to earn its pixels.
    server cannot run or no server) the button is disabled with the reason under the heading (`reviewBlocked`).
    The gate card in the chat (`GateCard.svelte`, `gateView`) has, from the `schematic` gate on, a line for the reviews run
    at that gate (`Reviews since the last gate: 4 scopes, 1 finding, 6k tokens, 12 s`, or "none needed"), a line naming
-   the scopes not reviewed when the run's budget ran out, and the open findings (review findings among them) folded
-   under their count.
+   the scopes not reviewed when the run's budget ran out, a line counting the constraints reviewers proposed that are not
+   in the ledger yet (`1 proposed constraint not yet accepted`, `GateCard.proposals`, `proposalLine`), and the open
+   findings (review findings among them) folded under their count.
+   A finding that proposes a constraint (a `REV.DATASHEET` finding whose fix hint is a `constrain` op,
+   [datasheet reviewer](datasheet-reviewer.md) §2) shows what it proposes (`near(C1, U1.VIN) ≤ 3 mm, U1 datasheet p. 31`)
+   instead of the hint's JSON, and an **Add constraint** button: it applies the hint as a pending changeset
+   (`App.addConstraint`, `constraintChange` in `reviewlines.ts`) that the user accepts or rejects in the pending bar, as
+   any other; never committed by the button, and not put on the board shown (the op names its parts). Once accepted the
+   finding leaves the list. Disabled while another changeset is pending.
 4. **Floating over docked.** Layout controls (layers, activity, DRC chip, hint popover, command bar,
    minimap) float on the canvas instead of taking columns.
 5. **Collapsible chat.** The chat column collapses to a button, giving a full-width canvas.
