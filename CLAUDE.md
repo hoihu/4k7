@@ -52,7 +52,7 @@ dev work at real designs.
 A release PR (branch like `t3/release-0-6-1`, commit `Version 0.6.1`): rename `Unreleased` to `## <version> — <date>`
 (with a short intro paragraph for the user), bump `version` in `package.json` (a test holds package-lock.json to it), run
 `node scripts/changelog.mjs` to regenerate `site/changelog.html`. Merge to `main`, then `git tag vX.Y.Z && git push
-origin vX.Y.Z`. Also run `npm run check:codex` with the newest Codex CLI first (not in CI).
+origin vX.Y.Z`. Also run `npm run check:codex` with the newest Codex CLI and `npm run check:kicad` with KiCad 10 first (not in CI).
 
 ## Design docs: which doc describes what
 

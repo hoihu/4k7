@@ -4,12 +4,10 @@
  * of §8), on one board and on each board of a design of two. Nothing here runs KiCad (§9).
  */
 import { describe, expect, it } from 'vitest';
-import { focusBoard, Kernel } from '@4k7/kernel';
+import { exportNets, focusBoard, Kernel } from '@4k7/kernel';
 import { boardPolygon, boardStackup, type BoardView, type Design, type EditOp } from '@4k7/schema';
 import { KICAD_ORIGIN, kicadBoard, kicadBoardFiles, type KicadNets } from '../src/index.ts';
 import { child, children, read, type SList, type SNode, text } from '../src/kicad/sexpr.ts';
-import { isPowerNet } from '../../kernel/src/doc.ts';
-import { ownTrackWidth } from '../../kernel/src/boards.ts';
 import { buck as buckFixture, twoBoards } from '../../kernel/test/fixtures.ts';
 
 const O = KICAD_ORIGIN;
@@ -21,10 +19,7 @@ function ok(k: Kernel, ops: unknown[]) {
 }
 
 /** The nets' classes as the kernel knows them, for the board a design is focused on. */
-function netsOf(d: Design): KicadNets {
-  const nets = Object.values(d.nets);
-  return { power: nets.filter(isPowerNet).map((n) => n.id), widths: Object.fromEntries(nets.flatMap((n) => (ownTrackWidth(d, n) ? [[n.id, ownTrackWidth(d, n)!.mm]] : []))) };
-}
+const netsOf = (d: Design): KicadNets => exportNets(d);
 
 const layerOf = (l: SList) => child(l, 'layer')?.[1] as string | undefined;
 const xy = (l: SList) => child(child(l, 'polygon') ?? l, 'pts')!.slice(1).map((p) => [(p as SList)[1] as number, (p as SList)[2] as number]);

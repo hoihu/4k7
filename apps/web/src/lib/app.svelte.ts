@@ -711,6 +711,15 @@ class AppState {
     return places.map((at, i) => ({ at, board: at.board === this.shownBoard && this.board ? this.board : views[i]! }));
   }
 
+  /**
+   * The design and every board of it for the KiCad export, first board first: the board shown as it
+   * is laid now, the others as routed (else placed). See docs/design/kicad-export.md §7.
+   */
+  async kicadBoards(): Promise<{ design: Design; boards: { name: string; view: BoardView; nets: { power: string[]; widths: Record<string, number> } }[] }> {
+    const [design, boards] = await Promise.all([this.kernel.draftDesign(), this.kernel.exportBoards()]);
+    return { design, boards: boards.map((x) => ({ name: x.name, view: x.id === this.shownBoard && this.board ? this.board : x.board, nets: x.nets })) };
+  }
+
   /** The name of the board shown, when the design has several (else null). */
   get shownBoardName(): string | null {
     return this.k && this.k.boards.length > 1 ? (this.k.boards.find((b) => b.id === this.shownBoard)?.name ?? null) : null;

@@ -98,6 +98,8 @@ to the newest release, so the file names must not change. To release:
    matches the version.
 3. `npm run check:codex` with the newest Codex CLI: the harness switches off Codex's tools one by one, so a new
    Codex can add one it does not know of. Not in CI, where a Codex release would fail pull requests about something else.
+   Likewise `npm run check:kicad` with KiCad 10 installed: KiCad's DRC and Gerbers of the KiCad export
+   ([kicad-export](design/kicad-export.md) §5); without `kicad-cli` it skips.
 4. Merge to `main` (which also deploys the site), then `git tag v0.3.0 && git push origin v0.3.0`.
 
 ## What npm does (`npx github:hoihu/4k7`)
