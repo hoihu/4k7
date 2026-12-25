@@ -13,6 +13,7 @@ import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 import SchematicCanvas from '../src/lib/components/SchematicCanvas.svelte';
 import { schematicPdfFileName } from '../src/lib/docfile.ts';
 import { schematicPdfOf } from '../src/lib/schematicPdf.ts';
+import { validExportName } from '../../../tools/server/src/storage.ts';
 
 const fontFile = readFileSync(new URL('../../../packages/fab/fonts/LiberationSans-Bold.ttf', import.meta.url));
 const font = fontFile.buffer.slice(fontFile.byteOffset, fontFile.byteOffset + fontFile.byteLength) as ArrayBuffer;
@@ -167,6 +168,10 @@ describe('schematic PDF', () => {
     expect(schematicPdfFileName('LED driver')).toBe('LED_driver-schematic.pdf');
     expect(schematicPdfFileName('../..')).toBe('untitled-schematic.pdf');
     expect(schematicPdfFileName('a..b')).toBe('a.b-schematic.pdf');
-    expect(schematicPdfFileName('x'.repeat(300)).length).toBeLessThanOrEqual(124);
+    expect(schematicPdfFileName('nul.x')).toBe('nul_.x-schematic.pdf');
+    // every name it makes is one the server's exports take, however long the project id (up to 80 characters, and longer)
+    for (const name of ['LED driver', 'a'.repeat(66), 'a'.repeat(67), 'b'.repeat(80), 'c'.repeat(120), 'x'.repeat(300), 'NUL', 'nul.x', 'Com1.board', '../..', 'a..b', ' .hidden ']) {
+      expect(validExportName(schematicPdfFileName(name)), name).toBe(true);
+    }
   });
 });

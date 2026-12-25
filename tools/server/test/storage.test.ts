@@ -138,8 +138,15 @@ describe('storage on this computer', () => {
     expect((await api('exports/x.pdf')).status).toBe(405);
     expect(readFileSync(join(projectsDir, 'Lamp.twd.json'), 'utf8')).toBe('{"name":"Lamp"}');
     expect(readdirSync(projectsDir).sort()).toEqual(['Lamp.twd.json', 'Lamp_2-schematic.pdf']);
+    // a project id may have 80 characters: its export name is longer than a project file name may be
+    const long = `${'a'.repeat(80)}-schematic.pdf`;
+    expect((await put(long)).status).toBe(201);
+    expect(readFileSync(join(projectsDir, long))).toEqual(Buffer.from(pdf));
     expect(validExportName('My board-schematic.pdf')).toBe(true);
+    expect(validExportName(`${'x'.repeat(100)}-schematic.pdf`)).toBe(true);
     expect(validExportName('x'.repeat(130) + '.pdf')).toBe(false);
+    expect(validExportName(' x.pdf')).toBe(false);
+    expect(validExportName('x.pdf ')).toBe(false);
   });
 
   it('keeps datasheets by hash with their names', async () => {
@@ -201,6 +208,11 @@ describe('files on Windows', () => {
     expect(projectFileName('NUL')).toBe('NUL-');
     expect(projectFileName('com1.v2')).toBe('com1.v2-');
     expect(projectFileName('console')).toBe('console');
+    // an export is named after the project with its own extension: only "NUL.pdf" itself is a device
+    expect(validExportName('NUL-schematic.pdf')).toBe(true);
+    expect(validExportName('con_.x-schematic.pdf')).toBe(true);
+    expect(validExportName('NUL.pdf')).toBe(false);
+    expect(validExportName('com1.x-schematic.pdf')).toBe(false);
   });
 
   it('keeps records with a device name or a star in their name', async () => {

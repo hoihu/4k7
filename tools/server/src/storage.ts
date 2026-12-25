@@ -91,11 +91,23 @@ function validProjectId(id: string): boolean {
 }
 
 /**
- * A file the app exports into the projects folder (the schematic PDF): a `.pdf` name of the
- * characters a project id may have, no path, no `..`, not hidden; so never a project's own file.
+ * A file the app exports into the projects folder (the schematic PDF): a `.pdf` name of up to 124
+ * characters (every name the app's schematicPdfFileName makes), none of the characters a project
+ * id may not have, no path, no `..`, not hidden, no space at either end, not a Windows device
+ * name; so never a project's own file. Its own length limit, not projectFileName's 80 characters:
+ * the name is a project id (up to 80) plus `-schematic.pdf`.
  */
 export function validExportName(name: string): boolean {
-  return name.length > 4 && name.length <= 124 && /\.pdf$/i.test(name) && !name.includes('..') && !name.startsWith('.') && projectFileName(name) === name;
+  return (
+    name.length > 4 &&
+    name.length <= 124 &&
+    /\.pdf$/i.test(name) &&
+    !/[/\\:*?"<>|\u0000-\u001f]/.test(name) &&
+    !name.includes('..') &&
+    !/^[.\s]/.test(name) &&
+    name.trim() === name &&
+    !isDeviceName(name)
+  );
 }
 
 export function storageHandler(opts: StorageOptions): HttpHandler {

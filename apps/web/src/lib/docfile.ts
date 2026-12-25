@@ -20,7 +20,9 @@ export function designDocFileName(name: string): string {
 
 /** The file name for the schematic PDF: `<project>-schematic.pdf`, safe on every system (and a name the server's exports take). */
 export function schematicPdfFileName(name: string): string {
-  return `${fileBase(name).replace(/\.{2,}/g, '.').slice(0, 100)}-schematic.pdf`;
+  // a Windows device name before a dot ("nul.x") is no file name there: the server refuses it
+  const base = fileBase(name).replace(/\.{2,}/g, '.').slice(0, 100).replace(/^(con|prn|aux|nul|com\d|lpt\d)\./i, '$1_.');
+  return `${base}-schematic.pdf`;
 }
 
 /** The document with each `<canvas data-pic="v">` placeholder replaced by an image of picture `v` (a data URL); placeholders without a picture are left out. */
