@@ -640,13 +640,25 @@ function placerMoves(d: Design, inputs: ReturnType<typeof placerInputs>) {
       const e = extent(it);
       return ([[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [0, 0]] as const).map(([fx, fy]) => ({ x: (fx * e.w) / 2, y: (fy * e.h) / 2, need: margin }));
     }
-    const slack = GRID_MM / 2;
+    return atEdge(it, GRID_MM / 2);
+  };
+  /** The points of a part's body (to stay on the board) and pads (to keep the edge clearance), each with the distance from the edge it needs, `slack` added. */
+  const atEdge = (it: Item, slack: number): { x: number; y: number; need: number }[] => {
     const box = (cx: number, cy: number, w: number, h: number, need: number) =>
       ([[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]] as const).map(([fx, fy]) => {
         const [x, y] = rotate(cx + (fx * w) / 2, cy + (fy * h) / 2, it.rot);
         return { x, y, need: need + slack };
       });
     return [...box(0, 0, it.fp.body.w, it.fp.body.h, 0), ...it.fp.pads.flatMap((p) => box(p.x, p.y, p.w, p.h, rules.edgeClearance))];
+  };
+  /*
+   * A part on the board as far as it must be at least, wherever it was put: its body on the board,
+   * its pads the edge clearance in (half a grid step forgiven, as snapped). Its courtyard may reach
+   * past the edge (a connector flush with it), and it may be inside the margin.
+   */
+  const onBoard = (it: Item, x: number, y: number) => {
+    const { w, h } = frame.outline;
+    return atEdge(it, -GRID_MM / 2).every((p) => x + p.x >= p.need - 1e-6 && y + p.y >= p.need - 1e-6 && w - (x + p.x) >= p.need - 1e-6 && h - (y + p.y) >= p.need - 1e-6);
   };
   /** The room a part needs from its centre to each side of the outline (see keepsIn). */
   const reach = (it: Item) => {
@@ -1012,7 +1024,7 @@ function placerMoves(d: Design, inputs: ReturnType<typeof placerInputs>) {
     return false;
   };
 
-  return { applyLocks, applyIntents, margin, DENSITY, userSize, shape, frame, reach, contain, intoRoom, relax, satellites, hugCaps, fixedItems, orient, flipTwoPin, settle, within, legalize };
+  return { applyLocks, applyIntents, margin, DENSITY, userSize, shape, frame, reach, contain, intoRoom, relax, satellites, hugCaps, fixedItems, orient, flipTwoPin, settle, within, inRoom, onBoard, legalize };
 }
 
 /**
@@ -1023,9 +1035,13 @@ export function placeParts(d: Design, sch: SchematicView) {
   const inputs = placerInputs(d, sch);
   const moves = placerMoves(d, inputs);
   const { settings, rules, layers, missing, items, stored, centre, area, sx, sy, padsOf, padPos, nets, declared, springs, parent, positions, bySize, rooms } = inputs;
-  const { applyLocks, applyIntents, margin, DENSITY, userSize, shape, frame, reach, contain, intoRoom, relax, satellites, hugCaps, fixedItems, orient, flipTwoPin, settle, within, legalize } = moves;
+  const { applyLocks, applyIntents, margin, DENSITY, userSize, shape, frame, reach, contain, intoRoom, relax, satellites, hugCaps, fixedItems, orient, flipTwoPin, settle, within, inRoom, onBoard, legalize } = moves;
   // from a stored placement: the parts that moved (only they are flipped, see flipTwoPin)
   let flipOnly: Set<Item> | undefined;
+  // … and of those the parts that moved (not the ones only turned round by 180° below, which keep their footprint's place)
+  let touched = new Set<Item>();
+  // … and of those the new parts (no stored place, no placement of their own): put clear of the others and the keep-outs already
+  let fresh = new Set<Item>();
   /*
    * Drawn copper (BoardSettings.drawn) lies round the parts as they stand: from a stored placement
    * only what is moved on purpose moves (the part placed, and rigidly the small parts that follow
@@ -1034,6 +1050,58 @@ export function placeParts(d: Design, sch: SchematicView) {
    */
   const frozen = !!settings.drawn && !!stored;
   let keptStill: Item[] = [];
+  /* ---- mounting holes: fixed keep-outs; corner holes follow the outline ---- */
+  const holes = settings.holes ?? [];
+  const holeAt = (hole: MountingHole, w: number, h: number) => {
+    const inset = hole.inset ?? hole.d + 0.5;
+    if (!hole.corner) return { x: hole.x ?? 0, y: hole.y ?? 0 };
+    return { x: hole.corner.endsWith('left') ? inset : w - inset, y: hole.corner.startsWith('top') ? inset : h - inset };
+  };
+  // parts keep clear of the screw head / washer: a square of 2 × diameter
+  const keep = (hole: MountingHole) => 2 * hole.d;
+  // cutouts (their bounding box, plus the edge clearance) and rounded corners are keep-outs too
+  const cutouts = settings.cutouts ?? [];
+  const cornerR = settings.cornerRadius ?? 0;
+  const blocker = (id: string, x: number, y: number, cw: number, ch: number) => ({ comp: { refdes: `~${id}` }, x, y, rot: 0, fixed: true, side: 'top', tht: true, cw, ch }) as unknown as Item;
+  // keep-outs that hold parts off: their box, on the sides their layers name (one attached to a part where that part stands now, the part itself exempt)
+  const partKeepouts = (settings.keepouts ?? []).filter((k) => k.forbid.includes('parts'));
+  const keepoutBlockers = () =>
+    partKeepouts.flatMap((k) => {
+      const host = k.part ? items.find((it) => it.comp.id === k.part) : undefined;
+      if (k.part && !host) return [];
+      const bk = placeKeepout(k, layers, host && { x: host.x, y: host.y, rot: host.rot, side: host.side, refdes: host.comp.refdes });
+      const top = bk.layers.includes('F.Cu');
+      const bottom = bk.layers.includes('B.Cu');
+      if (!top && !bottom) return [];
+      const [x0, y0, x1, y1] = bk.bounds;
+      const it = blocker(k.id, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0);
+      it.tht = top && bottom;
+      it.side = bottom && !top ? 'bottom' : 'top';
+      if (host) it.exempt = host;
+      return [it];
+    });
+  /** The keep-outs on a board of the given size, as fixed parts. */
+  const keepOuts = (w: number, h: number) => [
+    ...keepoutBlockers(),
+    ...holes.map((hole) => {
+      const at = holeAt(hole, w, h);
+      return blocker(hole.id, at.x, at.y, keep(hole), keep(hole));
+    }),
+    ...cutouts.map((c) => {
+      const [x0, y0, x1, y1] = cutoutBounds(placeCutout(c, w, h));
+      const e = rules.edgeClearance;
+      return blocker(c.id, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0 + 2 * e, y1 - y0 + 2 * e);
+    }),
+    // a rounded corner takes a square of its radius out of the usable area
+    ...(cornerR > margin && !shape ? [[0, 0], [w, 0], [0, h], [w, h]].map(([cx, cy], i) => blocker(`corner${i}`, cx === 0 ? cornerR / 2 : cx! - cornerR / 2, cy === 0 ? cornerR / 2 : cy! - cornerR / 2, cornerR, cornerR)) : []),
+  ];
+  /** legalize, the keep-outs of the current outline standing in as fixed parts (so no part goes to the nearest free spot on a hole). */
+  const legalizeClear = () => {
+    const blockers = keepOuts(frame.outline.w, frame.outline.h);
+    items.push(...blockers);
+    legalize();
+    items.splice(items.length - blockers.length, blockers.length);
+  };
   if (!stored) {
     /* ---- proposal: start from the schematic, scaled into the outline ---- */
     const targetW = Math.sqrt(area * 2.8 * 1.4);
@@ -1213,8 +1281,15 @@ export function placeParts(d: Design, sch: SchematicView) {
       relax(added, 80);
       orient(added);
       hugCaps(new Set(added));
+      /*
+       * A new part that still lands on another one, or on a mounting hole, cutout or keep-out,
+       * goes to the nearest free spot itself: the parts already placed do not make room for it
+       * (on a dense board that would shift dozens of them). See docs/design/layout.md.
+       */
+      if (!frozen) legalizeClear();
       for (const it of still) it.fixed = false;
     }
+    fresh = new Set(added);
     orient(items.filter((it) => it.fixed && it.freeRot && !before.has(it)));
     flipOnly = new Set(
       items.filter((it) => {
@@ -1222,6 +1297,7 @@ export function placeParts(d: Design, sch: SchematicView) {
         return !was || (!frozen && (was.x !== it.x || was.y !== it.y || was.rot !== it.rot));
       }),
     );
+    touched = new Set(flipOnly);
     if (frozen) {
       keptStill = items.filter((it) => before.has(it) && !it.fixed);
       for (const it of keptStill) it.fixed = true;
@@ -1256,14 +1332,23 @@ export function placeParts(d: Design, sch: SchematicView) {
   const unresolved = () => items.some((a) => active.has(a) && items.some((o) => o !== a && !(a.fixed && o.fixed) && closer(a, o, SPACING - GRID_MM)));
   if (stored && !frozen && flipOnly) {
     active.clear();
-    for (const it of flipOnly) active.add(it);
-    // … and what already is off the board or in someone's way (a part turned over onto the side of another)
-    for (const it of items) if (!it.fixed && (!within(it, it.x, it.y) || items.some((o) => o !== it && closer(it, o, SPACING - GRID_MM)))) active.add(it);
+    for (const it of touched) active.add(it);
+    /*
+     * … and what already is off the board (or outside the margin of an outline that changed) or
+     * truly overlaps another part (one turned over onto the side of another). A part merely
+     * packed tight against its neighbour, or near an edge that stayed, is left where it is; so is
+     * one at the edge whose courtyard reaches past it (a connector flush with the edge: its body
+     * on the board, its pads the edge clearance in).
+     */
+    const sameOutline = !shape && stored.outline?.w === frame.outline.w && stored.outline?.h === frame.outline.h;
+    const astray = (it: Item) => (sameOutline && stored.parts[it.comp.id] ? !inRoom(it, it.x, it.y) || !onBoard(it, it.x, it.y) : !within(it, it.x, it.y));
+    // (a new part was put clear of the placed ones already: one that found no free spot does not make them active)
+    for (const it of items) if (!it.fixed && (astray(it) || items.some((o) => o !== it && !(fresh.has(o) && !fresh.has(it)) && closer(it, o, 0)))) active.add(it);
     const moved = new Set(active);
-    /** The held parts that the given ones overlap join the active ones (to give way); whether any did. */
+    /** The held parts that the given ones (not the new parts) overlap join the active ones (to give way); whether any did. */
     const pullIn = (from: Iterable<Item>) => {
       const size = active.size;
-      for (const a of [...from]) for (const o of items) if (!active.has(o) && !o.fixed && closer(a, o, SPACING - GRID_MM)) active.add(o);
+      for (const a of [...from]) if (!fresh.has(a)) for (const o of items) if (!active.has(o) && !o.fixed && closer(a, o, SPACING - GRID_MM)) active.add(o);
       return active.size > size;
     };
     pullIn(active);
@@ -1278,7 +1363,7 @@ export function placeParts(d: Design, sch: SchematicView) {
     if (unresolved()) {
       // no room that way: what is still in the way goes to the nearest free spot, and only if that fails the board is settled as a whole (it may grow)
       hold();
-      legalize();
+      legalizeClear();
       release();
       if (unresolved() && !userSize) {
         for (const it of items) active.add(it);
@@ -1311,57 +1396,23 @@ export function placeParts(d: Design, sch: SchematicView) {
   }
   const movable = items.filter((it) => !it.fixed);
 
-  /* ---- mounting holes: fixed keep-outs; corner holes follow the outline ---- */
-  const holes = settings.holes ?? [];
-  const holeAt = (hole: MountingHole) => {
-    const inset = hole.inset ?? hole.d + 0.5;
-    if (!hole.corner) return { x: hole.x ?? 0, y: hole.y ?? 0 };
-    return { x: hole.corner.endsWith('left') ? inset : w - inset, y: hole.corner.startsWith('top') ? inset : h - inset };
-  };
-  // parts keep clear of the screw head / washer: a square of 2 × diameter
-  const keep = (hole: MountingHole) => 2 * hole.d;
-  // cutouts (their bounding box, plus the edge clearance) and rounded corners are keep-outs too
-  const cutouts = settings.cutouts ?? [];
-  const cornerR = settings.cornerRadius ?? 0;
-  const blocker = (id: string, x: number, y: number, cw: number, ch: number) => ({ comp: { refdes: `~${id}` }, x, y, rot: 0, fixed: true, side: 'top', tht: true, cw, ch }) as unknown as Item;
-  // keep-outs that hold parts off: their box, on the sides their layers name (one attached to a part where that part stands now, the part itself exempt)
-  const partKeepouts = (settings.keepouts ?? []).filter((k) => k.forbid.includes('parts'));
-  const keepoutBlockers = () =>
-    partKeepouts.flatMap((k) => {
-      const host = k.part ? items.find((it) => it.comp.id === k.part) : undefined;
-      if (k.part && !host) return [];
-      const bk = placeKeepout(k, layers, host && { x: host.x, y: host.y, rot: host.rot, side: host.side, refdes: host.comp.refdes });
-      const top = bk.layers.includes('F.Cu');
-      const bottom = bk.layers.includes('B.Cu');
-      if (!top && !bottom) return [];
-      const [x0, y0, x1, y1] = bk.bounds;
-      const it = blocker(k.id, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0);
-      it.tht = top && bottom;
-      it.side = bottom && !top ? 'bottom' : 'top';
-      if (host) it.exempt = host;
-      return [it];
-    });
-  const keepOuts = () => [
-    ...keepoutBlockers(),
-    ...holes.map((hole) => {
-      const at = holeAt(hole);
-      return blocker(hole.id, at.x, at.y, keep(hole), keep(hole));
-    }),
-    ...cutouts.map((c) => {
-      const [x0, y0, x1, y1] = cutoutBounds(placeCutout(c, w, h));
-      const e = rules.edgeClearance;
-      return blocker(c.id, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0 + 2 * e, y1 - y0 + 2 * e);
-    }),
-    // a rounded corner takes a square of its radius out of the usable area
-    ...(cornerR > margin && !shape ? [[0, 0], [w, 0], [0, h], [w, h]].map(([cx, cy], i) => blocker(`corner${i}`, cx === 0 ? cornerR / 2 : cx! - cornerR / 2, cy === 0 ? cornerR / 2 : cy! - cornerR / 2, cornerR, cornerR)) : []),
-  ];
   if ((holes.length || cutouts.length || partKeepouts.length || cornerR > margin) && items.length && !frozen) {
+    /*
+     * From a stored placement only the parts the change touched and those on a keep-out make room
+     * for the keep-outs; the others stay where they are, so tight neighbours elsewhere on the
+     * board are not pushed apart. On the user's outline what cannot clear goes to the nearest free
+     * spot (below); a proposed outline grows, and a part pushed onto another takes it along.
+     */
+    const onKeepOut = keepOuts(w, h);
+    const loose = new Set(movable.filter((it) => active.has(it) || onKeepOut.some((b) => closer(it, b, 0))));
     for (let round = 0; round < 20; round++) {
-      const blockers = keepOuts();
+      for (const it of movable) it.fixed = !loose.has(it);
+      const blockers = keepOuts(w, h);
       const all = [...items, ...blockers];
       if (!overlapping(all)) break;
       separate(all, 40, true);
-      for (const it of movable) snapItem(it);
+      for (const it of loose) snapItem(it);
+      if (!userSize) for (const it of movable) if (!loose.has(it) && [...loose].some((o) => closer(it, o, 0))) loose.add(it);
       if (userSize) {
         const inside = (it: Item) => {
           const r = reach(it);
@@ -1369,7 +1420,7 @@ export function placeParts(d: Design, sch: SchematicView) {
           it.y = Math.min(Math.max(it.y, r.t), h - r.b);
           intoRoom(it);
         };
-        for (const it of movable) inside(it);
+        for (const it of loose) inside(it);
       } else {
         // an auto-sized board grows (and shifts) so the parts clear the holes
         const b2 = bounds(items);
@@ -1396,17 +1447,18 @@ export function placeParts(d: Design, sch: SchematicView) {
     // a fixed outline that the pushing could not clear: each part still in the way moves to the
     // nearest free spot, the keep-outs standing in as fixed parts
     if (userSize) {
-      const blockers = keepOuts();
+      const blockers = keepOuts(w, h);
       if (overlapping([...items, ...blockers])) {
         items.push(...blockers);
         legalize();
         items.splice(items.length - blockers.length, blockers.length);
       }
     }
+    for (const it of movable) it.fixed = false;
   }
   for (const it of keptStill) it.fixed = false;
   const holeParts: BoardPart[] = holes.map((hole) => {
-    const at = holeAt(hole);
+    const at = holeAt(hole, w, h);
     const k = keep(hole);
     const pad = hole.plated ? hole.d + 1.2 : hole.d + 1; // annular ring, or the copper keep-out
     return {
