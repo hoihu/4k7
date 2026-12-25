@@ -778,3 +778,22 @@ What the first baseline shows (the circuits are small, so each is a pattern, not
   (`SCH.JOG` in both TPS54331 drawings).
 - **H-bridge** (all of it): the MOSFETs stand in one row at the top, the drivers in another far below,
   and the boot lines run into the gate-drive labels (`SCH.TEXT_OVERLAP`, 7).
+
+## 9. Printing and the PDF
+
+The schematic leaves the app on paper in two ways, both drawn by the canvas itself (`SchematicCanvas.svelte`, mounted
+off screen by `drawSheets` in `apps/web/src/lib/print.ts`) and styled by one print stylesheet (`SCHEMATIC_STYLE`: black
+on white, the frame and title block, the hit areas and selection boxes hidden):
+
+- **Print** (⎙, ⌘P): one page of the design's paper (landscape) per schematic page, through the browser's print dialog.
+- **PDF** (PDF ⤓ in the schematic toolbar, and the agent's `export_schematic_pdf`, see [ai-loop](ai-loop.md)): one
+  multi-page vector PDF, `<project>-schematic.pdf`. Every page of every sheet (all boards of the design) in sheet order,
+  numbered as the layout numbers them; an oversized page is scaled down to fit the paper and centred, as print does.
+  The SVG of each sheet is turned into PDF paths and text by `packages/fab/src/pdf` (no browser needed, so it is unit
+  tested): a reader for the SVG the canvas writes (g with transforms, line, rect with rx, circle, polyline, polygon,
+  path with every command, text with text-anchor and tspans) and a small CSS matcher for the stylesheet. Each page
+  holds only what lies on it (clipped to its frame), so a search finds a part on its own page. Text stays text in one
+  embedded font, Liberation Sans Bold (OFL, `packages/fab/fonts`; the whole font, about 200 kB compressed), with a
+  Unicode map so it can be searched and copied; it has Ω, µ, ±, °, ≤, ≥, dashes, arrows and umlauts. A character the
+  font lacks is drawn as its empty box and named in the agent's answer. Where the print draws monospace text in a
+  regular weight, the PDF uses this one font, so its text is sans and bold throughout; anchors are measured in it.

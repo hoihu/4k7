@@ -115,6 +115,12 @@ class Disk {
     return r ? ((await r.json()) as { id: string }).id : id;
   }
 
+  /** Write a file the app made (the schematic PDF) into the projects folder under `name`; its absolute path. Null: an older server without exports. */
+  async saveExport(name: string, data: Uint8Array): Promise<string | null> {
+    const r = await this.#req('PUT', `exports/${encodeURIComponent(name)}`, data as Uint8Array<ArrayBuffer>, { 'content-type': 'application/pdf' });
+    return r ? ((await r.json()) as { path: string }).path : null;
+  }
+
   /** Open the projects folder in the file manager. */
   async reveal(): Promise<void> {
     await this.#req('POST', 'reveal');

@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./csg": "./src/csg/index.ts",
+    "./pdf": "./src/pdf/index.ts",
     "./fonts/*": "./fonts/*"
   },
   "dependencies": {

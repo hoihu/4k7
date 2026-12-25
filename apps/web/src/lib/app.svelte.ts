@@ -29,7 +29,7 @@ import {
 } from '@4k7/agent';
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
-import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, TOOL_NAMES, FEEDBACK_FROM_IMPORT, sameFeedback, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
+import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, TOOL_NAMES, FEEDBACK_FROM_IMPORT, sameFeedback, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, SchematicPdfInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
 import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
@@ -72,6 +72,8 @@ import {
   type Settings,
 } from './persist.ts';
 import { disk, type ProjectEntry } from './disk.svelte.ts';
+import { schematicPdfFileName } from './docfile.ts';
+import { downloadFile } from './print.ts';
 import { fitConversation, projectJson, readProject, restoredSessions } from './conversation.ts';
 import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
@@ -1317,6 +1319,12 @@ class AppState {
           detail: `${args.width}px${args.area && frame ? ' · the area' : frame ? ` · page ${args.page}` : ''}`,
         };
       }
+      case 'export_schematic_pdf': {
+        const parsed = SchematicPdfInput.safeParse(input ?? {});
+        if (!parsed.success) return fail('schematic PDF', parsed.error.message);
+        const r = await this.schematicPdf(true);
+        return { content: r.text, isError: !r.ok, label: 'schematic PDF', detail: first(r.text).slice(0, 120) };
+      }
       case 'render_enclosure': {
         const parsed = RenderEnclosureInput.safeParse(input ?? {});
         if (!parsed.success) return fail('enclosure', parsed.error.message);
@@ -1867,6 +1875,46 @@ class AppState {
       this.flash(`The design document failed: ${(e as Error).message}`);
     } finally {
       this.docBusy = false;
+    }
+  }
+
+  /** The schematic PDF is being written (the toolbar's button waits for it). */
+  pdfBusy = $state(false);
+
+  /**
+   * The whole schematic as one vector PDF (every page of every sheet). The toolbar's button downloads
+   * it; the agent's export_schematic_pdf (`toFolder`) has the server write it into the projects folder,
+   * and downloads it only when there is no server. Answers what was written where, for the agent.
+   */
+  async schematicPdf(toFolder = false): Promise<{ text: string; ok: boolean }> {
+    const k = this.k;
+    if (!k) return { text: 'There is no design open.', ok: false };
+    this.pdfBusy = true;
+    try {
+      const { schematicPdf } = await import('./schematicPdf.ts');
+      const pdf = await schematicPdf(k.view, k.summary.name);
+      const file = schematicPdfFileName(this.projectId ?? k.summary.name);
+      let where: string | null = null;
+      let why = 'the 4k7 server is not running';
+      if (toFolder && disk.status === 'ok') {
+        try {
+          where = await disk.saveExport(file, pdf.bytes);
+          if (!where) why = 'the 4k7 server is older and cannot write it';
+        } catch (e) {
+          why = `the server could not write it (${(e as Error).message})`;
+        }
+      }
+      if (!where) downloadFile(new Blob([pdf.bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), file);
+      const pages = pdf.pageList.map((p) => `${p.number} ${p.name}${k.view.sheets.length > 1 ? ` (sheet ${p.sheet})` : ''}`).join('; ');
+      const missing = pdf.missing.length ? ` The font has no glyph for ${pdf.missing.map((c) => `"${c}" (U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`).join(', ')}: shown as an empty box.` : '';
+      const text = where
+        ? `Wrote ${where}: ${pdf.pages} page(s), ${k.view.paper} landscape. Pages: ${pages}.${missing}`
+        : `${toFolder ? `Not written to the projects folder (${why}): the` : 'The'} browser downloads it as ${file} instead (the user's downloads folder): ${pdf.pages} page(s), ${k.view.paper} landscape. Pages: ${pages}.${missing}`;
+      return { text, ok: true };
+    } catch (e) {
+      return { text: `The schematic PDF failed: ${(e as Error).message}`, ok: false };
+    } finally {
+      this.pdfBusy = false;
     }
   }
 

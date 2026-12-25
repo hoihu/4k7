@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { blockedByMacOS, projectFileName, renameRetrying, storageHandler } from '../src/storage.ts';
+import { blockedByMacOS, projectFileName, renameRetrying, storageHandler, validExportName } from '../src/storage.ts';
 
 const KEY = '0cd22f19-30de-4d39-9287-ab0123456789';
 const cleanups: (() => void)[] = [];
@@ -117,6 +117,38 @@ describe('storage on this computer', () => {
     expect(await (await api('records/library')).json()).toEqual([]);
   });
 
+  it('writes an exported PDF next to the projects, under a plain .pdf name only', async () => {
+    const { api, projectsDir } = await start();
+    const pdf = new TextEncoder().encode('%PDF-1.7\n%%EOF\n');
+    const put = (name: string, body: Uint8Array<ArrayBuffer> = pdf) => api(`exports/${encodeURIComponent(name)}`, { method: 'PUT', body, headers: { 'content-type': 'application/pdf' } });
+    const r = await put('Lamp_2-schematic.pdf');
+    expect(r.status).toBe(201);
+    expect(await r.json()).toEqual({ path: join(projectsDir, 'Lamp_2-schematic.pdf') });
+    expect(readFileSync(join(projectsDir, 'Lamp_2-schematic.pdf'))).toEqual(Buffer.from(pdf));
+    // again: the file is replaced, no temporary file is left
+    expect((await put('Lamp_2-schematic.pdf', new TextEncoder().encode('%PDF-1.7\nnew'))).status).toBe(201);
+    expect(readFileSync(join(projectsDir, 'Lamp_2-schematic.pdf'), 'utf8')).toBe('%PDF-1.7\nnew');
+    expect(readdirSync(projectsDir)).toEqual(['Lamp_2-schematic.pdf']);
+    // names that leave the folder, hide, or are not a PDF's; a project file is never written
+    writeFileSync(join(projectsDir, 'Lamp.twd.json'), '{"name":"Lamp"}');
+    for (const bad of ['../x.pdf', '..\\x.pdf', 'a/b.pdf', 'a..pdf', '.hidden.pdf', 'Lamp.twd.json', 'Lamp.twd.json.', 'x.txt', '.pdf', 'C:x.pdf', 'x.pdf\u0000']) {
+      expect((await put(bad)).status, bad).toBe(400);
+    }
+    expect((await put('x.pdf', new TextEncoder().encode('<html>'))).status).toBe(422);
+    expect((await api('exports/x.pdf')).status).toBe(405);
+    expect(readFileSync(join(projectsDir, 'Lamp.twd.json'), 'utf8')).toBe('{"name":"Lamp"}');
+    expect(readdirSync(projectsDir).sort()).toEqual(['Lamp.twd.json', 'Lamp_2-schematic.pdf']);
+    // a project id may have 80 characters: its export name is longer than a project file name may be
+    const long = `${'a'.repeat(80)}-schematic.pdf`;
+    expect((await put(long)).status).toBe(201);
+    expect(readFileSync(join(projectsDir, long))).toEqual(Buffer.from(pdf));
+    expect(validExportName('My board-schematic.pdf')).toBe(true);
+    expect(validExportName(`${'x'.repeat(100)}-schematic.pdf`)).toBe(true);
+    expect(validExportName('x'.repeat(130) + '.pdf')).toBe(false);
+    expect(validExportName(' x.pdf')).toBe(false);
+    expect(validExportName('x.pdf ')).toBe(false);
+  });
+
   it('keeps datasheets by hash with their names', async () => {
     const { api, dataDir } = await start();
     const hash = 'a'.repeat(64);
@@ -176,6 +208,11 @@ describe('files on Windows', () => {
     expect(projectFileName('NUL')).toBe('NUL-');
     expect(projectFileName('com1.v2')).toBe('com1.v2-');
     expect(projectFileName('console')).toBe('console');
+    // an export is named after the project with its own extension: only "NUL.pdf" itself is a device
+    expect(validExportName('NUL-schematic.pdf')).toBe(true);
+    expect(validExportName('con_.x-schematic.pdf')).toBe(true);
+    expect(validExportName('NUL.pdf')).toBe(false);
+    expect(validExportName('com1.x-schematic.pdf')).toBe(false);
   });
 
   it('keeps records with a device name or a star in their name', async () => {
