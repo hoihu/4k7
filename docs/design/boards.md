@@ -64,7 +64,9 @@ source has them (its placement, pins, sides, keep-outs, graphics and panel), wit
 groups and impedance rules. Drawn copper comes as drawn: the board is routed. The router's copper
 comes as locked copper when it was routed as it stands: route the board (step 5 above), which lays
 it as it lies and routes the rest; it stays locked (`unlock_copper` lets it go). When the effect says
-the copper was stale or stopped, it did not come: route the board.
+the copper was stale or stopped, it did not come: route the board. Then read the checks
+(`get_diagnostics`, or the issues in `get_context`) and resolve what the import left: `ERC.BOARD_CROSSING`
+where no mate joins the boards, `ERC.MATE_MISMATCH`, and DRC on the new board.
 
 ## 3. Which kind of mate
 

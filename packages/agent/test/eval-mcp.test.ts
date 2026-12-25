@@ -98,6 +98,19 @@ describe('headless eval server (/mcp without a tab)', () => {
     expect(out(firmware)).toBe(fw.replace(/^#[^\n]*\n+(>[^\n]*\n)+\n*/, ''));
   });
 
+  it('the boards guide gives the recipe for merging two projects: get_board, a dry run of import_board, the mate, routing, the checks', async () => {
+    const { call } = headlessCalls(led(), { name: 't', prompt: 'p' });
+    const r = await call('design_query', { op: 'get_guide', topic: 'boards' });
+    const guide = r.content.map((c) => ('text' in c ? c.text : '')).join('');
+    // the recipe's own paragraph, so mentions elsewhere in the guide do not count
+    const recipe = guide.split(/\n\s*\n/).find((p) => p.startsWith('**A board laid out in another project**'));
+    expect(recipe).toBeDefined();
+    const steps = ['`design_query get_board { project }`', '`design_edit import_board { project', '`dry_run`', '`mate`', 'route the board', '`get_diagnostics`', '`ERC.BOARD_CROSSING`'];
+    const at = steps.map((s) => recipe!.indexOf(s));
+    expect(at.filter((i) => i < 0), `missing: ${steps.filter((_, i) => at[i]! < 0).join(', ')}`).toEqual([]);
+    expect(at, 'the steps in order').toEqual([...at].sort((a, b) => a - b));
+  });
+
   it('answers list_blocks through the kernel: there is no projects folder in the eval', async () => {
     const { call } = headlessCalls(led(), { name: 't', prompt: 'p' });
     const r = await call('design_query', { op: 'list_blocks', project: 'lamp' });
