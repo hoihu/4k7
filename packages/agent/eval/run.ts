@@ -4,7 +4,7 @@
  * in-process Kernel through the same KernelPort the app's worker implements.
  * See docs/ARCHITECTURE.md §3.9.
  */
-import { TOOL_NAMES, type AppFeedbackInput, type Design, type Scorecard, type SpecVerifier, type TransactionResult } from '@4k7/schema';
+import { TOOL_NAMES, countDiagnostics, type AppFeedbackInput, type Design, type Scorecard, type SpecVerifier, type TransactionResult } from '@4k7/schema';
 import { Kernel } from '@4k7/kernel';
 import { Agent } from '../src/loop.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
@@ -86,7 +86,8 @@ export const kernelPort = (kernel: Kernel): KernelPort => ({
   query: async (q) => kernel.query(q as Parameters<Kernel['query']>[0]),
   snapshot: async () => {
     const s = kernel.state();
-    return { summary: s.summary, diagnostics: s.diagnostics, counts: s.counts, ledger: s.ledger, spec: s.spec };
+    const diagnostics = kernel.diagnostics();
+    return { summary: s.summary, diagnostics, counts: countDiagnostics(diagnostics), ledger: s.ledger, spec: s.spec };
   },
 });
 

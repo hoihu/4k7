@@ -2,7 +2,7 @@
  * System prompt and per-turn design context. The system prompt is static (cacheable);
  * the design state travels with each user message.
  */
-import { DESIGN_GUIDE, drawingFinding, type DesignSummary, type Diagnostic, type ScopeInfo, type SpecAnswer, type ViewInfo } from '@4k7/schema';
+import { DESIGN_GUIDE, countDiagnostics, drawingFinding, type DesignSummary, type Diagnostic, type ScopeInfo, type SpecAnswer, type ViewInfo } from '@4k7/schema';
 import { formatScope } from './optimize.ts';
 import { formatView } from './view.ts';
 
@@ -54,7 +54,8 @@ export function formatDesignContext(opts: {
   // (the spec's own findings, SPEC.*, are said by the spec lines below)
   const listed = spec?.items.length ? diagnostics.filter((d) => !d.code.startsWith('SPEC.')) : diagnostics;
   const open = [...listed.filter((d) => !d.waivedBy && !drawingFinding(d)), ...listed.filter((d) => !d.waivedBy && drawingFinding(d))];
-  const c = s.counts;
+  // counted from the list itself: the summary's counts are the schematic's only
+  const c = countDiagnostics(diagnostics);
   lines.push(`diagnostics: ${c.errors} errors, ${c.warnings} warnings, ${c.waived} waived, and ${c.drawing} drawing findings (how the sheet reads, not what is wrong with the circuit; not in the user's Issues)`);
   for (const d of open.slice(0, 15)) lines.push(`  ${d.severity.toUpperCase()} ${d.code} ${d.entities.join(',')}: ${d.message}`);
   if (open.length > 15) lines.push(`  … ${open.length - 15} more (design_query get_diagnostics)`);

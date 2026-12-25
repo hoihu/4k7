@@ -1481,6 +1481,14 @@ class AppState {
       const parsed = QueryOp.parse(q);
       return diagnosticsAnswer(mergeFindings(await this.kernel.diagnostics(), fab), parsed.op === 'get_diagnostics' ? parsed : {});
     },
+    // get_context: the same findings as get_diagnostics above
+    snapshot: async () => {
+      const snap = await this.kernel.port.snapshot();
+      const fab = this.boardCurrent ? await this.fab.settled() : [];
+      if (!fab.length) return snap;
+      const diagnostics = mergeFindings(snap.diagnostics, fab);
+      return { ...snap, diagnostics, counts: countDiagnostics(diagnostics) };
+    },
   };
 
   /**
@@ -1645,7 +1653,7 @@ class AppState {
     switch (tool) {
       case 'get_context': {
         this.friction.reset(); // a request starts with it
-        const snap = await this.kernel.port.snapshot();
+        const snap = await this.editPort.snapshot();
         const p = this.k?.proposal;
         const pending = p ? `\n<pending_changeset hunks="${p.hunks.length}">${p.hunks.map((h) => `${h.change} ${h.title}`).join('; ')}</pending_changeset>` : '';
         log('context', true, `${snap.summary.components.length} parts · ${snap.counts.errors}E ${snap.counts.warnings}W`);
