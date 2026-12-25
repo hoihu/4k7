@@ -1591,6 +1591,30 @@ describe('router: tracks wider than a via', () => {
     expect(r.passes).toBe(1);
   });
 
+  it('says at once that a connection is closed off, on a large board too', async () => {
+    const { route } = await import('../src/router.ts');
+    type Pad = import('@4k7/schema').BoardPad;
+    type Part = import('@4k7/schema').BoardPart;
+    const pad = (x: number, y: number, w: number, h: number, netId: string, layer: 'F.Cu' | 'B.Cu'): Pad => ({ number: '1', x, y, w, h, shape: 'rect', netId, layers: [layer] });
+    const part = (refdes: string, p: Pad) => ({ componentId: refdes, refdes, x: p.x, y: p.y, rot: 0, pads: [p], courtyard: { x: p.x - p.w / 2, y: p.y - p.h / 2, w: p.w, h: p.h } }) as unknown as Part;
+    // as above on a board over seven times the area: the probe that says what blocks a connection used
+    // to walk all it could reach many times over, ran out of time and said nothing
+    const r = route({
+      outline: { w: 100, h: 60 },
+      layers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'],
+      rules: { clearance: 0.15, track: 0.15, powerTrack: 0.4, viaDrill: 0.3, viaPad: 0.6, edgeClearance: 0.5 },
+      parts: [part('WF', pad(50, 30, 0.4, 62, 'WF', 'F.Cu')), part('WB', pad(50, 30, 0.4, 62, 'WB', 'B.Cu')), part('S', pad(10, 30, 1.2, 1.2, 'P', 'F.Cu')), part('T', pad(90, 30, 1.2, 1.2, 'P', 'F.Cu'))],
+      powerNets: new Set(),
+      netWidths: { P: 0.6 },
+      planes: [
+        { netId: 'WF', layer: 'In1.Cu' },
+        { netId: 'WB', layer: 'In2.Cu' },
+      ],
+    });
+    expect(r.failed.map((f) => f.enclosed)).toEqual([true]);
+    expect(r.passes).toBe(1);
+  });
+
   it('drops onto a plane with the net\'s own track width', async () => {
     const { route } = await import('../src/router.ts');
     type Pad = import('@4k7/schema').BoardPad;

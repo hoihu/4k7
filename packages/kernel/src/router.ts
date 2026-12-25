@@ -617,6 +617,9 @@ function routeOnce(
   const { reachMain, reserveDrops, dropOnto } = dropper;
   let epoch = 0;
   let timedOut = false;
+  /** The probe's flood (see probe): the states it reached, per search, and its queue. */
+  let probeSeen: Int32Array | undefined;
+  let probeQueue: Int32Array | undefined;
   /** The history costs along a path, summed (see Way). */
   const dearAlong = (path: number[]) => path.reduce((sum, st) => sum + history[st]!, 0);
   /** The box round cells (grid points): what a search's estimate aims at (the whole goal group, not one pad of it). */
@@ -1585,7 +1588,63 @@ function routeOnce(
       const st = l * N + i;
       return v !== 0 && v !== net && goal[st] !== gs && ownCopper[st] !== net;
     };
+    // the via steps of the search below: a via fits at grid point i
+    const viaFits = (i: number) => {
+      if (L < 2 || oneLayer || viaBlocked[i]) return false;
+      for (let l2 = 0; l2 < L; l2++) {
+        const v = fixedMap[l2]![i]!;
+        if (v !== 0 && v !== net && v !== EDGE) return false;
+        if (v === EDGE && OUTER.has(layers[l2]!)) return false;
+      }
+      return true;
+    };
     const run = ++clock.searches;
+    /*
+     * Can any goal be reached at all? A plain flood over the same steps (it reaches exactly what the
+     * search would), far cheaper per state. The search's greedy estimate makes it expand states again
+     * when it finds a cheaper way to them: on a connection closed off, all it can reach many times over.
+     */
+    probeSeen ??= new Int32Array(L * N);
+    probeQueue ??= new Int32Array(L * N);
+    const seen = probeSeen;
+    const queue = probeQueue;
+    let head = 0;
+    let tail = 0;
+    for (const st of starts) {
+      if (seen[st] === run) continue;
+      seen[st] = run;
+      queue[tail++] = st;
+    }
+    let found = false;
+    while (head < tail) {
+      const s = queue[head++]!;
+      if (goal[s] === gs) {
+        found = true;
+        break;
+      }
+      const l = Math.floor(s / N);
+      const i = s % N;
+      const x = i % W;
+      const y = (i - x) / W;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + DX[d]!;
+        const ny = y + DY[d]!;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        const ns = l * N + ni;
+        if (seen[ns] === run || !passable(l, ni)) continue;
+        seen[ns] = run;
+        queue[tail++] = ns;
+      }
+      if (!viaFits(i)) continue;
+      for (let l2 = 0; l2 < L; l2++) {
+        const ns = l2 * N + i;
+        if (seen[ns] === run || !passable(l2, i)) continue;
+        seen[ns] = run;
+        queue[tail++] = ns;
+      }
+    }
+    if (!found) return null;
     const heap = new Heap();
     for (const st of starts) {
       seenAt[st] = run;
@@ -1622,14 +1681,7 @@ function routeOnce(
           heap.push(ns, nc + h(ns));
         }
       }
-      if (L > 1 && !oneLayer && !viaBlocked[i]) {
-        let fits = true;
-        for (let l2 = 0; l2 < L && fits; l2++) {
-          const v = fixedMap[l2]![i]!;
-          if (v !== 0 && v !== net && v !== EDGE) fits = false;
-          if (v === EDGE && OUTER.has(layers[l2]!)) fits = false;
-        }
-        if (!fits) continue;
+      if (viaFits(i)) {
         const dear = viaNear[i] && viaAt[i] !== net ? PROBE_PENALTY : 0;
         for (let l2 = 0; l2 < L; l2++) {
           if (l2 === l || !passable(l2, i)) continue;
