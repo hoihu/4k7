@@ -3,7 +3,7 @@
 	(generator "4k7")
 	(generator_version "0.6.1")
 	(general
-		(thickness 1.6)
+		(thickness 1.6304)
 		(legacy_teardrops no)
 	)
 	(paper "A4")
@@ -33,6 +33,48 @@
 		(33 "B.Fab" user)
 	)
 	(setup
+		(stackup
+			(layer "F.SilkS"
+				(type "Top Silk Screen")
+			)
+			(layer "F.Paste"
+				(type "Top Solder Paste")
+			)
+			(layer "F.Mask"
+				(type "Top Solder Mask")
+				(thickness 0.0152)
+				(material "Liquid Ink")
+				(epsilon_r 3.8)
+			)
+			(layer "F.Cu"
+				(type "copper")
+				(thickness 0.035)
+			)
+			(layer "dielectric 1"
+				(type "core")
+				(thickness 1.53)
+				(material "FR4")
+				(epsilon_r 4.5)
+			)
+			(layer "B.Cu"
+				(type "copper")
+				(thickness 0.035)
+			)
+			(layer "B.Mask"
+				(type "Bottom Solder Mask")
+				(thickness 0.0152)
+				(material "Liquid Ink")
+				(epsilon_r 3.8)
+			)
+			(layer "B.Paste"
+				(type "Bottom Solder Paste")
+			)
+			(layer "B.SilkS"
+				(type "Bottom Silk Screen")
+			)
+			(copper_finish "None")
+			(dielectric_constraints no)
+		)
 		(pad_to_mask_clearance 0.05)
 		(allow_soldermask_bridges_in_footprints no)
 		(tenting
@@ -744,6 +786,34 @@
 		(layers "F.Cu" "B.Cu")
 		(net "GND")
 		(uuid "156baf25-4bac-51c8-b6c4-5992a458f579")
+	)
+	(zone
+		(net "GND")
+		(layer "B.Cu")
+		(uuid "4dc34b5d-500d-52a1-94af-6ca82673286b")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0.2)
+		)
+		(min_thickness 0.25)
+		(fill
+			(thermal_gap 0.25)
+			(thermal_bridge_width 0.3)
+			(island_removal_mode 0)
+		)
+		(polygon
+			(pts
+				(xy 128.5 100) (xy 128.760472 100.022788) (xy 129.01303 100.090461) (xy 129.25 100.200962) (xy 129.464181 100.350933)
+				(xy 129.649067 100.535819) (xy 129.799038 100.75) (xy 129.909539 100.98697) (xy 129.977212 101.239528)
+				(xy 130 101.5) (xy 130 118.5) (xy 129.977212 118.760472) (xy 129.909539 119.01303) (xy 129.799038 119.25)
+				(xy 129.649067 119.464181) (xy 129.464181 119.649067) (xy 129.25 119.799038) (xy 129.01303 119.909539)
+				(xy 128.760472 119.977212) (xy 128.5 120) (xy 101.5 120) (xy 101.239528 119.977212) (xy 100.98697 119.909539)
+				(xy 100.75 119.799038) (xy 100.535819 119.649067) (xy 100.350933 119.464181) (xy 100.200962 119.25)
+				(xy 100.090461 119.01303) (xy 100.022788 118.760472) (xy 100 118.5) (xy 100 101.5) (xy 100.022788 101.239528)
+				(xy 100.090461 100.98697) (xy 100.200962 100.75) (xy 100.350933 100.535819) (xy 100.535819 100.350933)
+				(xy 100.75 100.200962) (xy 100.98697 100.090461) (xy 101.239528 100.022788) (xy 101.5 100)
+			)
+		)
 	)
 	(embedded_fonts no)
 )

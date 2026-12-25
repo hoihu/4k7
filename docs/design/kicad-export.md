@@ -1,7 +1,8 @@
 # KiCad export
 
 > Packages X1 (the board) and X2 (the schematic and the project) of the [roadmap](../ROADMAP.md). Status:
-> design, 2026-11-27. Built: steps 1 and 2 of §8 (the board file and the footprint library,
+> design, 2026-11-27. Built: steps 1 to 3 of §8 (the board file with its zones, keep-outs, stack-up and
+> silkscreen graphics, the footprint library, and the project file with the rules and net classes,
 > `packages/fab/src/kicad/`), not yet reachable from the app, and not yet opened in KiCad (§9). Decision D2
 > is taken: export to KiCad is wanted, which rewrites the non-goal in [ARCHITECTURE](../ARCHITECTURE.md) §1
 > in X1's last pull request.
@@ -70,7 +71,7 @@ does, and the `Design` for what the view does not carry.
 | Board coordinates, top-left of the outline at 0, 0 | The same, shifted by a fixed offset (the outline's top-left at 100, 100 mm) so the board lies on KiCad's page; the auxiliary origin set to that point | The sheet is the smallest ISO size from A4 that holds the board there |
 | `BoardView.shape`, `cornerRadius`, outline | `gr_line`, `gr_arc`, `gr_poly` on `Edge.Cuts` | The rectangle as four `gr_line` and, with rounded corners, four exact `gr_arc` (start, mid, end); a free-form `shape` as one `gr_poly` of `boardPolygon`'s points |
 | `cutouts` | The same, on `Edge.Cuts` | A circle as `gr_circle`; a rectangle (rounded, turned) and a slot as lines and arcs, turned as `cutoutPolygon` turns them |
-| `Stackup` (copper, dielectric with thickness and εr, mask) | `(setup (stackup …))` and the board thickness | Layers as the stack-up lists them; the default stack-up where none is set |
+| `Stackup` (copper, dielectric with thickness and εr, mask) | `(setup (stackup …))` and the board thickness | Layers as the stack-up lists them, as KiCad's `FormatBoardStackup` writes them: silkscreen, paste and mask (`Liquid Ink`, its thickness over copper and εr; KiCad's 0.01 mm where the stack-up has no mask), the copper layers, between them `dielectric n` of type `prepreg` (where 4k7 calls it a prepreg) or `core`, `FR4` with its thickness and εr. The default stack-up where none is set. The board thickness is what KiCad adds up from those layers, the mask included (a 1.6 mm board with JLCPCB's mask is 1.6304 mm), so KiCad's board setup agrees with it |
 | `BoardPart` | `(footprint "4k7:<pkg>" … (at x y rot))` on `F.Cu` or `B.Cu`, the footprint's contents inline | 4k7 turns clockwise as seen from the top; KiCad's orientation is counter-clockwise on screen (its `RotatePoint`). A top part is at −rot; KiCad flips a footprint to the bottom about its horizontal axis and turns it 180° (`FOOTPRINT::Flip`), which is 4k7's mirror left to right and turn by rot when the orientation is 180° − rot. Written in (−180°, 180°] as KiCad keeps them (270° is −90). The contents of a bottom footprint are already flipped in the file (B. layers, y mirrored in its frame), as KiCad saves them. `locked` parts carry `(locked yes)` |
 | `BoardPad` | `(pad "<number>" smd|thru_hole|np_thru_hole rect|oval|circle …)` in the footprint's own frame | Pads are absolute and already turned in the view: the part's position and rotation are taken out again (KiCad's writer: the offset from the footprint turned back by its orientation). The pad's angle in the file is absolute, the footprint's orientation (KiCad reads it so: `PAD::SetOrientation`), its size in its own frame. `round` with w ≠ h is `oval`. `slot` is an oval drill (`(drill oval w h)` in the pad's frame). `npth` is `np_thru_hole` with the size of its drill: KiCad's hole has no copper, where 4k7's pad there is the copper kept clear round it. SMD pads are on `F.Cu F.Mask F.Paste` (or `B.`), through-hole pads on `*.Cu *.Mask` |
 | A pad's further pins (`also`: USB-C's A1 and B12 on one pad) | One more pad of the same shape on the same spot per further pin | So every pin of the symbol has a pad of its number |
@@ -80,12 +81,12 @@ does, and the `Design` for what the view does not carry.
 | Mounting holes | A footprint with one `np_thru_hole` pad | `4k7:MH-<d>` (`MH-<d>-PTH` plated, a `thru_hole` pad with its net), its pad numbered "1" as in 4k7, its courtyard, no silkscreen, `exclude_from_pos_files exclude_from_bom` |
 | `Track` (a polyline) | One `(segment …)` per piece, with layer, width and net | `locked` tracks carry KiCad's `locked`. A piece of length 0 (a point repeated) is left out. A square end (`Track.caps`, KiCad's tracks end round) is a filled `gr_poly` on the net over its last half width, the segment starting where it ends (`trackPieces`) |
 | `Via` | `(via (at …) (size pad) (drill …) (layers "F.Cu" "B.Cu") (net …))` | Every via goes through: its layers are the board's first and last copper layer |
-| A plane or pour (`BoardView.planes`, `Zone`) | A `(zone …)` with the net, the layer and its outline: the board's outline, or the area's rectangle with a higher priority | See below |
-| `PlaneStyle` (clearance, thermal reliefs or solid, spoke width) | The zone's `connect_pads`, clearance, thermal gap and spoke width | |
-| `Keepout` | A rule area: a zone with `(keepout …)` for what it forbids | |
-| `SilkGraphic` | Filled `gr_poly` on the silkscreen | |
-| `BoardRules` (clearance, track, power track, via, edge clearance) and the fab profile's limits | The board's constraints and the net classes in `.kicad_pro`: `Default`, `Power`, and one class per further track width set on a net | |
-| `ImpedanceRule` | A net class per rule with its width and, for a pair, its gap | |
+| A plane or pour (`BoardView.planes`, `Zone`) | A `(zone …)` with the net, the layer and its outline: the board's outline, or the area's rectangle with a higher priority | See below. The priority of an area plane is the number of planes on its layer that go round it (`planeGoesRound`), so a smaller area lies over a larger one. The zone's minimum width is 4k7's (0.25 mm, or the fab's narrowest track); islands are removed |
+| `PlaneStyle` (clearance, thermal reliefs or solid, spoke width) | The zone's `connect_pads`, clearance, thermal gap and spoke width | As 4k7's pours apply them: the clearance never below the board's; the relief gap the clearance but at least 0.25 mm; spokes the style's, else 0.3–0.4 mm; `connect_pads yes` (solid) where `thermal` is false. KiCad has no edge clearance and no gap round an area per zone: its board rule (`min_copper_edge_clearance`) and the zone's clearance stand for them |
+| `Keepout` | A rule area: a zone with `(keepout …)` for what it forbids | No net; its copper layers listed. `tracks`, `vias` as they are, `pours` as `copperpour`, `parts` as `footprints`; `pads` allowed. A keep-out that follows a part (an antenna's clearance) is a rule area of the board: KiCad's DRC can report that part itself in it, where 4k7 lets it stand |
+| `SilkGraphic` | Filled `gr_poly` on the silkscreen | On `F.SilkS` or `B.SilkS`. Filled: each figure of ink (even depth in `figureDepths`) one filled `gr_poly`, the holes directly in it joined to its outline by a cut, as KiCad keeps a polygon with holes (`SHAPE_POLY_SET::Fracture`). Outlined (and text): each figure a closed, unfilled `gr_poly` of the line's width. Not cut off pads, as the Gerbers are |
+| `BoardRules` (clearance, track, power track, via, edge clearance) and the fab profile's limits | The board's constraints and the net classes in `.kicad_pro`: `Default`, `Power`, and one class per further track width set on a net | The constraints (KiCad's minimums) from the fab profile's limits where one is chosen (clearance, track, via pad and ring, the smaller of via and component drill, hole to hole, hole to copper, silkscreen), else from the board's rules; the copper to the edge the larger of the board's edge clearance and the fab's. `Default` has the signal width, the clearance and the via; `Power` the power width; `Track_<w>mm` a width set on a net (`set_net track_mm`, on this board). A net is in one class, by name (`netclass_patterns`): its impedance rule's, else its width's, else `Power` for a supply or ground. Which nets are power nets and their widths are the design's, not the view's: the caller gives them (`KicadNets`) |
+| `ImpedanceRule` | A net class per rule with its width and, for a pair, its gap | `<id>_<ohms>ohm` (`Z1_90ohm`), with the width (and a pair's gap) the rule gives on its first layer (`BoardView.impedance`); a pair's width and gap also in the board's differential pair sizes |
 | Nets | By name, as KiCad 10 writes them: there is no net table, every pad, segment and via says `(net "GND")` (board version 20251028 stopped writing net codes; the reader makes a net of each name it meets) | Names as in 4k7. A pad on no net has no `net` |
 
 **Pours are KiCad's to fill.** A zone is written with its outline and its settings and without a fill:
@@ -197,10 +198,14 @@ Written into the README of every export:
 
 `packages/fab/src/kicad/`: `sexpr.ts` (writer, and the reader the tests use), `uuid.ts`, `footprint.ts`,
 `board.ts`, `project.ts`, then `symbol.ts` and `schematic.ts`. One entry point,
-`kicadProject(design, boards, view, stamp): FabFile[]`, zipped by the existing `zip.ts`. Until `project.ts`
-is there (step 3) the board's part is `kicadBoardFiles(view, project, stamp): FabFile[]` in `board.ts`
-(`<project>.kicad_pcb`, `fp-lib-table`, `4k7.pretty/*.kicad_mod`), exported from `packages/fab`; the
-UUIDs are derived from `project`. The button is in
+`kicadProject(design, boards, view, stamp): FabFile[]`, zipped by the existing `zip.ts`. Until X2 the
+board's part is `kicadBoardFiles(view, project, stamp, nets): FabFile[]` in `board.ts`
+(`<project>.kicad_pro` from `project.ts`'s `kicadProjectFile`, `<project>.kicad_pcb`, `fp-lib-table`,
+`4k7.pretty/*.kicad_mod`), exported from `packages/fab`; the UUIDs are derived from `project`. `nets`
+(`KicadNets`: the power nets and each net's own width, by id) is what the view does not carry, worked out
+by the caller from the board's focus (`focusBoard`) as the router does (`isPowerNet`, `ownTrackWidth`);
+without it every net is in the Default class. A design of several boards is exported board by board,
+each from its view and its focus, under a project name of its own. The button is in
 `apps/web/src/lib/components/LayoutView.svelte` beside the two downloads there. No op and no agent tool:
 it is a download the user asks for, like the fab files.
 
