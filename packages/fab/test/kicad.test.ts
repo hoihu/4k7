@@ -402,7 +402,7 @@ describe('the files of a small design', () => {
   it('are as in the snapshots', async () => {
     const files = kicadBoardFiles(small(), 'small', { version: '0.6.1' });
     // one footprint per package: R1, R2 (on the bottom, turned) and D1 are all one 0603
-    expect(files.map((f) => f.name)).toEqual(['small.kicad_pcb', 'fp-lib-table', '4k7.pretty/0603.kicad_mod', '4k7.pretty/HDR-1x2.kicad_mod', '4k7.pretty/MH-3.2-PTH.kicad_mod', '4k7.pretty/MH-3.2.kicad_mod']);
+    expect(files.map((f) => f.name)).toEqual(['small.kicad_pro', 'small.kicad_pcb', 'fp-lib-table', '4k7.pretty/0603.kicad_mod', '4k7.pretty/HDR-1x2.kicad_mod', '4k7.pretty/MH-3.2-PTH.kicad_mod', '4k7.pretty/MH-3.2.kicad_mod']);
     for (const f of files) await expect(f.content).toMatchFileSnapshot(`./kicad/__snapshots__/small/${f.name}`);
   });
 
