@@ -38,7 +38,10 @@ stateDiagram-v2
 
 ### Context strategy
 The model never gets the whole design by default. It gets:
-- a **design summary** (sheets, blocks, part counts, open diagnostics, ledger),
+- a **design summary** (sheets, blocks, part counts, open diagnostics, ledger); its diagnostics and their counts are
+  those of `get_diagnostics` (the kernel's `diagnostics()`: the schematic's, the board's copper shorts and the
+  assembly's checks, in the app also the production files' findings), which the kernel port's `snapshot()` gives,
+  not `state()`'s schematic-only list the app's Issues count,
 - the **references** the user made (selection → entity IDs + short descriptions),
 - query tools to pull detail on demand,
 - optionally a **rendered snapshot** of a region for vision-capable models (layout judgement,

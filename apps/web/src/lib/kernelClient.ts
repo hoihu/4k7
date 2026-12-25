@@ -1,4 +1,5 @@
 import type { KernelPort } from '@4k7/agent';
+import { countDiagnostics } from '@4k7/schema';
 import type { KernelMethods } from './kernel.worker.ts';
 
 type Remote = { [K in keyof KernelMethods]: (...args: Parameters<KernelMethods[K]>) => Promise<ReturnType<KernelMethods[K]>> };
@@ -35,9 +36,11 @@ export function createKernel(): Remote & { port: KernelPort } {
   const port: KernelPort = {
     transact: (tx) => remote.transact(tx),
     query: (q) => remote.query(q),
+    // every finding as get_diagnostics has them (the board's copper shorts and the assembly's checks
+    // too), not only the schematic's that state() counts for the Issues list
     snapshot: async () => {
-      const s = await remote.state();
-      return { summary: s.summary, diagnostics: s.diagnostics, counts: s.counts, ledger: s.ledger, spec: s.spec };
+      const [s, diagnostics] = await Promise.all([remote.state(), remote.diagnostics()]);
+      return { summary: s.summary, diagnostics, counts: countDiagnostics(diagnostics), ledger: s.ledger, spec: s.spec };
     },
   };
   return Object.assign(remote, { port });
