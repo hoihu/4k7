@@ -1250,6 +1250,35 @@ one moved (they move with it, by design), and the furthest any of them went.
 - Two-pin parts that share a small net with a part that moved are tried turned by 180° (they may
   face it the other way round now).
 
+On a dense board (103 parts on 65 × 30 mm with four mounting holes) adding or replacing one or two
+parts still moved 30 to all 103 parts already placed, up to 56 mm, on every edit: parts packed
+closer than the spacing (0–0.2 mm between courtyards, no overlap) or inside the edge margin counted
+as "in someone's way already" and were settled again each time; a new part left on a placed one
+pushed that one, and the chain went through the pack; and the mounting-hole pass pushed every pair
+on the board apart once anything overlapped a hole. Now (`placer.ts`, `test/dense-add.test.ts`):
+
+- Only a part that truly overlaps another, is off the board, outside its room, or outside the
+  margin of an outline that changed starts active. A tight pack and an edge that stayed are left
+  as they are. On an outline that stayed, a stored part counts as off the board only when its
+  body leaves the board or its pads come closer to the edge than the edge clearance: a connector
+  or switch flush with the edge has its courtyard 0.05–0.6 mm past it, and is where it belongs
+  (it used to start active, was pushed into the row behind it and took 9–54 parts with it, up to
+  48 mm). The parts only turned round by 180° are not active (their footprint stays put).
+- A new part that still lands on a placed part or a keep-out (hole, cutout, keep-out, rounded
+  corner) after its relaxation goes to the nearest free spot itself, the placed parts held. It
+  does not pull placed parts in to give way afterwards, nor does a placed part it overlaps start
+  active: on a board with no free spot left it stays where it landed (its overlap shows as a
+  check) and nothing else moves.
+- Every nearest-free-spot search from a stored placement has the keep-outs standing in as fixed
+  parts, so no part goes onto a mounting hole.
+- The keep-out pass moves only the active parts and those on a keep-out; on the user's outline
+  what cannot clear goes to the nearest free spot, on a proposed one a part pushed onto another
+  takes it along (as before). A stored part already on a keep-out (a short with a hole) moves off
+  it on the next edit, wherever that edit is: it is an error, not a choice.
+
+What is left: a part added in one edit is not stored, so the next edit places it again with the
+next new parts (it may land elsewhere) until the placement is stored (a `place`, `route`, …).
+
 Six moves of 1.5 mm; other parts disturbed (furthest), before → after:
 
 | | small parts moved | main parts moved |
