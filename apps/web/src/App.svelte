@@ -84,6 +84,11 @@
     if (app.k) void printSchematic(app.k.view, app.k.summary.name);
   }
 
+  async function downloadPdf() {
+    const r = await app.schematicPdf();
+    if (!r.ok) app.flash(r.text);
+  }
+
   onMount(() => {
     void app.init();
     const fromHash = () => {
@@ -268,6 +273,7 @@
               {#each PAPER_IDS as id (id)}<option value={id}>{id}</option>{/each}
             </select>
             <button class="ib" onclick={print} title="Print the schematic (⌘P): one {app.k?.view.paper ?? 'A4'} page per block, or save as PDF">⎙</button>
+            <button class="ib" disabled={app.pdfBusy || !app.k} onclick={downloadPdf} title="Download the schematic as one PDF: every page of every sheet, {app.k?.view.paper ?? 'A4'} landscape, text searchable">{app.pdfBusy ? 'PDF…' : 'PDF ⤓'}</button>
             <button class="ib" disabled={app.docBusy || !app.k?.summary.components.length} onclick={() => app.designDocument()} title="Design document: description of the blocks, layout, assembly drawing, BOM and schematic (print, or save as PDF)">{app.docBusy ? 'Preparing…' : 'Document'}</button>
           </div>
           {#if app.k?.proposal}

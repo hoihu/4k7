@@ -6,6 +6,8 @@
  * - Imported parts and artwork: one JSON file per record in ~/.4k7/library and ~/.4k7/artwork.
  * - The agent's notes on 4k7 itself (app_feedback; docs/design/ai-loop.md §7): one per record in ~/.4k7/feedback.
  * - Datasheets: ~/.4k7/datasheets/<sha256>.pdf with the file's original name (and link) next to it.
+ * - Exports: files the app makes for the user next to the projects (the schematic PDF the agent's
+ *   export_schematic_pdf writes), PUT exports/<name>: a PDF only, never a project file.
  * - Not files: the assembly houses' parts catalogues (/api/sourcing, see sourcing.ts).
  *
  * Every request needs the access key (`authorization: Bearer <key>`). Requests from a page carry
@@ -86,6 +88,14 @@ function recordFileName(id: string): string {
 /** A project id as it may come in a URL: a file name without its extension, nothing that leaves the folder. */
 function validProjectId(id: string): boolean {
   return id.length > 0 && id.length <= 120 && projectFileName(id) === id;
+}
+
+/**
+ * A file the app exports into the projects folder (the schematic PDF): a `.pdf` name of the
+ * characters a project id may have, no path, no `..`, not hidden; so never a project's own file.
+ */
+export function validExportName(name: string): boolean {
+  return name.length > 4 && name.length <= 124 && /\.pdf$/i.test(name) && !name.includes('..') && !name.startsWith('.') && projectFileName(name) === name;
 }
 
 export function storageHandler(opts: StorageOptions): HttpHandler {
@@ -259,6 +269,17 @@ export function storageHandler(opts: StorageOptions): HttpHandler {
           }
         }
         return id !== undefined && !validProjectId(id) ? res.writeHead(400).end('bad project name') : res.writeHead(405).end();
+      }
+
+      // a file the app made for the user (the schematic PDF), written next to the projects; answers its path
+      if (kind === 'exports' && id !== undefined && action === undefined) {
+        if (m !== 'PUT') return res.writeHead(405).end();
+        if (!validExportName(id)) return res.writeHead(400).end('bad file name: a .pdf name without path characters');
+        const body = await readBody(req);
+        if (!body.subarray(0, 5).equals(Buffer.from('%PDF-'))) return res.writeHead(422).end('not a PDF file');
+        const file = join(projectsDir, id);
+        writeAtomic(file, body);
+        return json(201, { path: file });
       }
 
       if (kind === 'records' && (RECORD_STORES as readonly string[]).includes(id ?? '')) {

@@ -1,4 +1,4 @@
-/** The part of opentype.js the script's text() uses (its own .mjs build: the package has no types and no exports map). */
+/** The part of opentype.js 4k7 uses (its own .mjs build: the package has no types and no exports map): the script's text(), and the font a PDF embeds. */
 declare module 'opentype.js/dist/opentype.mjs' {
   interface PathCommand {
     type: string;
@@ -15,7 +15,12 @@ declare module 'opentype.js/dist/opentype.mjs' {
   }
   interface Font {
     unitsPerEm: number;
-    tables: { os2?: { sCapHeight?: number } };
+    ascender: number;
+    descender: number;
+    names: { postScriptName?: Record<string, string> };
+    tables: { os2?: { sCapHeight?: number }; head: { xMin: number; yMin: number; xMax: number; yMax: number }; post?: { italicAngle?: number } };
+    glyphs: { get(index: number): Glyph };
+    charToGlyphIndex(char: string): number;
     stringToGlyphs(text: string): Glyph[];
     getKerningValue(left: Glyph, right: Glyph): number;
   }

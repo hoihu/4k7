@@ -111,12 +111,21 @@ describe('agent loop (offline demo)', () => {
 describe('one agent, two engines', () => {
   it('gives the in-app agent and Claude Code the same design tools and guide', () => {
     const names = (e: 'app' | 'chat' | 'cli') => agentTools(e).map((t) => t.name);
-    const design = ['design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'get_board_image', 'view_gerbers', 'render_enclosure'];
+    const design = ['design_query', 'design_edit', 'calc', 'import_part', 'sourcing', 'pending_import', 'artwork', 'read_datasheet', 'get_schematic_image', 'export_schematic_pdf', 'get_board_image', 'view_gerbers', 'render_enclosure'];
     expect(names('app')).toEqual([...design, 'view_attachment', 'ask_user', 'propose_plan', 'update_plan', 'reach_gate', 'app_feedback']);
     expect(names('chat')).toEqual(['get_context', ...design, 'view_attachment', 'propose', 'reach_gate', 'app_feedback']);
     expect(names('cli')).toEqual(['get_context', ...design, 'propose', 'reach_gate', 'app_feedback', 'propose_plan', 'wait_for_review']);
     expect(SYSTEM_PROMPT).toContain(DESIGN_GUIDE);
     expect(MCP_INSTRUCTIONS).toContain(DESIGN_GUIDE);
+  });
+
+  it('offers the schematic PDF to every engine that has the schematic image, with an input schema', () => {
+    for (const e of ['app', 'chat', 'cli'] as const) {
+      const tool = agentTools(e).find((t) => t.name === 'export_schematic_pdf');
+      expect(tool, e).toBeDefined();
+      expect(tool!.input_schema).toMatchObject({ type: 'object', properties: {} });
+      expect(tool!.description).toMatch(/multi-page vector PDF/);
+    }
   });
 
   it('runs tools through the executor it is given, pictures included', async () => {

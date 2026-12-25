@@ -4,13 +4,23 @@
  * one to draw them, so they go in as images.
  */
 
-/** The file name for the downloaded design document: `<project>-design.html`, safe on every system. */
-export function designDocFileName(name: string): string {
+/** A project's name as the start of a file name, safe on every system. */
+function fileBase(name: string): string {
   const base = name
     .trim()
     .replace(/[^\w.-]+/g, '_')
     .replace(/^[_.]+|[_.]+$/g, '');
-  return `${base || 'untitled'}-design.html`;
+  return base || 'untitled';
+}
+
+/** The file name for the downloaded design document: `<project>-design.html`, safe on every system. */
+export function designDocFileName(name: string): string {
+  return `${fileBase(name)}-design.html`;
+}
+
+/** The file name for the schematic PDF: `<project>-schematic.pdf`, safe on every system (and a name the server's exports take). */
+export function schematicPdfFileName(name: string): string {
+  return `${fileBase(name).replace(/\.{2,}/g, '.').slice(0, 100)}-schematic.pdf`;
 }
 
 /** The document with each `<canvas data-pic="v">` placeholder replaced by an image of picture `v` (a data URL); placeholders without a picture are left out. */

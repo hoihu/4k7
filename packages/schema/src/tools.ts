@@ -272,6 +272,9 @@ export const ImageInput = z.object({
   width: z.number().int().min(400).max(2400).default(1400),
 });
 
+/** export_schematic_pdf takes nothing: it is always the whole schematic, every sheet of every board. */
+export const SchematicPdfInput = z.object({});
+
 export const BoardImageInput = z.object({
   board: z.string().min(1).optional().describe('Which board, by name or id, when the design has several (get_summary boards); the app then shows that board. Absent: the board shown'),
   area: z.boolean().optional().describe('The area the user zoomed into on the board (the <view> block) instead of the whole board'),
@@ -409,6 +412,7 @@ export const TOOL_NAMES = {
   artwork: 'artwork',
   datasheet: 'read_datasheet',
   image: 'get_schematic_image',
+  schematicPdf: 'export_schematic_pdf',
   boardImage: 'get_board_image',
   gerbers: 'view_gerbers',
   renderEnclosure: 'render_enclosure',
@@ -533,6 +537,15 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
       name: TOOL_NAMES.image,
       description: 'PNG rendering of the current schematic (working copy, with pending changes highlighted).',
       input_schema: schemaOf(ImageInput),
+    },
+    {
+      name: TOOL_NAMES.schematicPdf,
+      description:
+        'Write the whole schematic (the working copy as the app shows it) as one multi-page vector PDF: one page per schematic page, ' +
+        "every sheet of every board in sheet order, on the design's paper, drawn as it prints (black on white, frame, title block; text stays searchable). " +
+        "With the local server the file goes into the projects folder as <project>-schematic.pdf; answers its full path, the page count and each page's number and name. " +
+        'Without the server the browser downloads it instead, and the answer says so. For handing the schematic on (a review, a repository, a fab or a customer), not for looking at it: get_schematic_image shows a page.',
+      input_schema: schemaOf(SchematicPdfInput),
     },
     {
       name: TOOL_NAMES.boardImage,
