@@ -4,7 +4,9 @@
 //   - kicad-cli pcb drc --refill-zones: fails on a short or an unconnected item, lists KiCad's other findings
 //     (silkscreen, courtyards: judged differently from 4k7) without failing on them;
 //   - kicad-cli pcb export gerbers and drill, read back by 4k7 (fabread.ts) and held against the design's netlist
-//     (netcheck.ts): the copper KiCad makes from the export joins what the design joins, and no more.
+//     (netcheck.ts): the copper KiCad makes from the export joins what the design joins, and no more;
+//   - kicad-cli sch export netlist on the root schematic: KiCad's nets are the design's, by their pins and by
+//     their names (the names the board has, so Update PCB from Schematic renames nothing).
 // Without kicad-cli on the PATH it says so and passes. Run by hand before a release, like check:codex.
 //   node scripts/check-kicad.mjs [path/to/kicad-cli]      npm run check:kicad
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -28,6 +30,8 @@ if (!process.execArgv.includes('--experimental-transform-types')) {
 console.log(`kicad-cli ${version}`);
 const { boardNetDesign, checkFabSet, copperCheckText, kicadProject, readFabFiles } = await import('@4k7/fab');
 const { buck, twoBoards } = await import('../packages/kernel/test/fixtures.ts');
+const { focusBoard } = await import('@4k7/kernel');
+const { child, children, read } = await import('../packages/fab/src/kicad/sexpr.ts');
 if (!/^(\d+)/.test(version) || +version.match(/^(\d+)/)[1] < 10) console.log(`note: the export is written for KiCad 10; this is ${version}`);
 
 let failures = 0;
@@ -65,20 +69,57 @@ const designs = [
 /** KiCad's DRC findings that mean the copper is wrong: everything else is listed, not failed on. */
 const WRONG = new Set(['shorting_items', 'tracks_crossing', 'unconnected_items']);
 
+/**
+ * KiCad's netlist (kicadsexpr) against the design: each design net among the parts the schematic draws has a
+ * net in KiCad of the same pins and the same name. KiCad's nets of pins on no design net (a pin left
+ * unconnected) are not counted. Returns [ok, detail].
+ */
+function netlistDiff(netlist, design, schematic) {
+  const drawn = new Set(schematic.sheets.flatMap((s) => s.symbols.map((x) => x.componentId)));
+  const want = new Map();
+  for (const c of Object.values(design.components)) {
+    if (!drawn.has(c.id)) continue;
+    for (const [pin, net] of Object.entries(c.pins)) want.set(net, [...(want.get(net) ?? []), `${c.refdes}.${pin}`]);
+  }
+  const wanted = new Map([...want].map(([id, pins]) => [pins.sort().join(' '), design.nets[id]?.name ?? id]));
+  const got = new Map();
+  for (const n of children(child(netlist, 'nets') ?? [], 'net')) {
+    const pins = children(n, 'node').map((x) => `${child(x, 'ref')[1]}.${child(x, 'pin')[1]}`).sort().join(' ');
+    got.set(pins, child(n, 'name')[1]);
+  }
+  const bad = [];
+  for (const [pins, name] of wanted) {
+    if (!got.has(pins)) bad.push(`${name}: no net of pins ${pins}`);
+    else if (got.get(pins) !== name) bad.push(`${name}: named ${got.get(pins)} by KiCad`);
+  }
+  const onNets = new Set([...wanted.keys()].flatMap((p) => p.split(' ')));
+  for (const [pins, name] of got) if (!wanted.has(pins) && pins.split(' ').some((p) => onNets.has(p))) bad.push(`${name}: pins ${pins} joined otherwise than in the design`);
+  return [bad.length === 0, bad.slice(0, 5).join(' | ')];
+}
+
 const dir = mkdtempSync(join(tmpdir(), '4k7-kicad-'));
 try {
   for (const [design, k] of designs) {
     const list = k.exportBoards();
-    const boards = list.map((x) => ({ name: x.name, view: k.board({}, x.id), nets: x.nets }));
+    const boards = list.map((x) => ({ name: x.name, view: k.board({}, x.id), nets: x.nets, schematic: x.schematic }));
     for (const f of kicadProject(k.draftDesign(), boards, { version: 'check-kicad' }, design)) {
       mkdirSync(dirname(join(dir, f.name)), { recursive: true });
       writeFileSync(join(dir, f.name), f.content);
     }
-    for (const b of boards) {
+    for (const [i, b] of boards.entries()) {
       const project = list.length > 1 ? `${design}-${b.name.replace(/[^\w.-]+/g, '_')}` : design;
       const folder = join(dir, `${project}-kicad`);
       const pcb = join(folder, `${project}.kicad_pcb`);
       const what = `${design}${list.length > 1 ? ` / ${b.name}` : ''}`;
+      // KiCad's netlist of the schematic against the design's (this board's focus): the pins of each net, and its name
+      const netfile = join(folder, `${project}.net`);
+      try {
+        execFileSync(bin, ['sch', 'export', 'netlist', '--format', 'kicadsexpr', '-o', netfile, join(folder, `${project}.kicad_sch`)], { stdio: 'pipe' });
+        check(`${what}: KiCad's netlist of the schematic is the design's`, ...netlistDiff(read(readFileSync(netfile, 'utf8')), focusBoard(k.draftDesign(), list[i].id), b.schematic));
+      } catch (e) {
+        check(`${what}: KiCad reads the schematic and writes its netlist`, false, String(e.stderr ?? e.message).trim().split('\n')[0]);
+      }
+
       if (b.view.unrouted.length) console.log(`note: ${what} leaves ${b.view.unrouted.length} connections unrouted; KiCad reports them as unconnected`);
 
       // KiCad's DRC with the zones filled, the board saved filled for the Gerbers

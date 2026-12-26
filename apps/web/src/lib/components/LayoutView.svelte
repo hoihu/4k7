@@ -310,7 +310,7 @@
 
   /**
    * The design as a KiCad 10 project (.zip), one way: the board with its footprint library and rules,
-   * and a README of what does not carry over; several boards a project folder each. See docs/design/kicad-export.md.
+   * the schematic with its symbol library, linked to the board, and a README of what does not carry over; several boards a project folder each. See docs/design/kicad-export.md.
    */
   async function exportKicad() {
     if (!b) return;
@@ -598,7 +598,7 @@
             <!-- (the panel view has its own Panel files button) -->
             {#if b.panel && mode !== 'panel'}<button class="btn" title="The {b.panel.settings.cols} × {b.panel.settings.rows} panel ({b.panel.w} × {b.panel.h} mm): Gerber, drill with the mouse bites and tooling holes, the netlist (IPC-D-356A), BOM and pick-and-place of every copy, as a .zip{errors ? `. The board has ${errors} error${errors > 1 ? 's' : ''}` : ''}" onclick={() => exportFab(true)}>Panel files ⤓</button>{/if}
             <button class="btn" title="The board and its parts in 3D as a STEP file (.step), for a mechanical CAD program: the outline with its holes and cutouts, and every part body, named by designator" onclick={exportStep}>STEP ⤓</button>
-            <button class="btn" title="The board as a KiCad 10 project (.zip): the board with its footprints, design rules and net classes, and a README of what does not carry over (KiCad fills the pours; 4k7's checks, the enclosure and 3D models stay here). One way: changes in KiCad do not come back. Several boards: a project folder each" onclick={exportKicad}>KiCad project (.zip) ⤓</button>
+            <button class="btn" title="The design as a KiCad 10 project (.zip): the board with its footprints, design rules and net classes, the schematic with its symbols, linked to the board, and a README of what does not carry over (KiCad fills the pours; 4k7's checks, the enclosure and 3D models stay here). One way: changes in KiCad do not come back. Several boards: a project folder each" onclick={exportKicad}>KiCad project (.zip) ⤓</button>
           </div>
         {/if}
         <div class="row2 doc">

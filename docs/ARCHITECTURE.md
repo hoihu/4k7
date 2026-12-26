@@ -15,7 +15,7 @@
 
 **Non-goals (for now)**
 
-- A round trip through KiCad, Altium or Eagle. We use our own native format. The board is exported as a KiCad 10 project ([kicad-export](design/kicad-export.md)), one way: what is changed in KiCad does not come back. Reading KiCad projects is a package of its own (X5 in [ROADMAP](ROADMAP.md)); Altium and Eagle come through KiCad's importers.
+- A round trip through KiCad, Altium or Eagle. We use our own native format. The board and its schematic are exported as a KiCad 10 project ([kicad-export](design/kicad-export.md)), one way: what is changed in KiCad does not come back. Reading KiCad projects is a package of its own (X5 in [ROADMAP](ROADMAP.md)); Altium and Eagle come through KiCad's importers.
 - A hosted AI service. We never proxy or pay for model calls. The user's key talks to the user's provider.
 - Manual drawing tools. Direct manipulation exists only as a way to **give hints** (see §3.4).
 

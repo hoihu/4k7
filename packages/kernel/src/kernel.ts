@@ -294,13 +294,14 @@ export class Kernel {
 
   /**
    * Every board of the working copy for the KiCad export, first board first: its name, the board as
-   * routed where computing it routes nothing (else placed, without copper), and its nets' power and
-   * own widths (exportNets). See docs/design/kicad-export.md §7.
+   * routed where computing it routes nothing (else placed, without copper), its nets' power and own
+   * widths (exportNets), and its schematic as drawn from its focus (with one board, the schematic
+   * shown). See docs/design/kicad-export.md §7.
    */
-  exportBoards(): { id: string; name: string; board: BoardView; nets: { power: string[]; widths: Record<string, number> } }[] {
+  exportBoards(): { id: string; name: string; board: BoardView; nets: { power: string[]; widths: Record<string, number> }; schematic: SchematicView }[] {
     return boardList(this.draft).map(({ id, name }) => {
       const f = this.focus(this.draft, id);
-      return { id, name, board: this.routedNow(this.draft, id) ?? placedOf(f), nets: exportNets(f) };
+      return { id, name, board: this.routedNow(this.draft, id) ?? placedOf(f), nets: exportNets(f), schematic: this.analyse(f).view };
     });
   }
 
