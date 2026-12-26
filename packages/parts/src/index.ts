@@ -13,3 +13,5 @@ export * from './eurocircuits.ts';
 export * from './pcbway.ts';
 export * from './land.ts';
 export * from './thermal.ts';
+export * from './kicad-sexpr.ts';
+export * from './kicad-mod.ts';
