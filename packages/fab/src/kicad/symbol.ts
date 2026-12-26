@@ -27,8 +27,8 @@
  * The text angle of a library `text` is in tenths of a degree (saveText; the parser reads
  * TENTHS_OF_A_DEGREE_T), a pin's and a property's in degrees.
  */
-import type { Design, PartCard, PinType, PinView, Point, Prim, SchematicView, SymbolView } from '@4k7/schema';
-import { getBuiltinPart, PIN_LEN } from '@4k7/parts';
+import type { Design, LabelView, PartCard, PinType, PinView, Point, Prim, SchematicView, SymbolView } from '@4k7/schema';
+import { getBuiltinPart, PIN_LEN, RAIL_STEM } from '@4k7/parts';
 import type { FabStamp } from '../gerber.ts';
 import { footprintName } from './footprint.ts';
 import { type SList, type SNode, sym, write, yn } from './sexpr.ts';
@@ -42,9 +42,9 @@ const GRID = 100;
 /** Line width of the symbol graphics (mm), as KiCad's libraries draw bodies. */
 const STROKE = 0.254;
 /** KiCad's text size from the app's font size (px = mils): KiCad's size is about the capital height, 5/7 of the em. */
-const textMm = (fontPx: number) => Math.round((fontPx * 5) / 7) * MM;
-/** The app's font sizes (SchematicCanvas.svelte): pin name, pin number, a mark on the symbol, the refdes, the value. */
-const FONT = { name: 70, number: 52, mark: 64, ref: 88, value: 80 };
+export const textMm = (fontPx: number) => Math.round((fontPx * 5) / 7) * MM;
+/** The app's font sizes (SchematicCanvas.svelte): pin name, pin number, a mark on the symbol, the refdes, the value, a supply's name. */
+export const FONT = { name: 70, number: 52, mark: 64, ref: 88, value: 80, rail: 78 };
 /** Where KiCad writes a pin's name from the end of the pin inside the body (mm): 30 mil, as the app draws it. */
 const NAME_OFFSET = 0.762;
 
@@ -96,7 +96,12 @@ export interface KicadSymbolLib {
   symbols: KicadLibSymbol[];
   /** Each symbol of the view, by `placementKey`. */
   placements: Map<string, KicadSymbolPlacement>;
+  /** The power symbol of each supply symbol of the view (a ground or rail label), by `supplyKey`: its library symbol's name. */
+  supplies: Map<string, string>;
 }
+
+/** The key of a supply symbol of the view in `supplies`: its kind, the way it points and its net's name. */
+export const supplyKey = (l: Pick<LabelView, 'kind' | 'dir' | 'text'>) => `${l.kind}/${l.dir === 'up' ? 'up' : 'down'}/${l.text}`;
 
 /** The key of a symbol of the view in `placements`: its component and unit letter. */
 export const placementKey = (s: Pick<SymbolView, 'componentId' | 'unit'>) => `${s.componentId}/${s.unit ?? ''}`;
@@ -365,7 +370,7 @@ const mm = (v: number) => r6(v * MM);
 /** A view point (relative mils, y down) in the library (mm, y up). */
 const xy = (p: Pt): [number, number] => [mm(p.x), mm(-p.y)];
 
-function effects(size: number, h: 'left' | 'right' | 'center', v: 'bottom' | 'center', hide = false): SList {
+export function effects(size: number, h: 'left' | 'right' | 'center', v: 'bottom' | 'center', hide = false): SList {
   const out: SList = ['effects', ['font', ['size', size, size]]];
   const just: SNode[] = ['justify'];
   if (h !== 'center') just.push(sym(h));
@@ -494,6 +499,70 @@ function symbolNode(e: Entry): SList {
   return out;
 }
 
+/* ---- power symbols ---- */
+
+/**
+ * A supply symbol of the view as a KiCad power symbol: global (`power global`), one hidden pin of type
+ * power_in at its origin named after the net, its value the net's name (KiCad names the net after the
+ * value since version 7, and after the hidden pin before), drawn as the app draws it (SchematicCanvas:
+ * a rail's stem and arrow with its name beyond, a ground's stem and three bars). Its connection point is
+ * where the stem starts; the stub and the extra rise the app draws before it are wires of the schematic.
+ */
+function powerNode(name: string, net: string, kind: 'ground' | 'rail', up: boolean): SList {
+  const s = up ? -1 : 1;
+  const line = (x1: number, y1: number, x2: number, y2: number): Graphic => ({ t: 'poly', pts: [{ x: x1, y: y1 }, { x: x2, y: y2 }], fill: 'none' });
+  const graphics: Graphic[] =
+    kind === 'ground'
+      ? [line(0, 0, 0, s * 80), line(-70, s * 80, 70, s * 80), line(-45, s * 115, 45, s * 115), line(-20, s * 150, 20, s * 150)]
+      : [
+          line(0, 0, 0, s * RAIL_STEM),
+          { t: 'poly', pts: [{ x: 0, y: s * (RAIL_STEM + 70) }, { x: -45, y: s * RAIL_STEM }, { x: 45, y: s * RAIL_STEM }, { x: 0, y: s * (RAIL_STEM + 70) }], fill: 'outline' },
+        ];
+  const valueAt = kind === 'ground' ? { x: 0, y: s * 250 } : { x: 0, y: up ? -RAIL_STEM - 100 : RAIL_STEM + 160 };
+  const size = textMm(FONT.rail);
+  const font = (v: number): SList => ['effects', ['font', ['size', v, v]]];
+  return [
+    'symbol',
+    name,
+    ['power', sym('global')],
+    ['pin_numbers', ['hide', yn(true)]],
+    ['pin_names', ['offset', 0], ['hide', yn(true)]],
+    ['exclude_from_sim', yn(false)],
+    ['in_bom', yn(true)],
+    ['on_board', yn(true)],
+    ['in_pos_files', yn(true)],
+    ['duplicate_pin_numbers_are_jumpers', yn(false)],
+    property('Reference', '#PWR', [0, 0], effects(1.27, 'center', 'center'), true),
+    property('Value', net, xy(valueAt), effects(size, 'center', 'bottom'), kind === 'ground'),
+    property('Footprint', '', [0, 0], effects(1.27, 'center', 'center'), true),
+    property('Datasheet', '', [0, 0], effects(1.27, 'center', 'center'), true),
+    property('Description', `Power symbol: the net ${net}`, [0, 0], effects(1.27, 'center', 'center'), true),
+    ['symbol', `${name}_0_1`, ...graphics.map(graphicNode)],
+    ['symbol', `${name}_1_1`, ['pin', sym('power_in'), sym('line'), ['at', 0, 0, up ? 90 : 270], ['length', 0], ['hide', yn(true)], ['name', net, font(1.27)], ['number', '1', font(1.27)]]],
+    ['embedded_fonts', yn(false)],
+  ];
+}
+
+/** Each supply symbol of the view (ground, rail), one power symbol per net and way it points: `PWR_<net>`, `_up` or `_down` where it points the other way than usual. */
+function powerSymbols(view: SchematicView, names: Set<string>): { symbols: KicadLibSymbol[]; supplies: Map<string, string> } {
+  const supplies = new Map<string, string>();
+  const symbols: KicadLibSymbol[] = [];
+  for (const sheet of view.sheets) {
+    for (const l of sheet.labels) {
+      if (l.kind === 'net' || supplies.has(supplyKey(l))) continue;
+      const up = l.dir === 'up';
+      const usual = l.kind === 'ground' ? !up : up;
+      const base = symbolName(`PWR_${l.text}${usual ? '' : up ? '_up' : '_down'}`);
+      let name = base;
+      for (let i = 2; names.has(name); i++) name = `${base}_${i}`;
+      names.add(name);
+      supplies.set(supplyKey(l), name);
+      symbols.push({ name, card: `power:${l.text}`, units: 1, node: powerNode(name, l.text, l.kind, up) });
+    }
+  }
+  return { symbols, supplies };
+}
+
 /**
  * The symbol library of a schematic as drawn (`view`, what the app shows: `kernel.state().view`; for a
  * design of several boards, the view of one board's focus), with where each of the view's symbols goes.
@@ -542,9 +611,8 @@ export function kicadSymbolLib(design: Pick<Design, 'components' | 'parts'>, vie
     }
     for (const s of syms) placements.set(placementKey(s), { componentId, refdes: s.refdes, ...(s.unit ? { unitLetter: s.unit } : {}), lib: e.name, unit: unitNo.get(s)!, at: anchorOf(s) });
   }
-  const symbols = [...entries.values()]
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((e): KicadLibSymbol => ({ name: e.name, card: e.cardId, units: e.units.length, node: symbolNode(e) }));
+  const power = powerSymbols(view, names);
+  const symbols = [...[...entries.values()].map((e): KicadLibSymbol => ({ name: e.name, card: e.cardId, units: e.units.length, node: symbolNode(e) })), ...power.symbols].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const root: SList = ['kicad_symbol_lib', ['version', KICAD_SYMBOL_LIB_VERSION], ['generator', '4k7'], ['generator_version', stamp?.version ?? 'unknown'], ...symbols.map((s) => s.node)];
-  return { text: write(root), symbols, placements };
+  return { text: write(root), symbols, placements, supplies: power.supplies };
 }
