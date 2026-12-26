@@ -7,7 +7,8 @@
 > `kicad-cli` checks as `npm run check:kicad`). Not yet opened in KiCad: the checks skip where `kicad-cli`
 > is not installed and have not been run with it (§9). Decision D2 is taken: export to KiCad is wanted;
 > [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). X2: step 5 is built
-> (the symbol library, `packages/fab/src/kicad/symbol.ts`, not yet in the zip); steps 6 and 7 are not.
+> (the symbol library, `packages/fab/src/kicad/symbol.ts`, not yet in the zip); step 6 is built (the
+> schematic files, `schematic.ts`, with the netlist read back in the tests; not yet in the zip); step 7 is not.
 
 ## 1. What it is, and what it is not
 
@@ -121,10 +122,26 @@ is the one on screen, drawn by the layout or arranged by the agent.
 - **Units.** The view is in mils on a 100 mil grid; KiCad's file is in mm (× 0.0254), and 100 mil is on
   KiCad's 50 mil grid, so every pin and wire end stays on grid.
 - **Pages.** A 4k7 sheet flows onto pages; a KiCad sheet is one page. Each page becomes a `.kicad_sch` file,
-  and the root sheet holds a sheet symbol for each, in order, and nothing else. Paper as `PAPERS`.
+  `<project>-<n>.kicad_sch` with n its number in 4k7, and the root sheet holds a sheet symbol for each, in
+  order, and nothing else, also where there is only one page. The root is page 0, so each page keeps its
+  4k7 number in KiCad. The sheet's name is the page's (made unique, `/` replaced). Paper as `PAPERS`; a page
+  larger than the paper (`oversized`) is KiCad's `User` paper of the page's size. A page's items are in the
+  page's own frame (its top-left corner at 0, 0); each item is on the page that holds it (a symbol by the
+  middle of its box, a wire by its first point), as the kernel assigns them.
+- **Connections.** KiCad joins wires, pins and labels where their ends meet, not where an end touches the
+  middle of a wire. So a wire is cut where a point of its own net lies on it (another wire's end, a pin, a
+  label, a supply symbol) and at every junction; a wire passing over a point of another net stays whole,
+  as 4k7 has it.
 - **Nets across pages.** A net in 4k7 is one net by name wherever it appears. In KiCad a local label joins
   only within its sheet. So every net label is written as a **global label** (its shape from the label's
-  `flow`: input, output, bidirectional), and supply symbols as **power symbols**, which are global too.
+  `flow`: input, output, bidirectional; passive where it has none), and supply symbols as **power symbols**,
+  which are global too. A label's angle is the way it points (right 0, up 90, left 180, down 270; one on a
+  wire as to the right). Each power symbol is `(power global)`, one per net and way it points (`PWR_<net>`,
+  `PWR_<net>_up` or `_down` where it points the other way than usual), in the library with the parts:
+  one hidden `power_in` pin named after the net at its origin, its `Value` the net's name (KiCad 10 names the
+  net after the value, older versions after the pin), drawn as the app draws it (a rail's stem, arrow and
+  name; a ground's stem and bars, its name hidden). The stub and extra stem the app draws before a supply
+  symbol (`stub`, `rise`) are wires. Power symbols are numbered `#PWR0001` on across the pages.
 - **Symbols.** KiCad places a library symbol turned by quarter turns and mirrored; 4k7 draws symbols with
   their graphics already turned (by 45° steps for some) and their pins already placed. So the library gets
   one symbol per distinct drawing: per part card and per way it is drawn (`SymbolSpec`, the unit), with the
@@ -166,8 +183,18 @@ is the one on screen, drawn by the layout or arranged by the agent.
   a pin name of 70 is KiCad's 1.27 mm).
 - **Wires, junctions, no-connects.** `WireView.pts` as `wire` pieces, `junctions` as `junction`,
   `noConnects` as `no_connect`.
-- **Blocks.** A block's frame (`BlockView`) is a rectangle with its title as text. The description's text
-  stays in the design document.
+- **Placed symbols.** Each symbol of the view at its anchor, unturned and unmirrored, with its unit, a UUID
+  derived from its component and unit letter, `Reference` and `Value` where the view has them, `Footprint`
+  (`4k7:<package>`; step 7 gives the board's name where it differs), `Datasheet`, `Description` and, hidden,
+  `Manufacturer`, `MPN`, `LCSC`, `Eurocircuits` as the board's footprint has them; a part not fitted is
+  `dnp` and out of the BOM and the position files, as on the board. Its instance names the project, the path
+  `/<root>/<page's sheet symbol>`, the reference and the unit. Each page embeds the library symbols it uses
+  as `4k7:<name>`. Items are in KiCad's order (by kind, then by UUID), so a file KiCad saves again differs
+  little. `kicadSchematic(design, view, lib, project, options)` in `schematic.ts` returns the files and, per
+  symbol of the view (`placementKey`), its page, sheet and symbol UUIDs and the `path` a footprint carries
+  (`/<sheet>/<symbol>`; per component its first unit's), for step 7.
+- **Blocks.** A block's frame (`BlockView`) is a dashed rectangle with its title as text, upper case as the
+  app draws it. The description's text stays in the design document.
 - **The link to the board.** Each placed symbol has its derived UUID, a `Footprint` of `4k7:<pkg>`, and the
   fields the footprint carries (value, MPN, LCSC). Each footprint on the board has the `path` of its symbol
   (the page's and the symbol's UUID). KiCad matches the two by that path, so "Update PCB from schematic"
@@ -284,4 +311,8 @@ X2:
 - The symbol library has not been opened in KiCad either (step 5). A diode of a bridge drawn at 45° has
   its pins off the 100 mil grid in the view itself, so off KiCad's grid too; wires still meet them, but
   KiCad's ERC may say so. Putting such a drawing on the grid would be the layout's change, not the export's.
+- The schematic files (step 6) have not been opened in KiCad either: their tokens come from KiCad 10.0's
+  writer (`sch_io_kicad_sexpr.cpp`, schematic version 20260306) and its demo `complex_hierarchy`, read back
+  only by 4k7's reader. Whether KiCad's ERC is content with the global labels' shapes (a label at a passive
+  pin written as `input` where the app shows it so) is to be seen.
 - Whether the footprint library should also be offered alone, for users who only want 4k7's footprints.
