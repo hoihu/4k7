@@ -6,9 +6,10 @@
 > its README and a project per board, `packages/fab/src/kicad/`; the button in the layout view; the
 > `kicad-cli` checks as `npm run check:kicad`). Not yet opened in KiCad: the checks skip where `kicad-cli`
 > is not installed and have not been run with it (§9). Decision D2 is taken: export to KiCad is wanted;
-> [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). X2: step 5 is built
-> (the symbol library, `packages/fab/src/kicad/symbol.ts`, not yet in the zip); step 6 is built (the
-> schematic files, `schematic.ts`, with the netlist read back in the tests; not yet in the zip); step 7 is not.
+> [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). Built: X2, steps 5 to 7
+> (the symbol library, `symbol.ts`; the schematic files, `schematic.ts`; both in the zip with
+> `sym-lib-table`, each footprint linked to its symbol, every net under its 4k7 name, the `kicad-cli`
+> netlist check). X1 and X2 are both still waiting to be opened in KiCad 10 (§9).
 
 ## 1. What it is, and what it is not
 
@@ -185,7 +186,7 @@ is the one on screen, drawn by the layout or arranged by the agent.
   `noConnects` as `no_connect`.
 - **Placed symbols.** Each symbol of the view at its anchor, unturned and unmirrored, with its unit, a UUID
   derived from its component and unit letter, `Reference` and `Value` where the view has them, `Footprint`
-  (`4k7:<package>`; step 7 gives the board's name where it differs), `Datasheet`, `Description` and, hidden,
+  (the board's footprint, `4k7:<name>`: the board names a second drawing of a package `<pkg>_2`), `Datasheet`, `Description` and, hidden,
   `Manufacturer`, `MPN`, `LCSC`, `Eurocircuits` as the board's footprint has them; a part not fitted is
   `dnp` and out of the BOM and the position files, as on the board. Its instance names the project, the path
   `/<root>/<page's sheet symbol>`, the reference and the unit. Each page embeds the library symbols it uses
@@ -195,15 +196,24 @@ is the one on screen, drawn by the layout or arranged by the agent.
   (`/<sheet>/<symbol>`; per component its first unit's), for step 7.
 - **Blocks.** A block's frame (`BlockView`) is a dashed rectangle with its title as text, upper case as the
   app draws it. The description's text stays in the design document.
-- **The link to the board.** Each placed symbol has its derived UUID, a `Footprint` of `4k7:<pkg>`, and the
-  fields the footprint carries (value, MPN, LCSC). Each footprint on the board has the `path` of its symbol
-  (the page's and the symbol's UUID). KiCad matches the two by that path, so "Update PCB from schematic"
-  finds every footprint instead of adding a second set.
+- **The link to the board.** Each placed symbol has its derived UUID, a `Footprint` of the board's
+  `4k7:<name>` (`kicadFootprintNames` in `board.ts`), and the fields the footprint carries (value, MPN,
+  LCSC). Each footprint on the board has the `path` of its symbol (the page's and the symbol's UUID; a part
+  of several units its first unit's), and after it `sheetname` (`/<page's sheet>/`, KiCad's human-readable
+  sheet path) and `sheetfile` (the page's file), where KiCad 10's writer puts them: after the properties,
+  before `attr`. KiCad matches the two by that path, so "Update PCB from schematic" finds every footprint
+  instead of adding a second set. A part the board cannot place (no package) has a symbol and no footprint;
+  a mounting hole a footprint and no symbol, and no path.
 
-**Net names.** A net the user or the agent named has a label and keeps its name. A net with a name the
-kernel made up (`N$12`, `isAutoNet`) that is drawn as wires only has no label, and KiCad names it after one
-of its pins. The board file is therefore written with KiCad's name for such nets, worked out the same way
-from the exported schematic, once X2 is in; until then (X1 alone) with 4k7's.
+**Net names.** A net with a net label or a supply symbol keeps its name: it is the label's. A net the view
+names nowhere (drawn as wires only, within a block; a name the kernel made up, `N$12`, or one the user gave)
+would be named by KiCad after one of its pins (`Net-(R1-Pad1)`), by rules of its own (which pin drives the
+name, how a pin is written) that cannot be reproduced with certainty without KiCad at hand. So such a net
+gets a small global label (`passive`, text 50 mil) of its 4k7 name at the first of its pins (pages in
+order, symbols as the view lists them), pointing the way the pin points. Every net then has its 4k7 name in
+the schematic, the same as on the board, which is written with 4k7's names; "Update PCB from schematic"
+renames nothing. A pin on a net of its own (one pin) gets one too, as the board names its pad's net. The
+README says so.
 
 ## 5. Tests
 
@@ -218,6 +228,10 @@ In `npm test`, with nothing installed:
 - **Snapshots** of a small design's files, so a change of output is seen in review.
 - **X2: the netlist.** The exported schematic is read back and its nets rebuilt from wires, pins and global
   labels alone; the sets of pins per net equal the design's.
+- **X2: the link.** In the zip of the golden designs and of each board of the design of two: every footprint
+  carries the path, sheet name and file of its symbol, every symbol names the board's footprint, and the
+  nets read back from the schematic are the board's by name and by pins (each with one name, unlabelled
+  ones included).
 
 Where `kicad-cli` (KiCad 10) is on the path, and skipped with a note where it is not:
 
@@ -227,7 +241,9 @@ Where `kicad-cli` (KiCad 10) is on the path, and skipped with a note where it is
 - `kicad-cli pcb export gerbers` on the exported board, and those Gerbers through 4k7's own read-back
   (`packages/fab/src/fabread.ts`, `netcheck.ts`) against the design's netlist: the copper KiCad makes from the
   export joins what the design joins.
-- X2: `kicad-cli sch export netlist`, and its nets against the design's by their pins.
+- X2: `kicad-cli sch export netlist --format kicadsexpr` on each board's root sheet, and its nets against
+  the design's (that board's focus) by their pins and their names. A KiCad net of pins on no design net (a
+  pin left open) is not counted.
 
 These are `scripts/check-kicad.mjs` (`npm run check:kicad [path/to/kicad-cli]`), on the buck on two and on
 four layers and on the design of two boards joined by a cable, each routed. The DRC is run with
@@ -257,17 +273,23 @@ Written into the README of every export:
 `board.ts`, `project.ts`, `project-zip.ts`, then `symbol.ts` and `schematic.ts`. One entry point,
 `kicadProject(design, boards, stamp, name): FabFile[]` in `project-zip.ts`, exported from `packages/fab`
 and zipped by the existing `zip.ts`: `boards` is each board in the design's order (`KicadProjectBoard`:
-its name, its `BoardView`, its `KicadNets`); `design` gives the mates for the README. With one board the
+its name, its `BoardView`, its `KicadNets`, its `SchematicView`); `design` gives the parts and nets for
+the schematic and the mates for the README. A board without a schematic is exported as the board only.
+Per folder the footprints' names come first (`kicadFootprintNames`), then the symbol library and the
+schematic with them (`kicadSchematic`'s `footprint` option), then the board with each part's symbol link
+from the schematic's `paths` (`kicadBoardFiles`' `links`). With one board the
 folder is `<name>-kicad/` and the project `<name>`; with several, `<name>-<board>-kicad/` and
 `<name>-<board>`, the UUIDs derived from that project name. Each folder holds what `kicadBoardFiles(view,
-project, stamp, nets)` in `board.ts` writes (`<project>.kicad_pro` from `project.ts`'s `kicadProjectFile`,
-`<project>.kicad_pcb`, `fp-lib-table`, `4k7.pretty/*.kicad_mod`) and its `README.txt` (§6; a board not
+project, stamp, nets, links)` in `board.ts` writes (`<project>.kicad_pro` from `project.ts`'s `kicadProjectFile`,
+`<project>.kicad_pcb`, `fp-lib-table`, `4k7.pretty/*.kicad_mod`), `sym-lib-table` (`symLibTable`, as
+`fp-lib-table`), `4k7.kicad_sym`, the schematic's files, and its `README.txt` (§6; a board not
 routed, or with connections left open, says so; with several boards, the other folders and each mate as
 "J2 on Main - J3 on LED board: cable, 120 mm"). `nets` (`KicadNets`: the power nets and each net's own
 width, by id) is what the view does not carry, worked out from the board's focus (`focusBoard`) as the
 router does (`isPowerNet`, `ownTrackWidth`) by `exportNets` in `packages/kernel/src/boards.ts`; without it
 every net is in the Default class. `Kernel.exportBoards()` gives every board with its view (routed where
-that routes nothing, else placed) and its nets; the app puts the board shown, as it is laid now, in its
+that routes nothing, else placed), its nets and its schematic (the view of its focus: with one board the
+schematic shown, with several each board's parts drawn as a design of their own); the app puts the board shown, as it is laid now, in its
 place. The button, "KiCad project (.zip)", is in `apps/web/src/lib/components/LayoutView.svelte` beside
 the two downloads there. No op and no agent tool: it is a download the user asks for, like the fab files.
 
@@ -305,8 +327,11 @@ X2:
   the orientation KiCad gives the same part (§3, from `FOOTPRINT::Flip`) is 180° − rot. The two agree at
   0° and 180° and differ by 180° at 90° and 270°. Which convention the house reads is the pick-and-place's
   question ([assembly](assembly.md)); a KiCad position file of the export would show KiCad's.
-- Whether KiCad's name for an unlabelled net can be reproduced exactly in every case; if not, such nets get
-  a small global label in the export and the README says so.
+- KiCad's name for an unlabelled net was not reproduced: such nets get a small global label (§4, "Net
+  names"), which KiCad's ERC may report as a global label used once (a net of one pin). Reproducing
+  KiCad's names instead, and dropping those labels, could follow once KiCad is at hand to compare.
+- The footprint's `sheetname` is written as KiCad's human-readable sheet path (`/<sheet>/`), from its
+  writer's source, not from a board KiCad saved; KiCad matches symbols by `path` alone.
 - Text sizes: the app's pin names and numbers against KiCad's defaults, for symbols with many pins.
 - The symbol library has not been opened in KiCad either (step 5). A diode of a bridge drawn at 45° has
   its pins off the 100 mil grid in the view itself, so off KiCad's grid too; wires still meet them, but

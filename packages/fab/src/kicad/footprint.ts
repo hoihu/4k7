@@ -309,8 +309,12 @@ function textNode(t: FpText, side: 'top' | 'bottom', uuid: string): SList {
 
 const attrNode = (attrs: string[]): SList[] => (attrs.length ? [['attr', ...attrs.map(sym)]] : []);
 
-/** The footprint inline in the board file: placed, with its nets, its own graphics and texts. `uuid` gives the uuid of an id within it. */
-export function boardFootprint(fp: PartFootprint, part: BoardPart, libId: string, at: { x: number; y: number }, uuid: (id: string) => string): SList {
+/**
+ * The footprint inline in the board file: placed, with its nets, its own graphics and texts. `uuid` gives
+ * the uuid of an id within it; `link` its schematic symbol (KiCad 10's writer: `path`, `sheetname`,
+ * `sheetfile` after the properties).
+ */
+export function boardFootprint(fp: PartFootprint, part: BoardPart, libId: string, at: { x: number; y: number }, uuid: (id: string) => string, link?: { path: string; sheetname: string; sheetfile: string }): SList {
   const { side, angle } = fp.frame;
   return [
     'footprint',
@@ -321,6 +325,7 @@ export function boardFootprint(fp: PartFootprint, part: BoardPart, libId: string
     angle ? ['at', at.x, at.y, angle] : ['at', at.x, at.y],
     ['descr', `${part.pkg} (4k7)`],
     ...fp.texts.filter((t) => t.property !== null).map((t) => textNode(t, side, uuid(t.id))),
+    ...(link ? [['path', link.path] as SList, ['sheetname', link.sheetname] as SList, ['sheetfile', link.sheetfile] as SList] : []),
     ...attrNode(fp.attrs),
     ['duplicate_pad_numbers_are_jumpers', yn(false)],
     ...fp.shapes.map((s) => shapeNode(s, side, uuid(s.id))),

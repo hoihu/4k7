@@ -29,7 +29,7 @@ import {
 } from '@4k7/agent';
 import type { KernelState } from '@4k7/kernel';
 import { tick } from 'svelte';
-import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, TOOL_NAMES, FEEDBACK_FROM_IMPORT, sameFeedback, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, SchematicPdfInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
+import { type BoardPlace, FIRST_BOARD, countDiagnostics, type DiagnosticCounts, RenderEnclosureInput, enclosureAnswer, type EnclosurePart, enclosureKey, scriptInlays, type EnclosureSettings, ArtworkInput, AttachmentInput, TOOL_NAMES, FEEDBACK_FROM_IMPORT, sameFeedback, HARNESSES, SERVER_ACCESS_KEY, DatasheetInput, BoardImageInput, SchematicPdfInput, GerberViewInput, mustFix, specRefusal, ImportPartInput, PendingImportInput, emptyDesign, ImageInput, ProposeInput, ProposePlanInput, WaitForReviewInput, QueryOp, boardSummary, diagnosticsAnswer, CONVERSATION_FORMAT, type Diagnostic, type BoardView, type SchematicView, type ToolContent, type Design, type ChatFile, type ChatItem, type Conversation, type ConversationSession, type FocusHint, type ProjectFile, type PaperId, type PartCard, type Rect, type RouteHelperResult, type ScopeInfo, type Scorecard, type TrackedPlan, type SpecAnswer, type TokenCount, type TransactionResult, type EnclosureViewInfo, type ViewInfo } from '@4k7/schema';
 import { assemblyEnclosureFacts, copperCheckText, enclosureReadout, enclosureFacts, type PartSolids, fabSetText, mergeFindings, reportText, boardScad, type EnclosureFacts, type EnclosureReport } from '@4k7/fab';
 import { renderScript } from './enclosureClient.ts';
 import mechanicsGuide from '../../../../docs/design/mechanics.md?raw';
@@ -713,11 +713,11 @@ class AppState {
 
   /**
    * The design and every board of it for the KiCad export, first board first: the board shown as it
-   * is laid now, the others as routed (else placed). See docs/design/kicad-export.md §7.
+   * is laid now, the others as routed (else placed), each with its schematic. See docs/design/kicad-export.md §7.
    */
-  async kicadBoards(): Promise<{ design: Design; boards: { name: string; view: BoardView; nets: { power: string[]; widths: Record<string, number> } }[] }> {
+  async kicadBoards(): Promise<{ design: Design; boards: { name: string; view: BoardView; nets: { power: string[]; widths: Record<string, number> }; schematic: SchematicView }[] }> {
     const [design, boards] = await Promise.all([this.kernel.draftDesign(), this.kernel.exportBoards()]);
-    return { design, boards: boards.map((x) => ({ name: x.name, view: x.id === this.shownBoard && this.board ? this.board : x.board, nets: x.nets })) };
+    return { design, boards: boards.map((x) => ({ name: x.name, view: x.id === this.shownBoard && this.board ? this.board : x.board, nets: x.nets, schematic: x.schematic })) };
   }
 
   /** The name of the board shown, when the design has several (else null). */
