@@ -15,7 +15,7 @@
 
 **Non-goals (for now)**
 
-- KiCad, Altium or Eagle import/export. We use our own native format and export only fab outputs (Gerber X2, Excellon, IPC-D-356 netlist, pick-and-place, BOM, PDF/SVG).
+- A round trip through KiCad, Altium or Eagle. We use our own native format. The board is exported as a KiCad 10 project ([kicad-export](design/kicad-export.md)), one way: what is changed in KiCad does not come back. Reading KiCad projects is a package of its own (X5 in [ROADMAP](ROADMAP.md)); Altium and Eagle come through KiCad's importers.
 - A hosted AI service. We never proxy or pay for model calls. The user's key talks to the user's provider.
 - Manual drawing tools. Direct manipulation exists only as a way to **give hints** (see §3.4).
 
@@ -215,7 +215,7 @@ flowchart LR
 | `packages/schema` | The design's types, ops, queries and results, with their zod schemas and the agent's guides |
 | `packages/kernel` | Transactions, proposals and undo (`kernel.ts`); the ops by what they change (`apply.ts` hands them to `netops`, `partops`, `sheetops`, `drawops`, `boardops`, `copperops`, `lineops`, `keepout`, `enclosureops`); the schematic's auto-layout and drawing; the placer (`placer.ts`), the router (`router.ts`, a pass in stages: `routegrid`, `routesearch`, `routetracks`, `routepours`, `routedrops`); the pours and planes as polygons, made from the copper whenever the board is built (`pours.ts`); ERC, DRC and the drawing checks |
 | `packages/parts` | The library: symbols, footprints, 3D bodies, packages, sourcing and costs |
-| `packages/fab` | Gerber, drill, BOM, pick-and-place, STEP, enclosure facts |
+| `packages/fab` | Gerber, drill, BOM, pick-and-place, STEP, KiCad project, enclosure facts |
 | `packages/agent` | Provider adapters, the agent loop, tools |
 | `apps/web` | The tab: workspaces ([ui.md](design/ui.md)), SVG canvases on one kit (`lib/canvas.svelte.ts`), three.js for 3D |
 | `tools/server` | The local server: serves the app, reads and writes the project files, MCP for external agents, the coding agents the chat runs on |
@@ -333,6 +333,8 @@ The schematic-to-manufacturing path works end to end for small boards:
 Parts on the bottom side (a `layer` constraint, `place side`, 2026-10-29, [layout](design/layout.md) §12) are placed, routed, checked and written to the fab files and the pick-and-place on their own side. Free-form board outlines (`set_outline`, a closed polygon, 2026-09-30) and cutouts are in `Design.board`. A real fab order has been made: spiral2 (4 layers, 110 × 150 mm) at JLCPCB in October 2026; what went wrong with it led to the polarity marks ([assembly](design/assembly.md)) and the read-back check of the files ([fab-check](design/fab-check.md)). Not yet: the placer putting a part under its IC by itself (the agent decides the side), and a push-and-shove router for dense boards (the maze router is order-sensitive).
 
 **The enclosure** (designed and first built 2026-10-15, on Manifold since 2026-10-30, [enclosure](design/enclosure.md)): the agent agrees a brief with the user, then writes the box as a JavaScript script against the board as a library, renders it on the Manifold engine in a worker of the app and iterates on pictures and measured collisions until it is clean; the agent's mechanical guide is [mechanics](design/mechanics.md). Still open there: how many pictures a turn needs (enclosure §8).
+
+**KiCad export** (2026-12-25, [kicad-export](design/kicad-export.md), roadmap X1): Layout → Files → KiCad project (.zip) writes the board as a KiCad 10 project (`packages/fab/src/kicad/`): the `.kicad_pcb` with outline, stack-up, footprints, tracks, vias, unfilled zones, keep-outs and silkscreen graphics, the `4k7.pretty` footprint library, the `.kicad_pro` with the rules and net classes, and a README of what does not carry over; one project folder per board. One way; the same design gives the same bytes. `npm run check:kicad` runs KiCad's own DRC and Gerber export on the golden boards where `kicad-cli` is installed. The schematic follows as X2.
 
 ## 8. Main risks
 

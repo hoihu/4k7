@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, mergeFindings, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
+  import { assemblyStep, boardFingerprint, boardNetDesign, boardStep, combinedBom, fabFiles, kicadProject, mergeFindings, panelFabFiles, zip, type BoardFilesCheck, type FabStamp } from '@4k7/fab';
   import { checkExport } from '../netcheckClient.ts';
   import { fabExportWarning } from '../fabExportWarning.ts';
   import { FIRST_BOARD, planeNames, userPlaced, whose, type Diagnostic, type CopperLayer, type HousePlacement } from '@4k7/schema';
@@ -308,6 +308,21 @@
     app.flash(`Exported ${all ? `the ${all.length} boards` : 'the board'} and ${step.parts} part${step.parts === 1 ? '' : 's'} as STEP${without}`);
   }
 
+  /**
+   * The design as a KiCad 10 project (.zip), one way: the board with its footprint library and rules,
+   * and a README of what does not carry over; several boards a project folder each. See docs/design/kicad-export.md.
+   */
+  async function exportKicad() {
+    if (!b) return;
+    const { design, boards } = await app.kicadBoards();
+    const name = app.k?.summary.name && app.k.summary.name !== 'untitled' ? app.k.summary.name : '4k7-board';
+    const files = kicadProject(design, boards, { version: __APP_VERSION__ }, name);
+    download(new Blob([zip(files) as BlobPart], { type: 'application/zip' }), `${name.replace(/[^\w.-]+/g, '_')}-kicad.zip`);
+    const bare = boards.filter((x) => !x.view.drawn && x.view.routing !== 'done').map((x) => x.name);
+    const unrouted = bare.length ? ` (${boards.length > 1 ? `not routed, so without tracks: ${bare.join(', ')}` : 'not routed: the board has no tracks'})` : '';
+    app.flash(`Exported ${boards.length > 1 ? `the ${boards.length} boards as KiCad projects` : 'the board as a KiCad project'}${unrouted}. KiCad fills the pours: press B there. README.txt says what does not carry over`);
+  }
+
   /** Several boards: the parts of all of them and the cables between them in one list, for the user (each board's own BOM is in its fab files). See docs/design/multi-board.md §4. */
   async function exportCombinedBom() {
     const all = await app.assemblyBoards().catch(() => null);
@@ -583,6 +598,7 @@
             <!-- (the panel view has its own Panel files button) -->
             {#if b.panel && mode !== 'panel'}<button class="btn" title="The {b.panel.settings.cols} × {b.panel.settings.rows} panel ({b.panel.w} × {b.panel.h} mm): Gerber, drill with the mouse bites and tooling holes, the netlist (IPC-D-356A), BOM and pick-and-place of every copy, as a .zip{errors ? `. The board has ${errors} error${errors > 1 ? 's' : ''}` : ''}" onclick={() => exportFab(true)}>Panel files ⤓</button>{/if}
             <button class="btn" title="The board and its parts in 3D as a STEP file (.step), for a mechanical CAD program: the outline with its holes and cutouts, and every part body, named by designator" onclick={exportStep}>STEP ⤓</button>
+            <button class="btn" title="The board as a KiCad 10 project (.zip): the board with its footprints, design rules and net classes, and a README of what does not carry over (KiCad fills the pours; 4k7's checks, the enclosure and 3D models stay here). One way: changes in KiCad do not come back. Several boards: a project folder each" onclick={exportKicad}>KiCad project (.zip) ⤓</button>
           </div>
         {/if}
         <div class="row2 doc">

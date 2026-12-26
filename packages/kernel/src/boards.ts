@@ -84,6 +84,16 @@ export function ownTrackWidth(d: Design, net: Net | undefined): { mm: number; bo
 }
 
 /**
+ * The power nets and each net's own track width on the board `d` is focused on (focusBoard), by net
+ * id, as the router reads them: what the KiCad export's net classes are made from (KicadNets in
+ * packages/fab/src/kicad/project.ts). See docs/design/kicad-export.md §7.
+ */
+export function exportNets(d: Design): { power: string[]; widths: Record<string, number> } {
+  const nets = Object.values(d.nets);
+  return { power: nets.filter(isPowerNet).map((n) => n.id), widths: Object.fromEntries(nets.flatMap((n) => { const w = ownTrackWidth(d, n); return w ? [[n.id, w.mm]] : []; })) };
+}
+
+/**
  * The nets that carry power on the board for the drawn-copper checks (DRC.PAD_OFF_CENTRE): a supply
  * or ground, a net with max_current, or one with a width of its own above the signal width (`track`).
  */

@@ -45,6 +45,7 @@
     "prepare": "npm run package",
     "check:package": "node scripts/check-package.mjs",
     "check:codex": "node scripts/check-codex.mjs",
+    "check:kicad": "node scripts/check-kicad.mjs",
     "eval": "node --experimental-transform-types --no-warnings packages/agent/eval/cli.ts",
     "eval:mcp": "node --experimental-transform-types --no-warnings packages/agent/eval/mcp-cli.ts",
     "eval:faults": "node --experimental-transform-types --no-warnings packages/agent/eval/faults-cli.ts",
