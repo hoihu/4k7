@@ -16,3 +16,4 @@ export * from './fabdiag.ts';
 export * from './fabnotes.ts';
 export { kicadBoard, kicadBoardFiles, fpLibTable, KICAD_ORIGIN, type KicadBoard } from './kicad/board.ts';
 export { KICAD_FILE_VERSION } from './kicad/footprint.ts';
+export { kicadProjectFile, type KicadNets } from './kicad/project.ts';
