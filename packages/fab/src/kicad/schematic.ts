@@ -14,7 +14,9 @@
  * middle of a wire, so a wire is cut where a point of its own net lies on it (another wire's end, a
  * pin, a label, a supply symbol) and at every junction. A wire passing over a point of another net
  * stays whole, as 4k7 has it. Net labels are global labels and supply symbols power symbols, both global
- * in KiCad, so a net joins across pages by its name as it does in 4k7. A supply symbol's stub and extra
+ * in KiCad, so a net joins across pages by its name as it does in 4k7. A net the view names nowhere (drawn
+ * as wires only) gets a small global label of its name at one of its pins, so KiCad gives it 4k7's name,
+ * the name the board file has, and does not make one up (`Net-(R1-Pad1)`). A supply symbol's stub and extra
  * stem (`stub`, `rise`) are wires; the power symbol starts where the app's standard stem does.
  *
  * Item order within a file is KiCad's own (by kind, then by UUID: SCH_IO_KICAD_SEXPR::Format), so a
@@ -178,6 +180,33 @@ function pieces(wires: Page['wires'], points: { netId: string; p: Point }[], jun
   return out;
 }
 
+/* ---- nets without a name in the view ---- */
+
+const PIN_DIR = { left: 'left', right: 'right', top: 'up', bottom: 'down' } as const;
+
+/**
+ * A label for each net on a pin of the view that no net label or supply symbol names: at the first of
+ * its pins (pages in order, symbols as the view lists them), pointing the way the pin does, by page
+ * index. KiCad would otherwise name such a net after one of its pins, a name the board does not have
+ * (docs/design/kicad-export.md §4, "Net names").
+ */
+function unnamedNetLabels(design: Pick<Design, 'components' | 'nets'>, view: SchematicView, pages: Page[]): Map<number, LabelView[]> {
+  const named = new Set(view.sheets.flatMap((s) => s.labels.map((l) => l.netId)));
+  const out = new Map<number, LabelView[]>();
+  pages.forEach((page, i) => {
+    for (const s of page.symbols) {
+      const c = design.components[s.componentId];
+      for (const pin of s.pins) {
+        const net = c?.pins[pin.number];
+        if (!net || named.has(net)) continue;
+        named.add(net);
+        out.set(i, [...(out.get(i) ?? []), { x: pin.x, y: pin.y, text: design.nets[net]?.name ?? net, netId: net, kind: 'net', dir: PIN_DIR[pin.side] }]);
+      }
+    }
+  });
+  return out;
+}
+
 /* ---- the files ---- */
 
 /** KiCad's shape of a global label, from the way the signal goes at its pin; a label without one is passive. */
@@ -224,7 +253,7 @@ const SHEET_BOX = { w: 2400, h: 1200, gap: 600, margin: 1000 };
  * project's name (the files are named after it and every UUID is derived from it). The same view gives
  * the same bytes.
  */
-export function kicadSchematic(design: Pick<Design, 'components' | 'parts' | 'packageDefaults'>, view: SchematicView, lib: KicadSymbolLib, project: string, options: KicadSchematicOptions = {}): KicadSchematic {
+export function kicadSchematic(design: Pick<Design, 'components' | 'parts' | 'packageDefaults' | 'nets'>, view: SchematicView, lib: KicadSymbolLib, project: string, options: KicadSchematicOptions = {}): KicadSchematic {
   const uuid = uuidsFor(project);
   const { stamp } = options;
   const rootUuid = uuid('sch/root');
@@ -239,6 +268,7 @@ export function kicadSchematic(design: Pick<Design, 'components' | 'parts' | 'pa
   const infos: KicadSchematicPage[] = pages.map((p, i) => ({ number: p.view.number, name: names[i]!, file: `${project}-${p.view.number}.kicad_sch`, sheet: uuid(`sch/sheet/${p.view.number}`) }));
   let power = 0;
   const files: FabFile[] = [];
+  const unnamed = unnamedNetLabels(design, view, pages);
 
   pages.forEach((page, i) => {
     const info = infos[i]!;
@@ -345,6 +375,12 @@ export function kicadSchematic(design: Pick<Design, 'components' | 'parts' | 'pa
         instances(ref, 1),
       ]);
     });
+
+    /* the label of a net the view names nowhere, at one of its pins: small, pointing away from the symbol */
+    for (const l of unnamed.get(i) ?? []) {
+      const angle = LABEL_ANGLES[l.dir];
+      items.global_label.push(['global_label', l.text, ['shape', sym('passive')], ['at', ...at(l), angle], ['fields_autoplaced', yn(true)], effects(textMm(50), angle >= 180 ? 'right' : 'left', 'center'), ['uuid', uuid(`sch/page/${info.number}/net/${l.netId}`)]]);
+    }
 
     /* wires, junctions, no-connects */
     pieces([...page.wires, ...extraWires], points, page.junctions).forEach((w, k) => {

@@ -14,7 +14,7 @@
  */
 import { boardPolygon, boardStackup, buttCorners, figureDepths, MASK_MARGIN, planeClearance, planeGoesRound, trackPieces, type BoardCutout, type BoardGraphic, type BoardView, type CopperLayer, type KeepoutForbid, type Stackup } from '@4k7/schema';
 import { type FabFile, type FabStamp, silkTexts, type SilkText } from '../gerber.ts';
-import { boardFootprint, footprintName, KICAD_FILE_VERSION, libraryFootprint, libraryKey, partFootprint } from './footprint.ts';
+import { boardFootprint, footprintName, KICAD_FILE_VERSION, libraryFootprint, libraryKey, partFootprint, type PartFootprint } from './footprint.ts';
 import { type SList, sym, write, yn } from './sexpr.ts';
 import { kicadProjectFile, type KicadNets } from './project.ts';
 import { uuidsFor } from './uuid.ts';
@@ -250,6 +250,48 @@ export interface KicadBoard {
   pcb: string;
   /** The `4k7.pretty` library: one `.kicad_mod` per package in use (file name in the folder, text). */
   library: FabFile[];
+  /** Each part's footprint in the library (`4k7:<name>`), by component id: what its schematic symbol names. */
+  footprints: Map<string, string>;
+}
+
+/**
+ * A footprint's link to its schematic symbol (docs/design/kicad-export.md §4, "The link to the board"):
+ * `path` is `/<sheet>/<symbol>` (kicadSchematic's `paths`), `sheetname` and `sheetfile` the page's.
+ */
+export interface KicadSymbolLink {
+  path: string;
+  sheetname: string;
+  sheetfile: string;
+}
+
+/**
+ * The library name of each part's footprint (by component id): one name per package, a second drawing
+ * of a package (other pads or graphics) `<pkg>_2`. Its first part's footprint is the library's.
+ */
+function nameFootprints(b: BoardView, fps: PartFootprint[]): { names: string[]; first: Map<string, number> } {
+  const byKey = new Map<string, string>();
+  const taken = new Set<string>();
+  const first = new Map<string, number>();
+  const names = b.parts.map((part, i) => {
+    const key = libraryKey(fps[i]!);
+    let name = byKey.get(key);
+    if (!name) {
+      const base = footprintName(part.pkg);
+      name = base;
+      for (let k = 2; taken.has(name); k++) name = `${base}_${k}`;
+      taken.add(name);
+      byKey.set(key, name);
+      first.set(name, i);
+    }
+    return name;
+  });
+  return { names, first };
+}
+
+/** Each part's footprint as the board file names it (`4k7:<name>`), by component id, without writing the board. */
+export function kicadFootprintNames(b: BoardView): Map<string, string> {
+  const { names } = nameFootprints(b, b.parts.map((part) => partFootprint(part, null, (id) => id)));
+  return new Map(b.parts.map((p, i) => [p.componentId, `4k7:${names[i]!}`]));
 }
 
 /**
@@ -257,7 +299,7 @@ export interface KicadBoard {
  * come from it, and every UUID is derived from it and the entity's id (uuid.ts), so the same design
  * gives the same bytes. `stamp.version` is written as the generator's version.
  */
-export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): KicadBoard {
+export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp, links?: (componentId: string) => KicadSymbolLink | undefined): KicadBoard {
   const uuid = uuidsFor(project);
   const generator = stamp?.version ?? 'unknown';
   const O = KICAD_ORIGIN;
@@ -269,24 +311,15 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
     const parts = b.parts.filter((p) => p.side === side && !p.componentId.startsWith('hole:'));
     silkTexts(b, side, parts).forEach((t, i) => silk.set(parts[i]!.componentId, t));
   }
-  const byKey = new Map<string, string>();
-  const taken = new Set<string>();
-  const library: FabFile[] = [];
-  const footprints: SList[] = b.parts.map((part) => {
-    const fp = partFootprint(part, silk.get(part.componentId) ?? null, net);
-    const key = libraryKey(fp);
-    let name = byKey.get(key);
-    if (!name) {
-      const base = footprintName(part.pkg);
-      name = base;
-      for (let k = 2; taken.has(name); k++) name = `${base}_${k}`;
-      taken.add(name);
-      byKey.set(key, name);
-      const lib = uuidsFor(`${project}/4k7.pretty/${name}`);
-      library.push({ name: `${name}.kicad_mod`, content: write(libraryFootprint(fp, part, name, generator, lib)) });
-    }
+  const fps = b.parts.map((part) => partFootprint(part, silk.get(part.componentId) ?? null, net));
+  const { names, first: firstOfName } = nameFootprints(b, fps);
+  const library: FabFile[] = [...firstOfName].map(([name, i]) => {
+    const lib = uuidsFor(`${project}/4k7.pretty/${name}`);
+    return { name: `${name}.kicad_mod`, content: write(libraryFootprint(fps[i]!, b.parts[i]!, name, generator, lib)) };
+  });
+  const footprints: SList[] = b.parts.map((part, i) => {
     const id = (x: string) => uuid(x ? `${part.componentId}/${x}` : part.componentId);
-    return boardFootprint(fp, part, `4k7:${name}`, { x: r6(part.x + O), y: r6(part.y + O) }, id);
+    return boardFootprint(fps[i]!, part, `4k7:${names[i]!}`, { x: r6(part.x + O), y: r6(part.y + O) }, id, links?.(part.componentId));
   });
   library.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 
@@ -389,7 +422,7 @@ export function kicadBoard(b: BoardView, project: string, stamp?: FabStamp): Kic
     ...zones,
     ['embedded_fonts', yn(false)],
   ];
-  return { pcb: write(pcb), library };
+  return { pcb: write(pcb), library, footprints: new Map(b.parts.map((p, i) => [p.componentId, `4k7:${names[i]!}`])) };
 }
 
 /** The library table naming the footprint folder as library "4k7" (KiCad 10's fp-lib-table, LIBRARY_TABLE::Format: version 7). */
@@ -401,11 +434,12 @@ export function fpLibTable(): string {
  * The board in KiCad 10's form: `<project>.kicad_pro` (rules and net classes, project.ts),
  * `<project>.kicad_pcb`, `fp-lib-table` and `4k7.pretty/<package>.kicad_mod`, for the zip (zip.ts).
  * `nets` says which nets are power nets and which have a width of their own (the net classes); without
- * it every net is in the Default class. Nobody has yet opened these in KiCad: see docs/design/kicad-export.md §9.
+ * it every net is in the Default class. `links` gives each part's schematic symbol (path, sheet), where the
+ * project has a schematic. Nobody has yet opened these in KiCad: see docs/design/kicad-export.md §9.
  */
-export function kicadBoardFiles(b: BoardView, project: string, stamp?: FabStamp, nets?: KicadNets): FabFile[] {
+export function kicadBoardFiles(b: BoardView, project: string, stamp?: FabStamp, nets?: KicadNets, links?: (componentId: string) => KicadSymbolLink | undefined): FabFile[] {
   const base = project.replace(/[^\w.-]+/g, '_') || 'board';
-  const { pcb, library } = kicadBoard(b, project, stamp);
+  const { pcb, library } = kicadBoard(b, project, stamp, links);
   return [
     { name: `${base}.kicad_pro`, content: kicadProjectFile(b, `${base}.kicad_pro`, nets) },
     { name: `${base}.kicad_pcb`, content: pcb },
