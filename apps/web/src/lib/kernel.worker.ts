@@ -48,6 +48,8 @@ const methods = {
   cableTable: () => kernel.cableTable(),
   /** Where every board stands (the assembly), first board first. */
   assembly: () => kernel.assembly(),
+  /** Every board for the KiCad export, first board first: its name, its board as routed (else placed) and its nets' power and widths. */
+  exportBoards: () => kernel.exportBoards(),
   /** Every board of the working copy placed, first board first. */
   boardPlacements: () => kernel.boardList().map((b) => kernel.boardPlacement(b.id)),
   /** The working copy's board `board` (as a design of its own) and its placement, for the board worker. */

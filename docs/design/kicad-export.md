@@ -1,11 +1,12 @@
 # KiCad export
 
 > Packages X1 (the board) and X2 (the schematic and the project) of the [roadmap](../ROADMAP.md). Status:
-> design, 2026-11-27. Built: steps 1 to 3 of §8 (the board file with its zones, keep-outs, stack-up and
-> silkscreen graphics, the footprint library, and the project file with the rules and net classes,
-> `packages/fab/src/kicad/`), not yet reachable from the app, and not yet opened in KiCad (§9). Decision D2
-> is taken: export to KiCad is wanted, which rewrites the non-goal in [ARCHITECTURE](../ARCHITECTURE.md) §1
-> in X1's last pull request.
+> design, 2026-11-27. Built: X1, steps 1 to 4 of §8 (the board file with its zones, keep-outs, stack-up and
+> silkscreen graphics, the footprint library, the project file with the rules and net classes, the zip with
+> its README and a project per board, `packages/fab/src/kicad/`; the button in the layout view; the
+> `kicad-cli` checks as `npm run check:kicad`). Not yet opened in KiCad: the checks skip where `kicad-cli`
+> is not installed and have not been run with it (§9). Decision D2 is taken: export to KiCad is wanted;
+> [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). X2 is not built.
 
 ## 1. What it is, and what it is not
 
@@ -180,6 +181,14 @@ Where `kicad-cli` (KiCad 10) is on the path, and skipped with a note where it is
   export joins what the design joins.
 - X2: `kicad-cli sch export netlist`, and its nets against the design's by their pins.
 
+These are `scripts/check-kicad.mjs` (`npm run check:kicad [path/to/kicad-cli]`), on the buck on two and on
+four layers and on the design of two boards joined by a cable, each routed. The DRC is run with
+`--save-board`, so the Gerbers (`--use-drill-file-origin`, drill `--drill-origin plot`) are of the board
+KiCad filled; their y runs up from the auxiliary origin at the outline's top-left, so the design's netlist
+is moved down by the board's height before the comparison. Connections the board itself leaves unrouted are
+not counted as KiCad's unconnected items. `KEEP=1` keeps the files. Without `kicad-cli` the script says so
+and exits 0.
+
 CI does not install KiCad at first. The checks with `kicad-cli` are run by hand before a release, like
 `check:codex` ([distribution](../distribution.md)), and move into CI if they prove stable.
 
@@ -197,17 +206,22 @@ Written into the README of every export:
 ## 7. Where the code goes
 
 `packages/fab/src/kicad/`: `sexpr.ts` (writer, and the reader the tests use), `uuid.ts`, `footprint.ts`,
-`board.ts`, `project.ts`, then `symbol.ts` and `schematic.ts`. One entry point,
-`kicadProject(design, boards, view, stamp): FabFile[]`, zipped by the existing `zip.ts`. Until X2 the
-board's part is `kicadBoardFiles(view, project, stamp, nets): FabFile[]` in `board.ts`
-(`<project>.kicad_pro` from `project.ts`'s `kicadProjectFile`, `<project>.kicad_pcb`, `fp-lib-table`,
-`4k7.pretty/*.kicad_mod`), exported from `packages/fab`; the UUIDs are derived from `project`. `nets`
-(`KicadNets`: the power nets and each net's own width, by id) is what the view does not carry, worked out
-by the caller from the board's focus (`focusBoard`) as the router does (`isPowerNet`, `ownTrackWidth`);
-without it every net is in the Default class. A design of several boards is exported board by board,
-each from its view and its focus, under a project name of its own. The button is in
-`apps/web/src/lib/components/LayoutView.svelte` beside the two downloads there. No op and no agent tool:
-it is a download the user asks for, like the fab files.
+`board.ts`, `project.ts`, `project-zip.ts`, then `symbol.ts` and `schematic.ts`. One entry point,
+`kicadProject(design, boards, stamp, name): FabFile[]` in `project-zip.ts`, exported from `packages/fab`
+and zipped by the existing `zip.ts`: `boards` is each board in the design's order (`KicadProjectBoard`:
+its name, its `BoardView`, its `KicadNets`); `design` gives the mates for the README. With one board the
+folder is `<name>-kicad/` and the project `<name>`; with several, `<name>-<board>-kicad/` and
+`<name>-<board>`, the UUIDs derived from that project name. Each folder holds what `kicadBoardFiles(view,
+project, stamp, nets)` in `board.ts` writes (`<project>.kicad_pro` from `project.ts`'s `kicadProjectFile`,
+`<project>.kicad_pcb`, `fp-lib-table`, `4k7.pretty/*.kicad_mod`) and its `README.txt` (§6; a board not
+routed, or with connections left open, says so; with several boards, the other folders and each mate as
+"J2 on Main - J3 on LED board: cable, 120 mm"). `nets` (`KicadNets`: the power nets and each net's own
+width, by id) is what the view does not carry, worked out from the board's focus (`focusBoard`) as the
+router does (`isPowerNet`, `ownTrackWidth`) by `exportNets` in `packages/kernel/src/boards.ts`; without it
+every net is in the Default class. `Kernel.exportBoards()` gives every board with its view (routed where
+that routes nothing, else placed) and its nets; the app puts the board shown, as it is laid now, in its
+place. The button, "KiCad project (.zip)", is in `apps/web/src/lib/components/LayoutView.svelte` beside
+the two downloads there. No op and no agent tool: it is a download the user asks for, like the fab files.
 
 ## 8. Pull requests
 
@@ -231,8 +245,9 @@ X2:
 
 - **Nobody has opened the output in KiCad yet.** KiCad could not be installed where steps 1 and 2 were
   built: the format was taken from KiCad 10.0's source and one board it saved (§2), and the tests read the
-  files back with 4k7's own reader. The first thing to do with steps 1 and 2 is to open an exported board
-  (and its library) in KiCad 10 and run the `kicad-cli` checks of §5 on it; what KiCad says goes into the
+  files back with 4k7's own reader. Nor where step 4 was built: `npm run check:kicad` skipped. The first
+  thing to do is to open an exported board (and its library) in KiCad 10 and run `npm run check:kicad`
+  (the `kicad-cli` flags it uses are from KiCad's documentation, not tried); what KiCad says goes into the
   writer and this design.
 - The reference is an excerpt of a demo board saved by KiCad 10.0, not a small project saved for 4k7: it
   holds the header, the layer table, a segment and a via, but no footprint of the 10.0 format (the

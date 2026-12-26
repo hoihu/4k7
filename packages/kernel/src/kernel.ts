@@ -100,7 +100,7 @@ import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
 import { ruleText } from './userrules.ts';
-import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
+import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, exportNets, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
 import { blocksOfProject, boardOfProject } from './reuse.ts';
@@ -290,6 +290,18 @@ export class Kernel {
   boardRequest(board: string = FIRST_BOARD): { design: Design; placed: BoardView } {
     const f = this.focus(this.draft, board);
     return { design: f, placed: placedOf(f) };
+  }
+
+  /**
+   * Every board of the working copy for the KiCad export, first board first: its name, the board as
+   * routed where computing it routes nothing (else placed, without copper), and its nets' power and
+   * own widths (exportNets). See docs/design/kicad-export.md §7.
+   */
+  exportBoards(): { id: string; name: string; board: BoardView; nets: { power: string[]; widths: Record<string, number> } }[] {
+    return boardList(this.draft).map(({ id, name }) => {
+      const f = this.focus(this.draft, id);
+      return { id, name, board: this.routedNow(this.draft, id) ?? placedOf(f), nets: exportNets(f) };
+    });
   }
 
   /**
