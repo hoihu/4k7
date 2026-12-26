@@ -18,3 +18,5 @@ export { kicadBoard, kicadBoardFiles, fpLibTable, KICAD_ORIGIN, type KicadBoard 
 export { KICAD_FILE_VERSION } from './kicad/footprint.ts';
 export { kicadProjectFile, type KicadNets } from './kicad/project.ts';
 export { kicadProject, type KicadProjectBoard } from './kicad/project-zip.ts';
+export { kicadSymbolLib, placementKey, supplyKey, KICAD_SYMBOL_LIB_VERSION, type KicadLibSymbol, type KicadSymbolLib, type KicadSymbolPlacement } from './kicad/symbol.ts';
+export { kicadSchematic, KICAD_SCHEMATIC_VERSION, type KicadSchematic, type KicadSchematicOptions, type KicadSchematicPage, type KicadSchematicSymbol } from './kicad/schematic.ts';
