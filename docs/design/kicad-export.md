@@ -6,7 +6,8 @@
 > its README and a project per board, `packages/fab/src/kicad/`; the button in the layout view; the
 > `kicad-cli` checks as `npm run check:kicad`). Not yet opened in KiCad: the checks skip where `kicad-cli`
 > is not installed and have not been run with it (§9). Decision D2 is taken: export to KiCad is wanted;
-> [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). X2 is not built.
+> [ARCHITECTURE](../ARCHITECTURE.md) §1 says so (no round trip; import is X5). X2: step 5 is built
+> (the symbol library, `packages/fab/src/kicad/symbol.ts`, not yet in the zip); steps 6 and 7 are not.
 
 ## 1. What it is, and what it is not
 
@@ -129,6 +130,19 @@ is the one on screen, drawn by the layout or arranged by the agent.
   one symbol per distinct drawing: per part card and per way it is drawn (`SymbolSpec`, the unit), with the
   view's `prims` as they are (rectangle, polyline, circle; a `path` flattened to polylines; text), and it is
   placed without rotation or mirror. A split symbol (U1A, U1B) is one KiCad symbol with units.
+  Two drawings are the same when their graphics and pins are, moved to the symbol's **anchor**: the middle
+  of its box on the 100 mil grid, where the schematic places it. The library is in mm with y **up** (KiCad's
+  writer negates every y of a library symbol), so a view point (x, y) is written as ((x − ax) · 0.0254,
+  −(y − ay) · 0.0254); KiCad negates it again when it places the symbol, and each pin lands where the view
+  has it. The library's symbols are named after the card (`ti:LM358DR` → `ti_LM358DR`), a second drawing
+  `<name>_2`; a split part's units are `<name>_<n>_1` in the order of the card's units, with the unit's
+  title as `unit_name`, and graphics every unit has alike in unit 0 (`<name>_0_1`). A symbol turned by
+  `rotation` (45° steps) is written turned: its rectangles at 45° as closed polylines, its mark as text at
+  the angle (tenths of a degree in the library: KiCad 10's `saveText`). The properties are the card's:
+  `Reference` its prefix, `Value` its MPN (else its title), `Footprint` `4k7:<package>`, `Datasheet`,
+  `Description`; the schematic (step 6) writes each placed symbol's own. `kicadSymbolLib(design, view)`
+  returns the text, the symbols, and for each symbol of the view (`placementKey`: component and unit
+  letter) its library symbol, unit and anchor.
 - **Pins.** A pin's place is `PinView.x, y` (the end of the pin's line), its direction from `side`, its
   electrical type from the card's `PinType`:
 
@@ -142,7 +156,14 @@ is the one on screen, drawn by the layout or arranged by the agent.
   and its name and number are drawn by the app. Where a pin's line is a straight stroke of that length from
   its connection point, the KiCad pin gets that length, the stroke is left out of the graphics, and KiCad
   draws name and number (hidden where `showName` or `showNumber` say so). Any other pin is written with
-  length 0, with its name and number as text where the app draws them.
+  length 0, with its name and number as text where the app draws them. KiCad shows or hides the names
+  (and the numbers) of a whole symbol, not of one pin (its pin has no such flag; a hidden pin is another
+  thing, and a hidden power pin joins a net of its name). So KiCad draws the names of a symbol only where
+  every pin has the full length and shows its name, 30 mil into the body as the app draws them
+  (`pin_names (offset 0.762)`); otherwise they are hidden and the names the app shows are text, where the
+  app draws them. Numbers alike: a box with stacked pins, whose numbers the app leaves out, gets its
+  numbers as text. Text sizes are the app's font sizes × 5/7 (KiCad's size is about the capital height:
+  a pin name of 70 is KiCad's 1.27 mm).
 - **Wires, junctions, no-connects.** `WireView.pts` as `wire` pieces, `junctions` as `junction`,
   `noConnects` as `no_connect`.
 - **Blocks.** A block's frame (`BlockView`) is a rectangle with its title as text. The description's text
@@ -260,4 +281,7 @@ X2:
 - Whether KiCad's name for an unlabelled net can be reproduced exactly in every case; if not, such nets get
   a small global label in the export and the README says so.
 - Text sizes: the app's pin names and numbers against KiCad's defaults, for symbols with many pins.
+- The symbol library has not been opened in KiCad either (step 5). A diode of a bridge drawn at 45° has
+  its pins off the 100 mil grid in the view itself, so off KiCad's grid too; wires still meet them, but
+  KiCad's ERC may say so. Putting such a drawing on the grid would be the layout's change, not the export's.
 - Whether the footprint library should also be offered alone, for users who only want 4k7's footprints.
