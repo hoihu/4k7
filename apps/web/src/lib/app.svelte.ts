@@ -1863,7 +1863,7 @@ class AppState {
 
   /**
    * The design document through the print dialog, or (`download`) as one HTML file: the description,
-   * each block with its schematic and its place on the board, the spec, layout, assembly drawing, BOM, bring-up sheet, cable table and schematic pages.
+   * each block with its schematic and its place on the board, the spec, layout, assembly drawing, hand-assembly page, BOM, bring-up sheet, cable table and schematic pages.
    */
   async designDocument(download = false) {
     if (!this.k || this.docBusy) return;
@@ -1877,9 +1877,15 @@ class AppState {
       const scorecard = (await this.kernel.query({ op: 'get_scorecard' }).catch(() => null)) as Scorecard | null;
       // the spec as it is now, its board items read from the same copper (none: the section is left out)
       const spec = (await this.kernel.query({ op: 'get_spec' }).catch(() => null)) as SpecAnswer | null;
+      // the hand-assembly page shows every board: the one shown as routed, the others placed
+      const k0 = this.k;
+      const boards =
+        k0.boards.length > 1
+          ? await Promise.all(k0.boards.map(async (x) => ({ name: x.name, board: x.id === this.shownBoard ? board : await this.kernel.boardPlacement(x.id).catch(() => null) })))
+          : null;
       const { downloadDesignDocument, printDesignDocument } = await import('./designdoc.ts');
       const k = this.k;
-      await (download ? downloadDesignDocument : printDesignDocument)({ name: k.summary.name, view: k.view, summary: k.summary, counts: k.counts, description: k.description, board, pending: !!k.proposal, bringUp, cables, scorecard, spec });
+      await (download ? downloadDesignDocument : printDesignDocument)({ name: k.summary.name, view: k.view, summary: k.summary, counts: k.counts, description: k.description, board, pending: !!k.proposal, bringUp, cables, scorecard, spec, boards });
     } catch (e) {
       this.flash(`The design document failed: ${(e as Error).message}`);
     } finally {
