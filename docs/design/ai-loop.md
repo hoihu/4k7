@@ -190,6 +190,12 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   a gate is, see Gates). With the chat on a coding agent (`provider: 'agent'`) each scope is instead a `review` message to
   the server: `ChatRunner.review` runs the chat's harness headlessly with a token in `McpMode` `review` and records the
   scope when the run ends, with the tokens it counted (`reviewEach` in `apps/web/src/lib/reviewlines.ts`).
+  Every engine (the app's loop, the chat's coding agent, `review` over MCP in cli mode) takes datasheet scopes as
+  schematic ones, with the task text and code of the scope's kind (`review_datasheet` and `REV.DATASHEET` for a
+  `datasheet:` key). A datasheet finding's proposed constraint is never written by the review: it is the finding's fix
+  hint, which the author agent sees in `get_diagnostics` and may apply with `design_edit` (a pending changeset), and the
+  user applies with the Issues tab's Add constraint; the gate card counts those not yet accepted
+  ([datasheet reviewer](datasheet-reviewer.md) §2).
 - **Prompt**: the design guidance is one text (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`); the in-app system prompt
   and the server `instructions` (the external agent's equivalent of the system prompt) only add their engine's framing.
 - The in-app agent and an external agent never edit at the same time: server calls are refused while the in-app agent runs.

@@ -56,4 +56,10 @@ describe('the gate card in the chat', () => {
     expect(v.shown).toEqual(card.findings.shown);
     expect(gateView(card).review).toEqual([]);
   });
+
+  it('counts the constraints reviewers proposed that are not accepted yet, and says nothing when none are', () => {
+    expect(gateView({ ...card, proposals: 2 }).proposals).toEqual(['2 proposed constraints not yet accepted (Issues tab: Add constraint)']);
+    expect(gateView({ ...card, proposals: 1 }).proposals).toEqual(['1 proposed constraint not yet accepted (Issues tab: Add constraint)']);
+    expect(gateView(card).proposals).toEqual([]);
+  });
 });

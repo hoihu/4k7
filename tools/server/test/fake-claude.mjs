@@ -54,6 +54,12 @@ if (reviewing) {
     const f = { severity: 'info', message: 'R4 sets about 1.3 mA through D2.', entities: ['R4', 'D2'], evidence: [{ kind: 'query', query: q }] };
     reported = (await client.callTool({ name: 'report_finding', arguments: f })).content[0].text;
   }
+  // a datasheet scope: read page 31 of U1's datasheet and propose C1 near its VIN pin
+  if (message.includes('key="datasheet:part:') && message.includes('Datasheet review of U1')) {
+    await client.callTool({ name: 'read_datasheet', arguments: { part: 'U1', page: 31 } });
+    const f = { severity: 'warning', message: 'Page 31 asks for C1 close to VIN; no distance given, so 3 mm.', entities: ['C1', 'U1.VIN'], evidence: [{ kind: 'datasheet', part: 'U1', page: 31 }], constraint: { kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3 } };
+    reported = (await client.callTool({ name: 'report_finding', arguments: f })).content[0].text;
+  }
   review = { edit: edit.content[0].text, reported, token: tw.headers.Authorization.slice(7) };
 }
 await client.close();
