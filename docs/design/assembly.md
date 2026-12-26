@@ -213,3 +213,18 @@ flag per component; there are no named assembly variants.
   (`SEM.REQUIREMENT`, `SEM.DECOUPLING`) and a DNP resistor no pull-up or pull-down (`SEM.PULL`). The
   requirements of a DNP part itself are still checked.
 - **The proposal shows it** as a change of the component ("do not populate", "fitted again").
+
+## 9. Populating by hand
+
+The design document has a *Hand assembly* section (`apps/web/src/lib/handassemblydoc.ts`) for
+whoever fits the parts with tweezers: each board of the design (all of them, each under its name, in
+a design of several) as a plain top view (outline, cutouts, holes, every part's courtyard, pads,
+body with its pin-1 chamfer, polarity mark and reference; parts on the bottom blue and dashed, seen
+through the board; DNP parts faded and not linked), beside its BOM lines (`bomLines`) with a box to
+tick. In the downloaded file a small script of the page's own makes it interactive: a clicked line
+lights up its parts (the others fade), a clicked part picks its line, Esc clears, and the ticks are
+kept in the browser's `localStorage` per project (nothing is kept where storage is blocked). Every
+part group carries `data-ref` (and `data-board` with several boards); the script reads only those
+attributes, so it is the same for every design. Printed, it is the drawing and the list, without
+highlights.
+
