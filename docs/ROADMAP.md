@@ -144,7 +144,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 | X4 | **A part by its LCSC number.** Pins and footprint from the EasyEDA component the stock check already reads, marked as the house's, checked against the datasheet where there is one | "Add C2040" gives a placed part without a PDF | M | | open |
 | X5 | **KiCad project in.** First read-only: netlist, parts matched to cards, placement as fixed positions, copper as locked copper, every check run ("check my KiCad board"). Then editable | A KiCad 10 demo board loads and its findings are listed | L | X3 | open |
 | X6 | **Mechanics in.** A DXF outline through `set_outline`; a housing as STEP that the enclosure script and the collision checks see | A board is fitted to a bought housing | M | | open |
-| X7 | **Diff.** Two versions of a design compared in words (parts, values, nets, constraints, spec) and as an overlay; `4k7pcb diff a b` for git | A git diff of a project reads as a list of changes | M | | open |
+| X7 | **Diff.** Two versions of a design compared in words (parts, values, nets, constraints, spec) and as an overlay; `4k7pcb diff a b` for git | A git diff of a project reads as a list of changes | M | | step 1 built: `diffDesigns` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`; the overlay in the app is open |
 | X8 | **Assembly variants.** Named variants with fitted or not and a value per part; BOM, pick-and-place and cost per variant | A 3.3 V and a 5 V build from one design | M | | open |
 | X9 | **Hand-assembly page.** A BOM in the design document where a clicked line lights up its parts on the board | The page is in the downloaded document | S | | open |
 | X10 | **IPC-2581 out** | A user's manufacturer asks for it | M | | open |
