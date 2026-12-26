@@ -15,3 +15,4 @@ export * from './land.ts';
 export * from './thermal.ts';
 export * from './kicad-sexpr.ts';
 export * from './kicad-mod.ts';
+export * from './kicad-sym.ts';
