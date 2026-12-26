@@ -146,7 +146,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 | X6 | **Mechanics in.** A DXF outline through `set_outline`; a housing as STEP that the enclosure script and the collision checks see | A board is fitted to a bought housing | M | | open |
 | X7 | **Diff.** Two versions of a design compared in words (parts, values, nets, constraints, spec) and as an overlay; `4k7pcb diff a b` for git | A git diff of a project reads as a list of changes | M | | step 1 built: `diffDesigns` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`; the overlay in the app is open |
 | X8 | **Assembly variants.** Named variants with fitted or not and a value per part; BOM, pick-and-place and cost per variant | A 3.3 V and a 5 V build from one design | M | | open |
-| X9 | **Hand-assembly page.** A BOM in the design document where a clicked line lights up its parts on the board | The page is in the downloaded document | S | | open |
+| X9 | **Hand-assembly page.** A BOM in the design document where a clicked line lights up its parts on the board | The page is in the downloaded document | S | | done (the design document's *Hand assembly* section, [assembly](design/assembly.md) §9) |
 | X10 | **IPC-2581 out** | A user's manufacturer asks for it | M | | open |
 
 ### P. Physics

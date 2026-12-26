@@ -2,7 +2,7 @@
  * The design document: what the design does (the description the agent wrote: an overview, then
  * each functional block with its parts, its schematic and its place on the board), the spec (`specdoc.ts`), the layout,
  * a dimensioned drawing of the outline and mounting holes, an assembly drawing (only the parts, for populating a board), the BOM,
- * the bring-up sheet (`bringupdoc.ts`), the cable table (`cabledoc.ts`) and the schematic pages.
+ * the hand-assembly page (`handassemblydoc.ts`), the bring-up sheet (`bringupdoc.ts`), the cable table (`cabledoc.ts`) and the schematic pages.
  * Printed like the schematic, through the browser's print dialog (which also saves a PDF), or downloaded
  * as one self-contained HTML file (`docfile.ts`);
  * schematic and board are drawn by the same canvas components as on screen.
@@ -17,6 +17,7 @@ import { markdown } from './markdown.ts';
 import { designDocFileName, standaloneHtml } from './docfile.ts';
 import { bringUpHtml } from './bringupdoc.ts';
 import { cableHtml } from './cabledoc.ts';
+import { handAssemblyHtml, type HandBoard } from './handassemblydoc.ts';
 import { scorecardHtml } from './scorecarddoc.ts';
 import { specHtml } from './specdoc.ts';
 import { SCHEMATIC_STYLE, downloadFile, drawOffscreen, drawSheets, esc, printHtml, sheetSvg } from './print.ts';
@@ -39,6 +40,8 @@ export interface DesignDocInput {
   scorecard: Scorecard | null;
   /** What the design must do, each item with its status (get_spec); null when there is none or it could not be computed. */
   spec: SpecAnswer | null;
+  /** Every board of a design of several, placed (the board shown as `board`), for the hand-assembly page; null with one board. */
+  boards?: HandBoard[] | null;
 }
 
 /** The widest (inside a figure's card) and the tallest figure (mm) on the portrait pages. */
@@ -562,6 +565,11 @@ async function buildDesignDocument(input: DesignDocInput): Promise<{ html: strin
       );
     });
     section('Assembly', assembly.join(''), twoSided ? 'both sides' : '');
+
+    /* hand assembly: the BOM beside the board, a clicked line lighting up its parts (in the downloaded file) */
+    const handBoards = input.boards?.length ? input.boards : [{ name, board: b }];
+    const hand = handAssemblyHtml(handBoards, name);
+    if (hand) section('Hand assembly', hand, handBoards.length > 1 ? plural(handBoards.length, 'board') : '');
 
     /* 5 BOM */
     // the assembly houses' numbers the design has (JLCPCB's LCSC, Eurocircuits' parts), a column each
