@@ -1,0 +1,233 @@
+# KiCad import
+
+> Package X3 (step 3) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-27. Steps 1 and 2 are built:
+> the readers `parseKicadMod`/`crossCheckKicadMod` (`packages/parts/src/kicad-mod.ts`) and
+> `parseKicadSym`/`kicadSymbol`/`kicadSymPins`/`crossCheckKicadSym` (`packages/parts/src/kicad-sym.ts`). This
+> doc is about what is left: finding the user's KiCad libraries or taking a file, and getting a KiCad
+> footprint or symbol into a part card from the CLI/MCP, the in-app agent and the UI, with the cross-check
+> findings shown. Nothing of it is built.
+
+## 1. What exists
+
+**Part cards.** `PartCard` (`packages/schema/src/part.ts`) has `pins`, `package`, `packageInfo`
+(`PackageInfo`, `packages/schema/src/ingest.ts`: family and dimensions, or explicit `pads` with
+`pads_view`), `symbolLayout`/`customSymbol`, `units`, `datasheet` and `provenance` (`source: 'builtin' |
+'datasheet' | 'user'`, `document` = `sha256:<hash>` of the imported PDF). There is no field that says a
+footprint came from anywhere but the datasheet. A design keeps its own copy of every card it uses in
+`Design.parts` (copied on `add_part`, `packages/kernel/src/netops.ts`; `cardOf` in `doc.ts` falls back to
+the built-in library). There is one card per part id for the whole design, whatever board its components
+are on.
+
+**Making a card.** Only the datasheet import makes one: Parts → **+ Import** (`Parts.svelte`) or the
+agent's `import_part` (`ImportPartInput`, `packages/schema/src/tools.ts`; `apps/web/src/lib/importPart.ts`).
+The server extracts the PDF and runs two Claude Code passes (`tools/server/src/chat.ts`,
+[part-ingest](part-ingest.md) §0); the tab checks each draft with `draftToCard`
+(`packages/parts/src/ingest.ts`), and disagreements wait for review (`pending_import`). The card is saved
+to `~/.4k7/library` through the server (`saveLibraryPart`, `apps/web/src/lib/files.ts`;
+`tools/server/src/storage.ts`) and registered with the kernel (`IngestState.#store`,
+`apps/web/src/lib/ingest.svelte.ts`). This is outside the kernel: no transaction, no undo.
+
+**Changing a card.** The library ops in `packages/kernel/src/partops.ts` ([ops-api](ops-api.md) §2,
+Library) change the design's copy through a component (`ref`): `set_footprint` (explicit pads, mirrored
+once from a bottom view by `toTopView`, checked by `footprintFor`), `edit_pads`, `set_symbol`,
+`set_pin_descriptions`, `set_polarity`, `set_mating`, `rename_part`. Each applies to every component of
+the part, on every board; `set_footprint` and `edit_pads` refuse a `generic:` card shared by several
+components (`FOOTPRINT_INVALID`). They are ordinary edit ops: the agent's sit in the working copy until
+the user accepts the proposal, the user's are committed at once, and undo restores the whole design
+(`Kernel.undoStack`, `packages/kernel/src/kernel.ts`). When the design is written (`App.persist`) or
+opened, `IngestState.adoptParts` copies explicit pads, a custom symbol layout and given pin text from the
+design's card back to the user's library part (a built-in part keeps them in the design only).
+
+**Reading files for an op.** The kernel touches no disk. `import_block`/`import_board`
+(`packages/kernel/src/importops.ts`) name a stored project; the app reads it before the transaction
+(`App.readSources`, `apps/web/src/lib/app.svelte.ts`, only ids the projects folder lists) and hands it to
+`Kernel.transact` as `sources`. The app has no file system of its own: everything on disk goes through the
+local server over HTTP with the access key (`apps/web/src/lib/disk.svelte.ts`). MCP tools are listed by
+the server (`tools/server/src/mcp.ts`) and relayed to the open tab, which runs them.
+
+**The KiCad readers.** `parseKicadMod` gives a `PackageInfo` with explicit top-view pads (origin moved to
+the body centre), the `Footprint`, a courtyard, `mountingHoles` (holes without a pin) and `notes`;
+`crossCheckKicadMod(mod, { pins, package })` reports a missing pad for a pin and extra pads (errors when
+the counts differ), and against the datasheet's package a pad more than 0.25 mm off (error), of another
+size (warning) or another hole (error), `KICAD_TOLERANCE`. `parseKicadSym` reads a library;
+`kicadSymPins` gives a card's `PartPin[]`; `crossCheckKicadSym` reports pins missing (error), extra or
+renamed (warnings). Both return `IngestIssue`s and never throw. Nothing calls them yet.
+
+## 2. User stories
+
+1. **"Use KiCad's footprint for this part."** U3 was imported from its datasheet; the user trusts KiCad's
+   `Package_DFN_QFN:QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm`. They (or the agent) pick it; 4k7 holds it against
+   U3's pins and the datasheet's package and either takes it, saying what differs, or refuses with the
+   pads that disagree.
+2. **"Add this part from my KiCad library."** A connector or a part the user has drawn in KiCad before: its
+   symbol gives the pins, its `Footprint` property the footprint; both checked against each other.
+3. **A file dropped in.** A `.kicad_mod` or `.kicad_sym` from a maker's website or a colleague, not in
+   any library: the same as 1 or 2, from the file.
+4. **Done-when of X3** ([roadmap](../ROADMAP.md) §5): "Use KiCad's footprint for this part" works and a
+   pad that disagrees with the datasheet is flagged.
+
+## 3. Design
+
+### Where the libraries are
+
+Read by the server (`tools/server/src/kicad.ts`, new), never by the kernel or the tab. For each KiCad
+version 10, 9, 8, 7, 6 (newest first; the first one found wins, the others are listed):
+
+| | User config dir (`<ver>` = `10.0` …) | Stock libraries |
+|---|---|---|
+| Linux | `$XDG_CONFIG_HOME/kicad/<ver>` or `~/.config/kicad/<ver>`; Flatpak `~/.var/app/org.kicad.KiCad/config/kicad/<ver>` | `/usr/share/kicad/{footprints,symbols}`, `/usr/local/share/kicad/…`, Flatpak `…/org.kicad.KiCad/current/active/files/share/kicad/…` |
+| macOS | `~/Library/Preferences/kicad/<ver>` | `/Applications/KiCad/KiCad.app/Contents/SharedSupport/{footprints,symbols}` |
+| Windows | `%APPDATA%\kicad\<ver>` | `C:\Program Files\KiCad\<ver>\share\kicad\{footprints,symbols}` |
+
+The config dir holds `fp-lib-table` and `sym-lib-table` (the user's global tables: `(lib (name …)
+(type "KiCad") (uri …) (options …) (descr …) (disabled))`) and `kicad_common.json`, whose
+`environment.vars` holds the user's overrides of `KICAD<n>_FOOTPRINT_DIR`, `KICAD<n>_SYMBOL_DIR`,
+`KICAD<n>_3RD_PARTY` and their own variables. A `${VAR}` in a `uri` is taken from the process
+environment, then `kicad_common.json`, then the version's default (the stock dir above; `3RD_PARTY` under
+`~/Documents/KiCad/<ver>/3rdparty`). Entries of another `type` (KiCad 5's `Legacy` `.lib`, other plugins),
+`disabled` ones and `${KIPRJMOD}` ones are listed as skipped with the reason. Without tables (KiCad
+installed, never started) the stock dirs are read as they are, one library per `.pretty` dir or
+`.kicad_sym` file. The paths and the table grammar are checked against KiCad's source at tag `10.0.0`
+(`common/paths.cpp`, `common/env_vars.cpp`, `common/libraries/library_table.cpp`) when 3c is built, as
+[kicad-export](kicad-export.md) §2 did, and the table above corrected then.
+
+A library is named as KiCad names it, and a footprint or symbol as `<Library>:<Name>` (KiCad's lib id,
+the form a symbol's `Footprint` property uses). The server reads only files under a library it found, with
+the extension of its kind; anything else is refused, as `readSources` reads only listed projects.
+
+**Browser and CLI.** The tab cannot read the disk; it asks the server (`/api/kicad/libraries`,
+`/api/kicad/search`, `/api/kicad/file`, with the access key). Where the server is not connected, only a
+file picked or dropped in works (its text read in the tab). An external agent over MCP runs on the same
+computer: it names a `<Library>:<Name>` (read by the server) or, for a file elsewhere, passes the text it
+read itself.
+
+### Data model
+
+A card gains where its footprint and symbol came from (`packages/schema/src/part.ts`, and
+[data-model](data-model.md)):
+
+```ts
+interface KicadSource {
+  /** "<Library>:<Name>" where it came from a found library; the file name where it was a file. */
+  from: string;
+  /** Hash of the file's text: a library file changed since is noticed. */
+  hash: string;
+  /** What the cross-check found when it was taken, and the reason given for taking it anyway. */
+  issues: IngestIssue[];
+  accepted?: string;
+  /** use_kicad_footprint only: the package it replaced (the datasheet's), so the check can run again. */
+  was?: PackageInfo;
+}
+PartCard.kicad?: { footprint?: KicadSource; symbol?: KicadSource };
+```
+
+`packageInfo` becomes the KiCad one (`parseKicadMod`'s, `family: 'other'` with explicit pads), so the
+board, DRC, BOM, pick-and-place, STEP and the KiCad export use it unchanged. A card made from a KiCad
+symbol (story 2) has `provenance.source: 'kicad'` (new value) and `datasheet` from the symbol's
+`Datasheet` property. The Parts view and `get_part` show "Footprint from KiCad:
+`<from>`" with the issues and the reason. `adoptParts` copies `kicad` back to the library part with the
+pads. `LIBRARY_FORMAT_VERSION` stays 1: both fields are optional.
+
+### The op
+
+`use_kicad_footprint` (Library group, `packages/schema/src/ops.ts`, `packages/kernel/src/partops.ts`):
+
+```jsonc
+{ "op": "use_kicad_footprint", "ref": "U3",                     // or "part": "ti:TPS54331DR"
+  "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",          // or "text": "(footprint …)"
+  "accept": "datasheet p. 31 land pattern is KiCad's; the drawing on p. 30 is the package, not the land" }
+```
+
+- `ref` or `part` (a part id the design carries; the UI acts on a card, not a component). `footprint` is
+  read by the app into `sources.kicad[<lib id>]` before the transaction, like `import_block`'s project;
+  `text` is the file itself. Unknown names are refused with `KICAD_UNKNOWN` and the closest names of that
+  library as `candidates`.
+- It parses (`KICAD_INVALID` with the reader's reason), then runs `crossCheckKicadMod` against the card's
+  pins and the datasheet's package: `kicad.footprint.was` if the card has one, else `packageInfo` (the
+  import's, or what `set_footprint` gave), else the standard package of `package` if there is one.
+- **Errors refuse** (`KICAD_MISMATCH`, every issue in the message, the pads as `candidates`). A pad that
+  disagrees with the datasheet (position, drill) is refused unless `accept` gives a reason: KiCad may be
+  right and the extraction wrong, and someone has to have looked. Pin errors (no pad for a pin, pads for
+  pins the part lacks) are refused even with `accept`: that footprint is for another variant, or the pin
+  numbers are wrong; the message says to fix the pins or pick another footprint.
+- **Warnings apply** and are listed in the effect and kept in `issues` (pad size, extra pads of one pin).
+  So are the reader's `notes` and what does not carry over: mounting holes without a pin and a courtyard
+  that is not centred (`PackageInfo` has no field for either; open question 3).
+- A `generic:` card shared by components is refused as `set_footprint` refuses it.
+- It is a normal edit op: dry run, the agent's working copy, propose, undo. Rejecting the proposal leaves
+  card and library as they were; once committed and saved, `adoptParts` puts it in the library part.
+
+**The finding.** `LIB.KICAD_FOOTPRINT` (`info`, `packages/kernel/src/checks.ts`) on each component of a
+card whose `kicad.footprint` was taken with `accept`: the disagreements and the reason, so the flag stays
+visible after the op and in a review. A changed library file (hash) adds a line to it; nothing re-reads it
+by itself.
+
+A symbol needs no op of its own for story 1: 4k7 draws its symbols, and pins come from the datasheet.
+Story 2 makes a new card, which is a library action and not a design op (below).
+
+### Tools and guide
+
+- `design_edit` carries `use_kicad_footprint`: enough for story 1 from the CLI, the in-app agent and MCP.
+- `kicad_library` (new tool, `packages/schema/src/tools.ts`, run in the tab, read by the server):
+  `libraries` (found, skipped, version), `search { text, kind: footprint | symbol }` (lib ids with
+  description and pad or pin count), `show { item | text, against?: <ref or part> }` (the parsed item and,
+  with `against`, the cross-check, changing nothing), `add_part { symbol | text, footprint? }` (story 2).
+- `add_part` makes a card from `kicadSymPins` (id `kicad:<Name>`, `refPrefix` from the symbol's reference,
+  category from it, `symbolLayout` from the pins' sides, `datasheet` from its property), with the footprint
+  from the symbol's `Footprint` property or `footprint`, checked with `crossCheckKicadMod` against those
+  pins; errors refuse, warnings are kept. It is saved like a clean import (`IngestState.#store`).
+- Guide (`packages/schema/src/guide.ts`, the paragraph on `set_footprint`): when the user asks for KiCad's
+  footprint, `kicad_library search` then `show against` the component, then `use_kicad_footprint`; on
+  `KICAD_MISMATCH` read the datasheet's land pattern (`read_datasheet`) before giving `accept`, and say
+  which page; never `accept` a pin error. A part not in the library and in the user's KiCad library: offer
+  `add_part` from KiCad beside `import_part`, and prefer the datasheet import for an IC (pin types).
+
+### UI
+
+Parts view, a part's Footprint pane: **KiCad footprint…** opens a dialog with a search over the found
+libraries and a drop zone / file picker; the chosen footprint is drawn beside the current one
+(`FootprintView.svelte`) with the cross-check listed (errors first). **Use it** runs `use_kicad_footprint`
+(by `user`) when the design uses the part, else changes the library part after the same check in the tab;
+on errors about the datasheet the button becomes **Use it anyway…**, which asks for the reason. Parts →
+**+ Import** gets a second tab, **From KiCad**, for story 2. Settings shows the libraries found and the
+ones skipped.
+
+### Several boards
+
+A card is design-wide, so the footprint changes for every component of that part on every board; the
+effect names the boards and the components (`boardOf`). Each board's DRC, fab files and the per-board
+KiCad export (`focusBoard`) follow. Two footprints for one part on two boards need two cards (open
+question 4). The cross-check does not depend on the board.
+
+## 4. Pull requests
+
+Each with its CHANGELOG entry where the user sees it, the docs it changes, and `npm run verify`.
+
+| Step | What | Files | Tests | Done when |
+|---|---|---|---|---|
+| 3a | `use_kicad_footprint` with `text` and `ref`/`part`, `accept`, `PartCard.kicad.footprint`, `adoptParts` copies it, guide line | `schema` `ops.ts`, `part.ts`, `guide.ts`; `kernel` `partops.ts`, `apply.ts`; `apps/web` `ingest.svelte.ts`; ops-api.md, data-model.md | kernel: a SOIC-8 that matches is taken; one pad moved 0.5 mm is refused, then taken with `accept`; a pin error is refused with `accept`; undo restores the card; a part on two boards changes on both; generic refused | The agent, given a `.kicad_mod` text over MCP, puts it on a part, and a pad off the datasheet is refused and named (X3's done-when, without discovery or UI) |
+| 3b | `LIB.KICAD_FOOTPRINT`; Parts view and `get_part` show the source and issues | `kernel` `checks.ts` and the `get_part` query; `Parts.svelte` | kernel: the finding after an accepted mismatch, none after a clean one | The flag stays visible after the op |
+| 3c | Library discovery and reading in the server; `footprint: "<Lib>:<Name>"` read into `sources.kicad` | `tools/server/src/kicad.ts`, `server.ts`; `App.readSources` | server: discovery as pure functions of (platform, env, home, files) for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, skipped entries; a path outside the libraries refused | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
+| 3d | `kicad_library` tool: `libraries`, `search`, `show` | `schema` `tools.ts`; `apps/web` `app.svelte.ts`; ai-loop.md | tool: search finds a fixture library, `show against` gives the cross-check | The agent finds and checks a footprint without being given a file |
+| 3e | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, a new dialog; ui.md | app check in a test project | "Use KiCad's footprint for this part" in the UI |
+| 3f | A part from a KiCad symbol: `kicad_library add_part`, Parts → Import → From KiCad | `parts` (card from symbol), `tools.ts`, `Parts.svelte`; part-ingest.md | parts: a card from a fixture symbol with its footprint; a symbol and footprint that disagree refused | Story 2 works from the agent and the UI |
+
+3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done
+after 3f.
+
+## 5. Open questions for the owner
+
+1. **Datasheet disagreements: refuse unless accepted, or apply and flag?** Proposed: refuse; `accept`
+   with a reason applies it, and `LIB.KICAD_FOOTPRINT` (info) keeps it visible. Pin errors refused always.
+2. **A part's own symbol from KiCad** ("draw it like KiCad"): take the KiCad pin sides as a
+   `symbolLayout` for an existing part? Proposed: not in X3; `set_symbol layout` does it today.
+3. **Mounting holes without a pin and the courtyard**: `PackageInfo` has no field for them. Proposed: drop
+   and say so in the effect for now; a `holes` field on `PackageInfo` is a separate small change.
+4. **Different footprints per board for one part** (a THT and an SMD variant). Proposed: no; a copy of the
+   card under another id is a separate op if users ask.
+5. **Project-local tables** (`fp-lib-table` next to a `.kicad_pro`, `${KIPRJMOD}`). Proposed: skipped; a
+   file dropped in covers them, and X5 reads projects.
+6. **KiCad-only cards** (story 2, no datasheet): allowed, with `provenance.source: 'kicad'` and a note
+   that pin types come from KiCad. Proposed: yes; the agent is told to prefer the datasheet import for an IC.
+7. **3D models** (`(model …)` in a `.kicad_mod`, `KICAD<n>_3DMODEL_DIR`). Proposed: not read; 4k7's own
+   body from the footprint's outline as now (X4 if wanted).
