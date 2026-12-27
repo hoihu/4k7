@@ -189,7 +189,7 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
     case 'edit_pads':
       return editPads(d, op);
     case 'use_kicad_footprint':
-      return useKicadFootprint(d, op);
+      return useKicadFootprint(d, op, ctx?.sources);
     case 'set_polarity':
       return setPolarity(d, op);
     case 'set_pin_descriptions':

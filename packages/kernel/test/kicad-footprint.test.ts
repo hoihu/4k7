@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PackageInfo, PartCard, Transaction } from '@4k7/schema';
-import { Kernel } from '../src/index.ts';
+import { Kernel, type ImportSources } from '../src/index.ts';
 import { resolveBoard } from '../src/boards.ts';
 import { twoBoards } from './fixtures.ts';
 
@@ -232,5 +232,65 @@ describe('LIB.KICAD_FOOTPRINT', () => {
       accepted: reason,
       issues: [expect.objectContaining({ message: expect.stringMatching(/^Pad 3:/) })],
     });
+  });
+});
+
+/**
+ * use_kicad_footprint with a lib id (step 3c-2): the app reads the footprint through the 4k7 server into the
+ * transaction's sources before it runs. See docs/design/kicad-import.md §3.
+ */
+describe('use_kicad_footprint by lib id', () => {
+  const ID = 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm';
+  const read = (kicad: NonNullable<ImportSources['kicad']>): ImportSources => ({ projects: [], files: {}, kicad });
+  const byId = (k: Kernel, extra: Record<string, unknown>, sources?: ImportSources) =>
+    k.transact({ summary: 'kicad', ops: [{ op: 'use_kicad_footprint', ref: 'U7', footprint: ID, ...extra } as never] }, 'agent', undefined, sources);
+
+  it('gives what the same text gives, with the lib id as where it came from, on both boards', () => {
+    const k1 = withOpamp();
+    const k2 = withOpamp();
+    const r1 = ok(k1, [{ op: 'use_kicad_footprint', ref: 'U7', text: SOIC8 }]);
+    const r2 = byId(k2, {}, read({ [ID]: { text: SOIC8 } }));
+    expect(r2.status, JSON.stringify(r2.rejection)).toBe('ok');
+    expect(r2.results[0]!.effect).toBe(r1.results[0]!.effect);
+    expect(r2.results[0]!.effect).toMatch(/U7 \(Main\), U8 \(LED board\)/);
+    const [c1, c2] = [own(k1), own(k2)];
+    expect(c2.kicad!.footprint!.from).toBe(ID);
+    expect({ ...c2, kicad: { footprint: { ...c2.kicad!.footprint!, from: '' } } }).toEqual({ ...c1, kicad: { footprint: { ...c1.kicad!.footprint!, from: '' } } });
+  });
+
+  it('undo restores the card', () => {
+    const k = withOpamp();
+    const before = structuredClone(own(k));
+    expect(byId(k, {}, read({ [ID]: { text: SOIC8 } })).status).toBe('ok');
+    k.accept();
+    k.undo();
+    expect(own(k)).toEqual(before);
+  });
+
+  it('needs footprint or text, not both', () => {
+    const k = withOpamp();
+    const both = byId(k, { text: SOIC8 }, read({ [ID]: { text: SOIC8 } }));
+    expect(both.rejection?.code).toBe('INVALID_OP');
+    expect(both.rejection?.message).toMatch(/footprint .* or text/);
+    const neither = k.transact({ summary: 'kicad', ops: [{ op: 'use_kicad_footprint', ref: 'U7' } as never] });
+    expect(neither.rejection?.code).toBe('INVALID_OP');
+  });
+
+  it('says to pass the text or connect the server when nothing could read the libraries', () => {
+    const r = byId(withOpamp(), {});
+    expect(r.rejection?.code).toBe('KICAD_UNKNOWN');
+    expect(r.rejection?.message).toMatch(/Pass the \.kicad_mod file as text, or connect the server/);
+  });
+
+  it("passes on the server's reason and the closest names for an unknown one", () => {
+    const r = byId(withOpamp(), {}, read({ [ID]: { error: 'KiCad library "Package_SO" has no footprint "SOIC-8_3.9x4.9mm_P1.27mm"', candidates: ['SOIC-8_3.9x4.9mm_P1.27mm_EP'] } }));
+    expect(r.rejection?.code).toBe('KICAD_UNKNOWN');
+    expect(r.rejection?.message).toMatch(/has no footprint/);
+    expect(r.rejection?.candidates).toEqual(['SOIC-8_3.9x4.9mm_P1.27mm_EP']);
+  });
+
+  it('refuses a lib id that is not <Library>:<Name>', () => {
+    const r = withOpamp().transact({ summary: 'kicad', ops: [{ op: 'use_kicad_footprint', ref: 'U7', footprint: 'SOIC-8' } as never] });
+    expect(r.status).toBe('rejected');
   });
 });

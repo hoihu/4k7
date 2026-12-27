@@ -406,9 +406,14 @@ export const UseKicadFootprintOp = z.object({
   op: z.literal('use_kicad_footprint'),
   ref: componentRef.optional().describe('A component using the part, e.g. "U3"; applies to every component of that part, on every board. Or give part'),
   part: z.string().min(3).optional().describe('Or the part id (a part this design carries), e.g. "ti:TPS54331DR"'),
-  text: z.string().min(1).describe('The text of the .kicad_mod file, as read'),
+  footprint: z
+    .string()
+    .regex(/^[^:]+:.+$/, 'a KiCad lib id, <Library>:<Name>')
+    .optional()
+    .describe('A footprint of the user\'s KiCad libraries by its lib id "<Library>:<Name>", e.g. "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"; read through the 4k7 server. Or give text'),
+  text: z.string().min(1).optional().describe('Or the text of the .kicad_mod file, as read (a file outside the KiCad libraries)'),
   accept: z.string().trim().min(3).optional().describe('Take it although pads disagree with the datasheet (position, drill): the reason, after reading the datasheet\'s land pattern, e.g. "datasheet p. 31 land pattern is KiCad\'s". Never for a pin error'),
-}).describe('Use a KiCad footprint (.kicad_mod) for a part: held against its pins and its datasheet package. Pin errors are refused; a pad off the datasheet is refused unless accept gives a reason; warnings apply and are listed. Applies to every component of that part. For a footprint read off the datasheet, use set_footprint.');
+}).describe('Use a KiCad footprint (.kicad_mod) for a part, by lib id (footprint) or as the file (text), one of them: held against its pins and its datasheet package. Pin errors are refused; a pad off the datasheet is refused unless accept gives a reason; warnings apply and are listed. Applies to every component of that part. For a footprint read off the datasheet, use set_footprint.');
 
 export const SetPolarityOp = z.object({
   op: z.literal('set_polarity'),

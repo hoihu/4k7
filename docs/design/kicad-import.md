@@ -8,9 +8,10 @@
 > findings shown. Step 3a is built: `use_kicad_footprint` with `text` (`useKicadFootprint`,
 > `packages/kernel/src/partops.ts`) and `PartCard.kicad.footprint`. Step 3b is built: `LIB.KICAD_FOOTPRINT`
 > (`kicadChecks`, `packages/kernel/src/checks.ts`) and the source line in the Parts view. So is
-> 3c-1, finding and reading the libraries in the server (`discoverKicad`, `resolveFootprint`,
-> `readKicadFile` in `tools/server/src/kicad.ts`, not called yet). Next is 3c-2: `footprint:
-> "<Lib>:<Name>"` read through `App.readSources` and the `/api/kicad/*` routes.
+> 3c: finding and reading the libraries in the server (`discoverKicad`, `resolveFootprint`,
+> `readKicadFile`, `readFootprint` in `tools/server/src/kicad.ts`), the routes `/api/kicad/libraries` and
+> `/api/kicad/file` (`tools/server/src/storage.ts`), and `footprint: "<Lib>:<Name>"` read through
+> `App.readSources` into `sources.kicad`. Next is 3d, the `kicad_library` tool (with `/api/kicad/search`).
 
 ## 1. What exists
 
@@ -112,12 +113,17 @@ A library is named as KiCad names it, and a footprint or symbol as `<Library>:<N
 the form a symbol's `Footprint` property uses); `resolveFootprint` gives `<lib>.pretty/<Name>.kicad_mod`, or
 an error with the closest library or footprint names. `readKicadFile` reads only a `.kicad_mod` directly in
 a found `.pretty` dir or a found `.kicad_sym` file: a relative path, one with `..`, another extension or a
-file anywhere else is refused before anything is read (the path is normalised as a string, symlinks are
-not resolved; Windows paths compare without case), as `readSources` reads only listed projects. Reading a
+file anywhere else is refused before anything is read (the path is normalised as a string; Windows paths
+compare without case), as `readSources` reads only listed projects. On the disk (`diskFiles`) symlinks are
+then resolved (`realpath`) and the file they lead to must be in a found library too, compared with the
+libraries' resolved paths: a `.kicad_mod` link in a `.pretty` dir to a file elsewhere is refused, a library
+dir that is itself a link is read. Reading a
 symbol by name waits for 3f.
 
-**Browser and CLI.** The tab cannot read the disk; it asks the server (`/api/kicad/libraries`,
-`/api/kicad/search`, `/api/kicad/file`, with the access key). Where the server is not connected, only a
+**Browser and CLI.** The tab cannot read the disk; it asks the server (`/api/kicad/libraries`: what
+`discoverKicad` found; `/api/kicad/file?id=<Lib>:<Name>`: `{ text, path }` or `{ error, candidates }`;
+`/api/kicad/search` with 3d; all with the access key, in `tools/server/src/storage.ts`). The libraries are
+looked for again on each request, so a library added in KiCad is found without restarting the server. Where the server is not connected, only a
 file picked or dropped in works (its text read in the tab). An external agent over MCP runs on the same
 computer: it names a `<Library>:<Name>` (read by the server) or, for a file elsewhere, passes the text it
 read itself.
@@ -165,8 +171,9 @@ pads. `LIBRARY_FORMAT_VERSION` stays 1: both fields are optional.
 
 - `ref` or `part` (a part id the design carries; the UI acts on a card, not a component). `footprint` is
   read by the app into `sources.kicad[<lib id>]` before the transaction, like `import_block`'s project;
-  `text` is the file itself. Unknown names are refused with `KICAD_UNKNOWN` and the closest names of that
-  library as `candidates`.
+  `text` is the file itself; exactly one of the two. Unknown names are refused with `KICAD_UNKNOWN` and the
+  closest names of that library as `candidates`; so is a lib id where no server read it (the app alone in
+  a browser), saying to pass the text or connect the server. The card records the lib id as `from`.
 - It parses (`KICAD_INVALID` with the reader's reason), then runs `crossCheckKicadMod` against the card's
   pins and the datasheet's package: `kicad.footprint.was` if the card has one, else `packageInfo` (the
   import's, or what `set_footprint` gave), else the standard package of `package` if there is one.
@@ -235,7 +242,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3a | `use_kicad_footprint` with `text` and `ref`/`part`, `accept`, `PartCard.kicad.footprint`, `adoptParts` copies it, guide line | `schema` `ops.ts`, `part.ts`, `guide.ts`; `kernel` `partops.ts`, `apply.ts`; `apps/web` `ingest.svelte.ts`; ops-api.md, data-model.md | kernel: a SOIC-8 that matches is taken; one pad moved 0.5 mm is refused, then taken with `accept`; a pin error is refused with `accept`; undo restores the card; a part on two boards changes on both; generic refused | The agent, given a `.kicad_mod` text over MCP, puts it on a part, and a pad off the datasheet is refused and named (X3's done-when, without discovery or UI) |
 | 3b | `LIB.KICAD_FOOTPRINT`; Parts view and `get_part` show the source and issues | `kernel` `checks.ts` and the `get_part` query; `Parts.svelte` | kernel: the finding after an accepted mismatch, none after a clean one | The flag stays visible after the op |
 | 3c-1 (built) | Library discovery and reading in the server, as pure functions | `tools/server/src/kicad.ts` | server (`kicad.test.ts`): discovery for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, nested tables, skipped entries; stock dirs without tables; `<Lib>:<Name>` resolved; a path outside the libraries, with `..` or of another extension refused | The server can list the libraries and read a footprint by lib id |
-| 3c-2 | `footprint: "<Lib>:<Name>"` read into `sources.kicad`; `/api/kicad/*` routes | `tools/server/src/server.ts`; `App.readSources` | server: the routes with the access key; app: a lib id read before the transaction | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
+| 3c-2 (built) | `footprint: "<Lib>:<Name>"` read into `sources.kicad`; `/api/kicad/libraries` and `/api/kicad/file`; symlinks resolved | `tools/server/src/storage.ts` (the `/api/` routes), `kicad.ts`; `App.readSources`; `kernel` `partops.ts` | server (`kicad-routes.test.ts`, a fake KiCad in a temp dir): the routes with the access key, a footprint by lib id, unknown ids and names leaving the library, a link out of a `.pretty` dir refused; kernel: a lib id gives what the same text gives, with `from` the lib id, on two boards; both or neither refused; no server refused | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
 | 3d | `kicad_library` tool: `libraries`, `search`, `show` | `schema` `tools.ts`; `apps/web` `app.svelte.ts`; ai-loop.md | tool: search finds a fixture library, `show against` gives the cross-check | The agent finds and checks a footprint without being given a file |
 | 3e | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, a new dialog; ui.md | app check in a test project | "Use KiCad's footprint for this part" in the UI |
 | 3f | A part from a KiCad symbol: `kicad_library add_part`, Parts → Import → From KiCad | `parts` (card from symbol), `tools.ts`, `Parts.svelte`; part-ingest.md | parts: a card from a fixture symbol with its footprint; a symbol and footprint that disagree refused | Story 2 works from the agent and the UI |

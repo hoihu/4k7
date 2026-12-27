@@ -14,10 +14,15 @@ import { addBoard, assignBoard, boardList, boardOf, findBoard, focusBoard, ownTr
 import { listBlocks, readProject } from './reuse.ts';
 import { carryCopper } from './boardimport.ts';
 
-/** The stored projects the app read for a transaction's import_block and import_board ops: the ids the folder lists, and the files by id. */
+/**
+ * What the app read outside the design for a transaction: for import_block and import_board ops the ids the
+ * projects folder lists and the files by id; for use_kicad_footprint with a lib id the footprint's text or
+ * why there is none, by lib id (docs/design/kicad-import.md §3).
+ */
 export interface ImportSources {
   projects: string[];
   files: Record<string, string>;
+  kicad?: Record<string, { text: string } | { error: string; candidates?: string[] }>;
 }
 
 /** The constraints that travel with a block: how it is drawn, and its notes. Positions belong to the old sheet and board. */

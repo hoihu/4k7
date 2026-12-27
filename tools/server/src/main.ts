@@ -36,6 +36,7 @@ import { createMcpServer, mcpHttpHandler, VERSION } from './mcp.ts';
 import { checkForUpdate } from './update.ts';
 import { storageHandler } from './storage.ts';
 import { sourcing } from './sourcing.ts';
+import { diskHost } from './kicad.ts';
 
 const serve = process.argv.includes('--serve');
 /** Open the app link in the browser (what `npx 4k7pcb` does). */
@@ -110,6 +111,7 @@ async function main() {
     allowedOrigin: (o) => server.allowedOrigin(o),
     reveal: (d) => openBrowser(d, log),
     sourcing: sourcing({ log, footprintDir: join(configDir(), 'footprints') }),
+    kicad: diskHost,
     log,
   });
   server.setHttpHandler((req, res) => {
