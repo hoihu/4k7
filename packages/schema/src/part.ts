@@ -80,9 +80,9 @@ export function normalizeLcsc(s: string): string | null {
   return m ? `C${m[1]}` : null;
 }
 
-/** Where a fact came from. M0 seeds carry `builtin`; ingested parts carry page + bbox. */
+/** Where a fact came from. M0 seeds carry `builtin`; ingested parts carry page + bbox; a part made from a KiCad symbol `kicad`. */
 export interface Provenance {
-  source: 'builtin' | 'datasheet' | 'user';
+  source: 'builtin' | 'datasheet' | 'user' | 'kicad';
   document?: string;
   page?: number;
   bbox?: [number, number, number, number];
@@ -168,8 +168,11 @@ export interface PartCard {
    * says is interchangeable; never guessed. See docs/design/data-model.md.
    */
   swapGroups?: SwapGroup[];
-  /** Where its footprint came from when it is a KiCad one (use_kicad_footprint). See docs/design/kicad-import.md. */
-  kicad?: { footprint?: KicadSource };
+  /**
+   * Where its footprint came from when it is a KiCad one (use_kicad_footprint, kicad_library add_part), and
+   * its pins when the part was made from a KiCad symbol (add_part). See docs/design/kicad-import.md.
+   */
+  kicad?: { footprint?: KicadSource; symbol?: KicadSource };
 }
 
 /** A KiCad file a card's footprint was taken from, and what the cross-check found then. */

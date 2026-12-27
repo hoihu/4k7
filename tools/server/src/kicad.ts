@@ -11,7 +11,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
-import { child, children, parseSexpr, text, type SNode } from '@4k7/parts';
+import { child, children, cutKicadSymbol, parseSexpr, text, type SNode } from '@4k7/parts';
 
 /** The file system as discovery needs it; paths are absolute and in the platform's form. */
 export interface KicadFiles {
@@ -416,6 +416,28 @@ export function readFootprint(h: KicadHost, id: string): { text: string; path: s
   if ('error' in at) return at;
   const r = readKicadFile(libs, at.path, 'footprint', h.files);
   return 'error' in r ? { error: r.error, candidates: [] } : { text: r.text, path: at.path };
+}
+
+/**
+ * A symbol's text by `<Library>:<Symbol>`: the found `.kicad_sym` library named, read as any file of a library
+ * is (readKicadFile: symlinks resolved, nothing outside the libraries), with only that symbol and the ones it
+ * derives from cut out of it (a stock library holds hundreds). Or why not, with the closest names.
+ */
+export function readSymbol(h: KicadHost, id: string): { text: string; path: string; name: string } | { error: string; candidates: string[] } {
+  const colon = id.indexOf(':');
+  if (colon < 0) return { error: `"${id}" is not a KiCad symbol id: write <Library>:<Symbol>`, candidates: [] };
+  const lib = id.slice(0, colon);
+  const name = id.slice(colon + 1);
+  if (!name) return { error: `"${id}" names no symbol`, candidates: [] };
+  const libs = discoverKicad(h);
+  const symLibs = libs.libraries.filter((l) => l.kind === 'symbol');
+  const found = symLibs.find((l) => l.name === lib);
+  if (!found) return { error: `no symbol library "${lib}" in the KiCad libraries found`, candidates: closest(lib, symLibs.map((l) => l.name)) };
+  const r = readKicadFile(libs, found.path, 'symbol', h.files);
+  if ('error' in r) return { error: r.error, candidates: [] };
+  const cut = cutKicadSymbol(r.text, name);
+  if ('error' in cut) return { error: `KiCad library "${lib}": ${cut.error}`, candidates: closest(name, cut.names) };
+  return { text: cut.text, path: found.path, name: cut.name };
 }
 
 /** At most this many footprints in a search's answer, unless asked for fewer. */

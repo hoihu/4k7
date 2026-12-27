@@ -30,6 +30,7 @@ function provenanceText(p: Provenance): string {
   const note = p.note ? ` (${p.note})` : '';
   if (p.source === 'builtin') return `built-in part card${note}`;
   if (p.source === 'user') return `part card entered by the user${note}`;
+  if (p.source === 'kicad') return `part card from a KiCad symbol${note}`;
   // an imported card names its datasheet by hash: say "its datasheet" rather than the hash
   const doc = p.document && !p.document.startsWith('sha256:') ? `the datasheet ${p.document}` : 'its datasheet';
   return `part card from ${doc}${p.page ? `, page ${p.page}` : ''}${note}`;
