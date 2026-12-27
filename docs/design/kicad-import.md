@@ -7,7 +7,10 @@
 > footprint or symbol into a part card from the CLI/MCP, the in-app agent and the UI, with the cross-check
 > findings shown. Step 3a is built: `use_kicad_footprint` with `text` (`useKicadFootprint`,
 > `packages/kernel/src/partops.ts`) and `PartCard.kicad.footprint`. Step 3b is built: `LIB.KICAD_FOOTPRINT`
-> (`kicadChecks`, `packages/kernel/src/checks.ts`) and the source line in the Parts view; the rest is not.
+> (`kicadChecks`, `packages/kernel/src/checks.ts`) and the source line in the Parts view. So is
+> 3c-1, finding and reading the libraries in the server (`discoverKicad`, `resolveFootprint`,
+> `readKicadFile` in `tools/server/src/kicad.ts`, not called yet). Next is 3c-2: `footprint:
+> "<Lib>:<Name>"` read through `App.readSources` and the `/api/kicad/*` routes.
 
 ## 1. What exists
 
@@ -72,30 +75,46 @@ renamed (warnings). Both return `IngestIssue`s and never throw. Nothing calls th
 
 ### Where the libraries are
 
-Read by the server (`tools/server/src/kicad.ts`, new), never by the kernel or the tab. For each KiCad
-version 10, 9, 8, 7, 6 (newest first; the first one found wins, the others are listed):
+Read by the server (`tools/server/src/kicad.ts`), never by the kernel or the tab: `discoverKicad` is a
+pure function of (platform, env, home, files), the file system passed in as a view. For each KiCad
+version 10, 9, 8, 7, 6 (newest first; the first config dir found wins, the others are listed):
 
-| | User config dir (`<ver>` = `10.0` …) | Stock libraries |
-|---|---|---|
-| Linux | `$XDG_CONFIG_HOME/kicad/<ver>` or `~/.config/kicad/<ver>`; Flatpak `~/.var/app/org.kicad.KiCad/config/kicad/<ver>` | `/usr/share/kicad/{footprints,symbols}`, `/usr/local/share/kicad/…`, Flatpak `…/org.kicad.KiCad/current/active/files/share/kicad/…` |
-| macOS | `~/Library/Preferences/kicad/<ver>` | `/Applications/KiCad/KiCad.app/Contents/SharedSupport/{footprints,symbols}` |
-| Windows | `%APPDATA%\kicad\<ver>` | `C:\Program Files\KiCad\<ver>\share\kicad\{footprints,symbols}` |
+| | User config dir (`<ver>` = `10.0` …) | Stock libraries (`<stock>`) | Documents (`3rdparty`) |
+|---|---|---|---|
+| Linux | `$XDG_CONFIG_HOME/kicad/<ver>` or `~/.config/kicad/<ver>`; Flatpak `~/.var/app/org.kicad.KiCad/config/kicad/<ver>` | `/usr/share/kicad/{footprints,symbols}`, `/usr/local/share/kicad/…`, Flatpak `/var/lib/flatpak/app/org.kicad.KiCad/current/active/files/share/kicad/…` or the same under `~/.local/share/flatpak` | `$XDG_DATA_HOME/kicad/<ver>` or `~/.local/share/kicad/<ver>`; Flatpak `~/.var/app/org.kicad.KiCad/data/kicad/<ver>` |
+| macOS | `~/Library/Preferences/kicad/<ver>` | `/Applications/KiCad/KiCad.app/Contents/SharedSupport/{footprints,symbols}` | `~/Documents/KiCad/<ver>` |
+| Windows | `%APPDATA%\kicad\<ver>` | `C:\Program Files\KiCad\<ver>\share\kicad\{footprints,symbols}` | `~\Documents\KiCad\<ver>` |
 
-The config dir holds `fp-lib-table` and `sym-lib-table` (the user's global tables: `(lib (name …)
-(type "KiCad") (uri …) (options …) (descr …) (disabled))`) and `kicad_common.json`, whose
-`environment.vars` holds the user's overrides of `KICAD<n>_FOOTPRINT_DIR`, `KICAD<n>_SYMBOL_DIR`,
-`KICAD<n>_3RD_PARTY` and their own variables. A `${VAR}` in a `uri` is taken from the process
-environment, then `kicad_common.json`, then the version's default (the stock dir above; `3RD_PARTY` under
-`~/Documents/KiCad/<ver>/3rdparty`). Entries of another `type` (KiCad 5's `Legacy` `.lib`, other plugins),
-`disabled` ones and `${KIPRJMOD}` ones are listed as skipped with the reason. Without tables (KiCad
-installed, never started) the stock dirs are read as they are, one library per `.pretty` dir or
-`.kicad_sym` file. The paths and the table grammar are checked against KiCad's source at tag `10.0.0`
-(`common/paths.cpp`, `common/env_vars.cpp`, `common/libraries/library_table.cpp`) when 3c is built, as
-[kicad-export](kicad-export.md) §2 did, and the table above corrected then.
+Checked against KiCad's source at tag `10.0.0` (`common/paths.cpp`, `libs/kiplatform/os/*/environment.*`,
+`common/env_vars.cpp`, `common/common.cpp`, `common/libraries/library_table_parser.cpp`,
+`library_manager.cpp`), which corrected this table: on Linux KiCad's "documents" dir, and so the default
+`KICAD<n>_3RD_PARTY`, is the XDG data dir, not `~/Documents`; `KICAD_CONFIG_HOME` replaces the config dir
+(`<ver>` still appended) and `KICAD_DOCUMENTS_HOME` the documents dir. The Linux stock dir is the build's
+`KICAD_LIBRARY_DATA`; the paths listed are the distributions' and the Flatpak's, not from KiCad's source.
+
+The config dir holds `fp-lib-table` and `sym-lib-table` (the user's global tables: `(fp_lib_table
+(version 7) (lib (name …) (type "KiCad") (uri …) (options …) (descr …) (disabled) (hidden)) …)`) and
+`kicad_common.json`, whose `environment.vars` holds the user's overrides of `KICAD<n>_FOOTPRINT_DIR`,
+`KICAD<n>_SYMBOL_DIR`, `KICAD<n>_3RD_PARTY` and their own variables. A `${VAR}` or `$(VAR)` in a `uri` is
+taken from the process environment, then `kicad_common.json`, then the version's default
+(`<stock>/footprints`, `<stock>/symbols`, `<stock>/template`, `<documents>/3rdparty`); an older version's
+`KICAD<m>_FOOTPRINT_DIR`, `_SYMBOL_DIR` or `_3RD_PARTY` left in a table stands for the current one's, as in
+KiCad. A row of `type "Table"` names another table (KiCad 10 writes a new global table as one such row
+pointing at `<stock>/template/fp-lib-table`); it is followed, a relative `uri` relative to the table
+naming it, each table read once. Entries of another `type` (KiCad 5's `Legacy` `.lib`, other plugins),
+`disabled` ones, `${KIPRJMOD}` ones, an unset variable, a relative or missing path and a second library of
+one name are listed as skipped with the reason; `(hidden)` is ignored. Without a table of a kind (KiCad
+installed, never started) its stock dir is read as it is, one library per `.pretty` dir or `.kicad_sym`
+file; a table that does not parse is reported, and nothing is guessed in its place. Not read: libraries
+KiCad's plugin manager adds by itself from `3rdparty` without a table row (`m_PcmLibAutoAdd`).
 
 A library is named as KiCad names it, and a footprint or symbol as `<Library>:<Name>` (KiCad's lib id,
-the form a symbol's `Footprint` property uses). The server reads only files under a library it found, with
-the extension of its kind; anything else is refused, as `readSources` reads only listed projects.
+the form a symbol's `Footprint` property uses); `resolveFootprint` gives `<lib>.pretty/<Name>.kicad_mod`, or
+an error with the closest library or footprint names. `readKicadFile` reads only a `.kicad_mod` directly in
+a found `.pretty` dir or a found `.kicad_sym` file: a relative path, one with `..`, another extension or a
+file anywhere else is refused before anything is read (the path is normalised as a string, symlinks are
+not resolved; Windows paths compare without case), as `readSources` reads only listed projects. Reading a
+symbol by name waits for 3f.
 
 **Browser and CLI.** The tab cannot read the disk; it asks the server (`/api/kicad/libraries`,
 `/api/kicad/search`, `/api/kicad/file`, with the access key). Where the server is not connected, only a
@@ -215,7 +234,8 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 |---|---|---|---|---|
 | 3a | `use_kicad_footprint` with `text` and `ref`/`part`, `accept`, `PartCard.kicad.footprint`, `adoptParts` copies it, guide line | `schema` `ops.ts`, `part.ts`, `guide.ts`; `kernel` `partops.ts`, `apply.ts`; `apps/web` `ingest.svelte.ts`; ops-api.md, data-model.md | kernel: a SOIC-8 that matches is taken; one pad moved 0.5 mm is refused, then taken with `accept`; a pin error is refused with `accept`; undo restores the card; a part on two boards changes on both; generic refused | The agent, given a `.kicad_mod` text over MCP, puts it on a part, and a pad off the datasheet is refused and named (X3's done-when, without discovery or UI) |
 | 3b | `LIB.KICAD_FOOTPRINT`; Parts view and `get_part` show the source and issues | `kernel` `checks.ts` and the `get_part` query; `Parts.svelte` | kernel: the finding after an accepted mismatch, none after a clean one | The flag stays visible after the op |
-| 3c | Library discovery and reading in the server; `footprint: "<Lib>:<Name>"` read into `sources.kicad` | `tools/server/src/kicad.ts`, `server.ts`; `App.readSources` | server: discovery as pure functions of (platform, env, home, files) for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, skipped entries; a path outside the libraries refused | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
+| 3c-1 (built) | Library discovery and reading in the server, as pure functions | `tools/server/src/kicad.ts` | server (`kicad.test.ts`): discovery for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, nested tables, skipped entries; stock dirs without tables; `<Lib>:<Name>` resolved; a path outside the libraries, with `..` or of another extension refused | The server can list the libraries and read a footprint by lib id |
+| 3c-2 | `footprint: "<Lib>:<Name>"` read into `sources.kicad`; `/api/kicad/*` routes | `tools/server/src/server.ts`; `App.readSources` | server: the routes with the access key; app: a lib id read before the transaction | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
 | 3d | `kicad_library` tool: `libraries`, `search`, `show` | `schema` `tools.ts`; `apps/web` `app.svelte.ts`; ai-loop.md | tool: search finds a fixture library, `show against` gives the cross-check | The agent finds and checks a footprint without being given a file |
 | 3e | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, a new dialog; ui.md | app check in a test project | "Use KiCad's footprint for this part" in the UI |
 | 3f | A part from a KiCad symbol: `kicad_library add_part`, Parts → Import → From KiCad | `parts` (card from symbol), `tools.ts`, `Parts.svelte`; part-ingest.md | parts: a card from a fixture symbol with its footprint; a symbol and footprint that disagree refused | Story 2 works from the agent and the UI |
