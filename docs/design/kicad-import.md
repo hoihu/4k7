@@ -5,7 +5,8 @@
 > `parseKicadSym`/`kicadSymbol`/`kicadSymPins`/`crossCheckKicadSym` (`packages/parts/src/kicad-sym.ts`). This
 > doc is about what is left: finding the user's KiCad libraries or taking a file, and getting a KiCad
 > footprint or symbol into a part card from the CLI/MCP, the in-app agent and the UI, with the cross-check
-> findings shown. Nothing of it is built.
+> findings shown. Step 3a is built: `use_kicad_footprint` with `text` (`useKicadFootprint`,
+> `packages/kernel/src/partops.ts`) and `PartCard.kicad.footprint`; the rest is not.
 
 ## 1. What exists
 
@@ -110,7 +111,7 @@ A card gains where its footprint and symbol came from (`packages/schema/src/part
 interface KicadSource {
   /** "<Library>:<Name>" where it came from a found library; the file name where it was a file. */
   from: string;
-  /** Hash of the file's text: a library file changed since is noticed. */
+  /** Hash of the file's text ("fnv1a:<hex>", the kernel's FNV-1a): a library file changed since is noticed. */
   hash: string;
   /** What the cross-check found when it was taken, and the reason given for taking it anyway. */
   issues: IngestIssue[];
@@ -121,7 +122,11 @@ interface KicadSource {
 PartCard.kicad?: { footprint?: KicadSource; symbol?: KicadSource };
 ```
 
-`packageInfo` becomes the KiCad one (`parseKicadMod`'s, `family: 'other'` with explicit pads), so the
+(Built in 3a: `footprint` only; `symbol` comes with 3f. A file given as `text` is recorded as
+`<footprint name>.kicad_mod`, as the op has no file name.)
+
+`packageInfo` becomes the KiCad one (`parseKicadMod`'s, `family: 'other'` with explicit pads, keeping
+the card's `height_mm` and `mating`, which a `.kicad_mod` does not give), so the
 board, DRC, BOM, pick-and-place, STEP and the KiCad export use it unchanged. A card made from a KiCad
 symbol (story 2) has `provenance.source: 'kicad'` (new value) and `datasheet` from the symbol's
 `Datasheet` property. The Parts view and `get_part` show "Footprint from KiCad:

@@ -438,7 +438,8 @@ export class IngestState {
   }
 
   /**
-   * A footprint given to a library part in the design (set_footprint, from its datasheet drawing),
+   * A footprint given to a library part in the design (set_footprint, from its datasheet drawing, or
+   * use_kicad_footprint, with where it came from),
    * a pin arrangement given to its symbol (set_symbol layout, e.g. like a reference drawing) and
    * what its pins do (set_pin_descriptions) go back to the library part once committed, so the
    * Parts view and later designs have them.
@@ -450,6 +451,8 @@ export class IngestState {
       let next = lib;
       const pkg = own.packageInfo;
       if (pkg?.pads?.length && JSON.stringify(pkg) !== JSON.stringify(lib.packageInfo)) next = { ...next, packageInfo: pkg, package: pkg.name };
+      // where a KiCad footprint came from (use_kicad_footprint) goes with its pads
+      if (own.kicad && JSON.stringify(own.kicad) !== JSON.stringify(lib.kicad)) next = { ...next, kicad: own.kicad };
       if (own.customSymbol && own.symbolLayout && JSON.stringify(own.symbolLayout) !== JSON.stringify(lib.symbolLayout)) {
         next = { ...next, symbolLayout: own.symbolLayout, customSymbol: true };
         delete next.units;

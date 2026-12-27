@@ -402,6 +402,14 @@ export const EditPadsOp = z.object({
     .describe('Only the pads to change, each by number or index, with only the fields that change (mm, top view as get_part shows the pads)'),
 }).describe('Change some pads of a part\'s explicit footprint (as set_footprint gave it or the import read it): only the fields given change, every other pad, the body, height and mating stay. E.g. widen a connector\'s shell pads for its annular ring. Applies to every component of that part. For a new land pattern use set_footprint.');
 
+export const UseKicadFootprintOp = z.object({
+  op: z.literal('use_kicad_footprint'),
+  ref: componentRef.optional().describe('A component using the part, e.g. "U3"; applies to every component of that part, on every board. Or give part'),
+  part: z.string().min(3).optional().describe('Or the part id (a part this design carries), e.g. "ti:TPS54331DR"'),
+  text: z.string().min(1).describe('The text of the .kicad_mod file, as read'),
+  accept: z.string().trim().min(3).optional().describe('Take it although pads disagree with the datasheet (position, drill): the reason, after reading the datasheet\'s land pattern, e.g. "datasheet p. 31 land pattern is KiCad\'s". Never for a pin error'),
+}).describe('Use a KiCad footprint (.kicad_mod) for a part: held against its pins and its datasheet package. Pin errors are refused; a pad off the datasheet is refused unless accept gives a reason; warnings apply and are listed. Applies to every component of that part. For a footprint read off the datasheet, use set_footprint.');
+
 export const SetPolarityOp = z.object({
   op: z.literal('set_polarity'),
   ref: componentRef.describe('A component using the part, e.g. "D3"; applies to every component of that part'),
@@ -1295,6 +1303,7 @@ export const EditOp = z.discriminatedUnion('op', [
   ImportBoardOp,
   SetMatingOp,
   EditPadsOp,
+  UseKicadFootprintOp,
   SetPolarityOp,
   SetPinDescriptionsOp,
   SetEnclosureBriefOp,
