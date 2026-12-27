@@ -1729,6 +1729,7 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   set_symbol: 'follow',
   set_footprint: 'follow',
   edit_pads: 'follow',
+  use_kicad_footprint: 'follow',
   set_mating: null,
   set_polarity: null,
   set_pin_descriptions: null,

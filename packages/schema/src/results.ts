@@ -68,6 +68,10 @@ export type RejectionCode =
   | 'SYMBOL_STYLE'
   | 'SYMBOL_LAYOUT'
   | 'FOOTPRINT_INVALID'
+  /** use_kicad_footprint: the text is not a KiCad footprint. */
+  | 'KICAD_INVALID'
+  /** use_kicad_footprint: the footprint disagrees with the part's pins or its datasheet package. */
+  | 'KICAD_MISMATCH'
   | 'BOARD_INVALID'
   | 'FAB_INVALID'
   | 'FAB_UNKNOWN'

@@ -1,4 +1,4 @@
-import type { PackageInfo, SymbolLayout } from './ingest.ts';
+import type { IngestIssue, PackageInfo, SymbolLayout } from './ingest.ts';
 
 /**
  * Part Cards: the library format. A card describes a part logically (pins, parameters,
@@ -168,6 +168,22 @@ export interface PartCard {
    * says is interchangeable; never guessed. See docs/design/data-model.md.
    */
   swapGroups?: SwapGroup[];
+  /** Where its footprint came from when it is a KiCad one (use_kicad_footprint). See docs/design/kicad-import.md. */
+  kicad?: { footprint?: KicadSource };
+}
+
+/** A KiCad file a card's footprint was taken from, and what the cross-check found then. */
+export interface KicadSource {
+  /** "<Library>:<Name>" where it came from a found library; the file name where it was a file. */
+  from: string;
+  /** Hash of the file's text ("fnv1a:<hex>"): a library file changed since is noticed. */
+  hash: string;
+  /** What the cross-check found when it was taken (warnings, and the errors `accepted` took anyway). */
+  issues: IngestIssue[];
+  /** The reason given for taking it although pads disagree with the datasheet. */
+  accepted?: string;
+  /** The package it replaced (the datasheet's), so the check can run again. */
+  was?: PackageInfo;
 }
 
 /**
