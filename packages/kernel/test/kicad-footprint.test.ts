@@ -175,3 +175,62 @@ describe('use_kicad_footprint', () => {
     expect(use(k, { part: 'acme:NOPE' }).rejection?.code).toBe('PART_UNKNOWN');
   });
 });
+
+/** The flag an accepted mismatch leaves (step 3b). See docs/design/kicad-import.md §3, The finding. */
+describe('LIB.KICAD_FOOTPRINT', () => {
+  const moved = SOIC8.replace('(at -2.5 0.635)', '(at -3.0 0.635)');
+  const reason = 'datasheet p. 31 land pattern is KiCad\'s';
+  const found = (k: Kernel) => k.diagnostics().filter((x) => x.code === 'LIB.KICAD_FOOTPRINT');
+
+  it('flags a footprint taken with accept: the part, its components with their boards, the pad and the reason', () => {
+    const k = withOpamp();
+    ok(k, [{ op: 'use_kicad_footprint', ref: 'U7', text: moved, accept: reason }]);
+    const [f, ...rest] = found(k);
+    expect(rest).toEqual([]);
+    expect(f!.severity).toBe('info');
+    expect(f!.entities).toEqual(['U7', 'U8']);
+    expect(f!.message).toMatch(/acme:OPA8/);
+    expect(f!.message).toMatch(/U7 \(Main\), U8 \(LED board\)/);
+    expect(f!.message).toMatch(/SOIC-8_3\.9x4\.9mm_P1\.27mm\.kicad_mod/);
+    expect(f!.message).toMatch(/Pad 3: KiCad has its centre/);
+    expect(f!.message).toContain(`Accepted: ${reason}`);
+  });
+
+  it('names the components alone on a design of one board', () => {
+    const k = withOpamp();
+    const d = k.committedDesign();
+    delete d.components[Object.values(d.components).find((c) => c.refdes === 'U8')!.id];
+    for (const b of Object.keys(d.boards ?? {}).slice(1)) delete d.boards![b];
+    k.load(d);
+    ok(k, [{ op: 'use_kicad_footprint', ref: 'U7', text: moved, accept: reason }]);
+    const [f] = found(k);
+    expect(f!.entities).toEqual(['U7']);
+    expect(f!.message).not.toMatch(/\(Main\)/);
+  });
+
+  it('is not there after a clean footprint', () => {
+    const k = withOpamp();
+    ok(k, [{ op: 'use_kicad_footprint', ref: 'U7', text: SOIC8 }]);
+    expect(found(k)).toEqual([]);
+  });
+
+  it('goes with undo', () => {
+    const k = withOpamp();
+    ok(k, [{ op: 'use_kicad_footprint', ref: 'U7', text: moved, accept: reason }]);
+    k.accept();
+    expect(found(k)).toHaveLength(1);
+    k.undo();
+    expect(found(k)).toEqual([]);
+  });
+
+  it('get_part shows where the footprint came from, the issues and the reason', () => {
+    const k = withOpamp();
+    ok(k, [{ op: 'use_kicad_footprint', ref: 'U7', text: moved, accept: reason }]);
+    const p = k.query({ op: 'get_part', id: card.id }) as PartCard;
+    expect(p.kicad?.footprint).toMatchObject({
+      from: 'SOIC-8_3.9x4.9mm_P1.27mm.kicad_mod',
+      accepted: reason,
+      issues: [expect.objectContaining({ message: expect.stringMatching(/^Pad 3:/) })],
+    });
+  });
+});

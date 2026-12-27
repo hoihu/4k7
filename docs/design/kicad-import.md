@@ -6,7 +6,8 @@
 > doc is about what is left: finding the user's KiCad libraries or taking a file, and getting a KiCad
 > footprint or symbol into a part card from the CLI/MCP, the in-app agent and the UI, with the cross-check
 > findings shown. Step 3a is built: `use_kicad_footprint` with `text` (`useKicadFootprint`,
-> `packages/kernel/src/partops.ts`) and `PartCard.kicad.footprint`; so is
+> `packages/kernel/src/partops.ts`) and `PartCard.kicad.footprint`. Step 3b is built: `LIB.KICAD_FOOTPRINT`
+> (`kicadChecks`, `packages/kernel/src/checks.ts`) and the source line in the Parts view. So is
 > 3c-1, finding and reading the libraries in the server (`discoverKicad`, `resolveFootprint`,
 > `readKicadFile` in `tools/server/src/kicad.ts`, not called yet). Next is 3c-2: `footprint:
 > "<Lib>:<Name>"` read through `App.readSources` and the `/api/kicad/*` routes.
@@ -181,10 +182,12 @@ pads. `LIBRARY_FORMAT_VERSION` stays 1: both fields are optional.
 - It is a normal edit op: dry run, the agent's working copy, propose, undo. Rejecting the proposal leaves
   card and library as they were; once committed and saved, `adoptParts` puts it in the library part.
 
-**The finding.** `LIB.KICAD_FOOTPRINT` (`info`, `packages/kernel/src/checks.ts`) on each component of a
-card whose `kicad.footprint` was taken with `accept`: the disagreements and the reason, so the flag stays
-visible after the op and in a review. A changed library file (hash) adds a line to it; nothing re-reads it
-by itself.
+**The finding.** `LIB.KICAD_FOOTPRINT` (`info`, `packages/kernel/src/checks.ts`), one per card whose
+`kicad.footprint` was taken with `accept`, on the components using it (with their boards on a design of
+several): the KiCad footprint, the disagreements and the reason, so the flag stays visible after the op
+and in a review. A card no component uses has none; a clean footprint has none. `get_part` returns the
+card with its `kicad` source. (Not built: a changed library file (hash) adding a line to it, which needs
+the libraries read, 3c; nothing re-reads it by itself.)
 
 A symbol needs no op of its own for story 1: 4k7 draws its symbols, and pins come from the datasheet.
 Story 2 makes a new card, which is a library action and not a design op (below).

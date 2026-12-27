@@ -132,6 +132,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'LEDGER.PLACEMENT': {},
   'LEDGER.VIOLATED': {},
   // LIB
+  'LIB.KICAD_FOOTPRINT': {},
   'LIB.PART_MISSING': {},
   // PANEL
   'PANEL.HOLE': {},

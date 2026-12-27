@@ -246,7 +246,7 @@
     const own = app.designParts[lib.id];
     const card = withGivenPinText(lib, own);
     const pkg = own?.packageInfo;
-    return pkg?.pads?.length && JSON.stringify(pkg) !== JSON.stringify(lib.packageInfo) ? { ...card, packageInfo: pkg, package: pkg.name } : card;
+    return pkg?.pads?.length && JSON.stringify(pkg) !== JSON.stringify(lib.packageInfo) ? { ...card, packageInfo: pkg, package: pkg.name, ...(own?.kicad ? { kicad: own.kicad } : {}) } : card;
   });
   const shown = $derived(mode === 'import' ? ingest.card : part);
   $effect(() => {
@@ -475,6 +475,10 @@
       </div>
     {/if}
   </div>
+  {#if card.kicad?.footprint}
+    {@const kicadFp = card.kicad.footprint}
+    <p class="hint" title={kicadFp.issues.map((i) => i.message).join('\n')}>KiCad footprint: {kicadFp.from}{#if kicadFp.accepted}<span class="warn-text"> · differs from the datasheet, accepted: {kicadFp.accepted}</span>{/if}</p>
+  {/if}
   <table class="pins">
     <thead><tr><th>Pin</th>{#if card.units?.length}<th>Unit</th>{/if}<th>Name</th><th>Type</th><th>Max</th><th>Functions</th>{#if sheetDoc}<th>Page</th>{/if}</tr></thead>
     <tbody>
@@ -879,6 +883,7 @@
   .drop { border: 1.5px dashed var(--line-2); border-radius: 8px; padding: 14px 8px; text-align: center; color: var(--txt-3); font-size: 12px; cursor: pointer; }
   .drop.on, .drop:hover { border-color: var(--accent); color: var(--txt-2); }
   .hint { color: var(--txt-3); font-size: 11.5px; max-width: 640px; }
+  .warn-text { color: var(--warn); }
   .notice { background: var(--info-soft); color: var(--info); padding: 6px 10px; border-radius: 6px; font-size: 12px; max-width: 560px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent-txt); text-decoration: underline; cursor: pointer; font: inherit; }
   .notice .link { color: inherit; }
