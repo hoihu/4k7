@@ -22,6 +22,7 @@ import { packageThermal, seriesPaths, THERMAL_AMBIENT_C, THERMAL_JUNCTION_C, typ
 import { loadsDraw, statedLoads } from './current.ts';
 import { powerWalk } from './power.ts';
 import { mateChecks } from './mates.ts';
+import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { allocRefdes, applyWaivers, cardOf, componentsSorted, isGroundNet, isPowerNet, natCmp, netMembers, type NetPin } from './doc.ts';
 
 const DRIVERS = new Set(['out', 'bidir', 'tri', 'pwr_out', 'oc', 'passive']);
@@ -37,6 +38,7 @@ interface Ctx {
 export function runChecks(d: Design, placement?: SchematicView['constraintStatus'], why?: SchematicView['constraintWhy']): Diagnostic[] {
   const ctx: Ctx = { d, members: netMembers(d), out: [] };
   pinChecks(ctx);
+  kicadChecks(ctx);
   netChecks(ctx);
   powerChecks(ctx);
   requirementChecks(ctx);
@@ -111,6 +113,25 @@ function pinChecks(ctx: Ctx) {
         push(ctx, 'error', 'SEM.VALUE_MISSING', [c.refdes], `${c.refdes} has no ${k}.`);
       }
     }
+  }
+}
+
+/**
+ * A KiCad footprint taken although its pads disagree with the datasheet (use_kicad_footprint with
+ * accept): the flag stays visible after the op and in a review, with the disagreements and the reason.
+ * One finding per part, on its components. See docs/design/kicad-import.md §3, The finding.
+ */
+function kicadChecks(ctx: Ctx) {
+  const { d } = ctx;
+  const users = new Map<string, Component[]>();
+  for (const c of componentsSorted(d)) users.set(c.part, [...(users.get(c.part) ?? []), c]);
+  for (const [id, comps] of users) {
+    const src = cardOf(d, id)?.kicad?.footprint;
+    if (!src?.accepted) continue;
+    const who = multiBoard(d) ? comps.map((c) => `${c.refdes} (${boardNameOf(d, boardOf(d, c))})`).join(', ') : comps.map((c) => c.refdes).join(', ');
+    const issues = src.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ');
+    push(ctx, 'info', 'LIB.KICAD_FOOTPRINT', comps.map((c) => c.refdes),
+      `${who}: part ${id} has the KiCad footprint ${src.from}, taken although it disagrees with the datasheet. ${issues ? `${issues} ` : ''}Accepted: ${src.accepted}`);
   }
 }
 
