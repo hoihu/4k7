@@ -9,6 +9,8 @@
  * - Exports: files the app makes for the user next to the projects (the schematic PDF the agent's
  *   export_schematic_pdf writes), PUT exports/<name>: a PDF only, never a project file.
  * - Not files: the assembly houses' parts catalogues (/api/sourcing, see sourcing.ts).
+ * - The user's KiCad libraries, read only: /api/kicad/libraries and /api/kicad/file?id=<Lib>:<Name>
+ *   (kicad.ts; docs/design/kicad-import.md §3).
  *
  * Every request needs the access key (`authorization: Bearer <key>`). Requests from a page carry
  * its origin, which must be one of the app's (the server's own pages, the dev server); a website
@@ -24,6 +26,7 @@ import { secretsMatch } from './mcp.ts';
 import type { HttpHandler } from './server.ts';
 import { download as fetchPdf, isPdf, MAX_PDF_BYTES, pdfName } from './download.ts';
 import { partQuery, quoteRequest, type Sourcing } from './sourcing.ts';
+import { discoverKicad, readFootprint, type KicadHost } from './kicad.ts';
 
 export const PROJECT_EXT = '.twd.json';
 const RECORD_STORES = ['library', 'artwork', 'feedback'] as const;
@@ -46,6 +49,8 @@ export interface StorageOptions {
   reveal?: (dir: string) => void;
   /** Parts catalogues of assembly houses (/api/sourcing). */
   sourcing?: Sourcing;
+  /** Where the user's KiCad libraries are looked for (/api/kicad): this computer, or a test's. */
+  kicad?: () => KicadHost;
   log?: (msg: string) => void;
   /** Downloads a datasheet link (tests replace it). */
   download?: (url: string) => Promise<Uint8Array>;
@@ -251,6 +256,15 @@ export function storageHandler(opts: StorageOptions): HttpHandler {
           return json(200, { quote: await opts.sourcing.quote(house, order) });
         }
         return res.writeHead(405).end();
+      }
+
+      // the user's KiCad libraries: GET kicad/libraries (found, skipped, version); GET kicad/file?id=<Lib>:<Name>
+      // ({ text, path } of the footprint's .kicad_mod, or { error, candidates }: why not, and the closest names)
+      if (kind === 'kicad' && opts.kicad && parts.length === 2) {
+        if (m !== 'GET') return res.writeHead(405).end();
+        if (id === 'libraries') return json(200, discoverKicad(opts.kicad()));
+        if (id === 'file') return json(200, readFootprint(opts.kicad(), url.searchParams.get('id') ?? ''));
+        return notFound();
       }
 
       if (kind === 'projects') {

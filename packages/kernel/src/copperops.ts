@@ -1088,7 +1088,7 @@ export interface OpContext {
   helper?: HelperHooks;
   /** When the transaction's route ops must be done by (Date.now() ms). */
   deadline?: number;
-  /** The stored projects the app read for the transaction's import_block and import_board ops. */
+  /** What the app read for the transaction: the stored projects of its import_block and import_board ops, the KiCad footprints of its use_kicad_footprint ops. */
   sources?: ImportSources;
 }
 

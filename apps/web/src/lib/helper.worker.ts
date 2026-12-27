@@ -7,11 +7,11 @@
  * result; the main thread then applies the transaction in the kernel with those results, which lays
  * the same copper without routing again. One transaction per worker; a stop ends the worker.
  */
-import { Kernel } from '@4k7/kernel';
+import { Kernel, type ImportSources } from '@4k7/kernel';
 import type { Design, RouteHelperResult } from '@4k7/schema';
 
-self.onmessage = (e: MessageEvent<{ design: Design; tx: unknown; by: 'user' | 'agent' }>) => {
-  const { design, tx, by } = e.data;
+self.onmessage = (e: MessageEvent<{ design: Design; tx: unknown; by: 'user' | 'agent'; sources?: ImportSources }>) => {
+  const { design, tx, by, sources } = e.data;
   const results: Record<number, RouteHelperResult> = {};
   try {
     const r = new Kernel(design).transact(tx, by, {
@@ -21,7 +21,7 @@ self.onmessage = (e: MessageEvent<{ design: Design; tx: unknown; by: 'user' | 'a
         results[op] = result;
         self.postMessage({ done: { op, result } });
       },
-    });
+    }, sources);
     // (refused: the route ops done before the refusal still count, the kernel refuses the same way)
     self.postMessage({ finished: { ok: r.status === 'ok', results } });
   } catch (err) {

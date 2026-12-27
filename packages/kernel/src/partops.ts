@@ -6,6 +6,7 @@
 import { closestPackages, crossCheckKicadMod, footprintFor, generatedLayout, isBoxSymbol, isTwoPin, layoutText, packageOf, parseKicadMod, planUnits, standardPackage, symbolFor, toTopView } from '@4k7/parts';
 import { type Component, type Design, type EditOp, type ESeries, type IngestIssue, type OpResult, type PackageInfo, type PartCard, type PartPin, type SymbolLayout, type ValueSeries } from '@4k7/schema';
 import { hash } from './board.ts';
+import type { ImportSources } from './importops.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { cardOf, findComponent, natCmp, reject, resolveComponent, resolveUnitRef } from './doc.ts';
 import { remakeSymbols } from './drawing.ts';
@@ -201,8 +202,17 @@ export function editPads(d: Design, op: Extract<EditOp, { op: 'edit_pads' }>): O
  * reason; warnings apply and are kept with where the footprint came from (`PartCard.kicad`).
  * See docs/design/kicad-import.md §3.
  */
-export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kicad_footprint' }>): OpResult {
+export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kicad_footprint' }>, sources?: ImportSources): OpResult {
   if ((op.ref === undefined) === (op.part === undefined)) reject({ code: 'INVALID_OP', message: 'use_kicad_footprint needs ref (a component using the part) or part (its id), one of them.' });
+  if ((op.footprint === undefined) === (op.text === undefined)) reject({ code: 'INVALID_OP', message: 'use_kicad_footprint needs footprint (a KiCad lib id, "<Library>:<Name>") or text (the .kicad_mod file), one of them.' });
+  // a lib id was read by the app through the 4k7 server before the transaction (App.readSources)
+  let text = op.text!;
+  if (op.footprint !== undefined) {
+    const got = sources?.kicad?.[op.footprint];
+    if (!got) reject({ code: 'KICAD_UNKNOWN', message: `KiCad footprint ${op.footprint}: the KiCad libraries are read by the 4k7 server, which is not connected. Pass the .kicad_mod file as text, or connect the server.` });
+    if ('error' in got) reject({ code: 'KICAD_UNKNOWN', message: `KiCad footprint ${op.footprint}: ${got.error}.`, ...(got.candidates?.length ? { candidates: got.candidates } : {}) });
+    text = got.text;
+  }
   const card = op.ref !== undefined ? cardOf(d, resolveComponent(d, op.ref).part)! : d.parts[op.part!];
   if (!card) reject({ code: 'PART_UNKNOWN', message: `This design carries no part "${op.part}".`, candidates: Object.keys(d.parts).filter((id) => !id.startsWith('generic:')).slice(0, 8) });
   const comps = Object.values(d.components).filter((c) => c.part === card.id).sort((a, b) => natCmp(a.refdes, b.refdes));
@@ -210,7 +220,7 @@ export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kica
   if (card.id.startsWith('generic:') && users.length > 1) {
     reject({ code: 'FOOTPRINT_INVALID', message: `${card.id} is a generic part used by ${users.join(', ')}; its footprint follows each component's package parameter (set_param package).` });
   }
-  const parsed = parseKicadMod(op.text);
+  const parsed = parseKicadMod(text);
   if (!parsed.ok) reject({ code: 'KICAD_INVALID', message: `use_kicad_footprint for ${card.id}: ${parsed.reason}.` });
   const mod = parsed.mod;
   const said = (issues: IngestIssue[]) => issues.map((i) => i.message).join(' ');
@@ -245,8 +255,8 @@ export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kica
   copy.kicad = {
     ...copy.kicad,
     footprint: {
-      from: `${mod.name}.kicad_mod`,
-      hash: `fnv1a:${hash(op.text)}`,
+      from: op.footprint ?? `${mod.name}.kicad_mod`,
+      hash: `fnv1a:${hash(text)}`,
       issues,
       ...(sheetErrors.length ? { accepted: op.accept! } : {}),
       ...(was ? { was: structuredClone(was) } : {}),

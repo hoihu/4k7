@@ -1539,22 +1539,31 @@ class AppState {
   }
 
   /**
-   * The stored projects an input names, for the kernel: a list_blocks or get_board query's project, a transaction's
-   * import_block and import_board projects. Only ids the projects folder lists are read (docs/design/ops-api.md §7);
-   * undefined without a projects folder (the kernel then says so).
+   * What an input names outside the design, for the kernel: the stored projects of a list_blocks or get_board
+   * query's project and of a transaction's import_block and import_board ops, only ids the projects folder lists
+   * (docs/design/ops-api.md §7); and the KiCad footprints a transaction's use_kicad_footprint ops name by lib id,
+   * read by the server (docs/design/kicad-import.md §3). Undefined without the server (the kernel then says so).
    */
   private async readSources(input: unknown): Promise<ImportSources | undefined> {
-    const i = input as { op?: string; project?: unknown; ops?: { op?: string; project?: unknown }[] };
-    const named = i?.op === 'list_blocks' || (i?.op === 'get_board' && i.project !== undefined) ? [i.project] : Array.isArray(i?.ops) ? i.ops.filter((o) => o?.op === 'import_block' || o?.op === 'import_board').map((o) => o.project) : [];
+    const i = input as { op?: string; project?: unknown; ops?: { op?: string; project?: unknown; footprint?: unknown }[] };
+    const ops = Array.isArray(i?.ops) ? i.ops : [];
+    const named = i?.op === 'list_blocks' || (i?.op === 'get_board' && i.project !== undefined) ? [i.project] : ops.filter((o) => o?.op === 'import_block' || o?.op === 'import_board').map((o) => o.project);
     const ids = [...new Set(named.map((x) => String(x ?? '')))];
-    if (!ids.length || disk.status !== 'ok') return undefined;
-    const projects = (await disk.listProjects()).map((p) => p.id);
+    const libIds = [...new Set(ops.filter((o) => o?.op === 'use_kicad_footprint' && typeof o.footprint === 'string').map((o) => o.footprint as string))];
+    if ((!ids.length && !libIds.length) || disk.status !== 'ok') return undefined;
+    const projects = ids.length ? (await disk.listProjects()).map((p) => p.id) : [];
     const files: Record<string, string> = {};
     for (const id of ids.filter((x) => projects.includes(x))) {
       const text = await disk.loadProject(id).catch(() => undefined);
       if (text !== undefined) files[id] = text;
     }
-    return { projects, files };
+    if (!libIds.length) return { projects, files };
+    const kicad: NonNullable<ImportSources['kicad']> = {};
+    for (const id of libIds) {
+      const got = await disk.kicadFootprint(id).catch((e: Error) => ({ error: `the 4k7 server could not read it (${e.message})` }));
+      kicad[id] = got ?? { error: 'this 4k7 server does not read KiCad libraries (update it)' };
+    }
+    return { projects, files, kicad };
   }
 
   private async transactHelped(tx: unknown, by: 'user' | undefined, ops: RouteAsk[], sources?: ImportSources): Promise<TransactionResult> {
@@ -1567,7 +1576,7 @@ class AppState {
       if (!drawn && !ops.some((o) => o?.op === 'set_copper_mode')) return this.kernel.transact(tx, by, undefined, undefined, sources);
       // (the copper a move broke is laid again as two more route steps per board, after the last op)
       const after = Array.from({ length: 2 * (1 + Object.keys(design.boards ?? {}).length) }, (_, k) => ops.length + k);
-      const run = await this.runHelper(design, tx, by ?? 'agent', [...ops.flatMap((o, i) => (o?.op === 'route' ? [i] : [])), ...after], what);
+      const run = await this.runHelper(design, tx, by ?? 'agent', sources, [...ops.flatMap((o, i) => (o?.op === 'route' ? [i] : [])), ...after], what);
       if (!run) return this.kernel.transact(tx, by, undefined, undefined, sources);
       const r = await this.kernel.transact(tx, by, run.results, rev, sources);
       if (r.rejection?.code !== 'STALE') return r;
@@ -1581,7 +1590,7 @@ class AppState {
    * failed: the kernel then routes itself). Stop keeps the best the running op had found and
    * nothing for the route ops not started.
    */
-  private runHelper(design: Design, tx: unknown, by: 'user' | 'agent', routeOps: number[], what: string): Promise<{ results: Record<number, RouteHelperResult>; stopped: boolean } | null> {
+  private runHelper(design: Design, tx: unknown, by: 'user' | 'agent', sources: ImportSources | undefined, routeOps: number[], what: string): Promise<{ results: Record<number, RouteHelperResult>; stopped: boolean } | null> {
     return new Promise((resolve) => {
       const worker = new Worker(new URL('./helper.worker.ts', import.meta.url), { type: 'module' });
       const results: Record<number, RouteHelperResult> = {};
@@ -1608,7 +1617,7 @@ class AppState {
         else if (m.error) end(null);
       };
       worker.onerror = () => end(null);
-      worker.postMessage({ design, tx, by });
+      worker.postMessage({ design, tx, by, sources });
     });
   }
 

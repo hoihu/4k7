@@ -155,6 +155,16 @@ class Disk {
     await this.#req('PUT', `datasheets/${hash}${ifAbsent ? '?ifAbsent=1' : ''}`, sheet.data, { 'content-type': 'application/pdf', 'x-name': encodeURIComponent(sheet.name) });
   }
 
+  /**
+   * A footprint of the user's KiCad libraries by lib id `<Library>:<Name>`, read by the server: its text, or why
+   * there is none with the closest names. Null: an older server that does not read KiCad libraries.
+   * See docs/design/kicad-import.md §3.
+   */
+  async kicadFootprint(id: string): Promise<{ text: string } | { error: string; candidates?: string[] } | null> {
+    const r = await this.#req('GET', `kicad/file?id=${encodeURIComponent(id)}`);
+    return r ? ((await r.json()) as { text: string } | { error: string; candidates?: string[] }) : null;
+  }
+
   /** Have the server download the datasheet behind a link and keep it (once per link). Null: an older server. */
   async fetchDatasheet(url: string): Promise<{ hash: string; name: string } | null> {
     const r = await this.#req('POST', 'datasheets/fetch', JSON.stringify({ url }), { 'content-type': 'application/json' });

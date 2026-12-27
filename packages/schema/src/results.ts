@@ -70,6 +70,8 @@ export type RejectionCode =
   | 'FOOTPRINT_INVALID'
   /** use_kicad_footprint: the text is not a KiCad footprint. */
   | 'KICAD_INVALID'
+  /** use_kicad_footprint: no footprint of that lib id in the user's KiCad libraries, or no server to read them. */
+  | 'KICAD_UNKNOWN'
   /** use_kicad_footprint: the footprint disagrees with the part's pins or its datasheet package. */
   | 'KICAD_MISMATCH'
   | 'BOARD_INVALID'

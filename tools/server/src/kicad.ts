@@ -3,10 +3,13 @@
  * found, its global `fp-lib-table` and `sym-lib-table` with their `${VAR}`s expanded, or the stock
  * library dirs where there are no tables; and the reading of a footprint by `<Library>:<Name>`, refusing
  * any file that is not in a library found. Everything here is a pure function of (platform, env, home,
- * files): the file system comes in as a `KicadFiles` view, so tests need no KiCad. The paths and the table
- * grammar follow KiCad's source at tag 10.0.0. See docs/design/kicad-import.md §3.
+ * files): the file system comes in as a `KicadFiles` view, so tests need no KiCad; `diskFiles` and `diskHost`
+ * at the end are the real one, for the server's /api/kicad routes. The paths and the table grammar follow
+ * KiCad's source at tag 10.0.0. See docs/design/kicad-import.md §3.
  */
 
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { child, children, parseSexpr, text, type SNode } from '@4k7/parts';
 
@@ -18,6 +21,8 @@ export interface KicadFiles {
   list(dir: string): string[] | null;
   /** A file's text, or null when it cannot be read. */
   read(path: string): string | null;
+  /** The path with every symlink resolved, or null when it is not there (the disk's view has it; a test's may not). */
+  real?(path: string): string | null;
 }
 
 export interface KicadHost {
@@ -376,7 +381,8 @@ export function resolveFootprint(libs: KicadLibraries, id: string, files: KicadF
 /**
  * A file's text, only if it is a footprint directly in a found `.pretty` library or a found `.kicad_sym`
  * library, with that kind's extension. The path is checked as written (no `..`, absolute) and compared
- * after normalising the string only, so nothing outside the libraries is ever read.
+ * after normalising the string; where the file view resolves symlinks (the disk's does), the file they lead to
+ * must be in a found library too, so nothing outside the libraries is ever read.
  */
 export function readKicadFile(libs: KicadLibraries, path: string, kind: KicadKind, files: KicadFiles): { text: string } | { error: string } {
   const { platform } = libs;
@@ -389,6 +395,58 @@ export function readKicadFile(libs: KicadLibraries, path: string, kind: KicadKin
   const mine = libs.libraries.filter((l) => l.kind === kind);
   if (kind === 'footprint' && !mine.some((l) => key(l.path) === key(p.dirname(n)))) return { error: `${path}: not in a KiCad footprint library found` };
   if (kind === 'symbol' && !mine.some((l) => key(l.path) === key(n))) return { error: `${path}: not a KiCad symbol library found` };
-  const t = files.read(n);
+  // where the disk resolves symlinks, the file it leads to must be in a library found too (a link in a
+  // .pretty dir pointing elsewhere is refused), compared with the libraries' own resolved paths
+  let at = n;
+  if (files.real) {
+    const r = files.real(n);
+    if (r === null) return { error: `${path}: could not read the file` };
+    const reals = mine.map((l) => files.real!(l.path)).filter((x): x is string => x !== null).map(key);
+    if (kind === 'footprint' ? !reals.includes(key(p.dirname(r))) : !reals.includes(key(r))) return { error: `${path}: a link to a file outside the KiCad libraries found` };
+    at = r;
+  }
+  const t = files.read(at);
   return t === null ? { error: `${path}: could not read the file` } : { text: t };
+}
+
+/** A footprint's text by `<Library>:<Name>`, from the libraries found on this host. */
+export function readFootprint(h: KicadHost, id: string): { text: string; path: string } | { error: string; candidates: string[] } {
+  const libs = discoverKicad(h);
+  const at = resolveFootprint(libs, id, h.files);
+  if ('error' in at) return at;
+  const r = readKicadFile(libs, at.path, 'footprint', h.files);
+  return 'error' in r ? { error: r.error, candidates: [] } : { text: r.text, path: at.path };
+}
+
+/* ------------------------------- the disk ------------------------------- */
+
+/** The real file system as discovery reads it, with symlinks resolved before a file is read. */
+export const diskFiles: KicadFiles = {
+  exists: (path) => existsSync(path),
+  list: (dir) => {
+    try {
+      return statSync(dir).isDirectory() ? readdirSync(dir) : null;
+    } catch {
+      return null;
+    }
+  },
+  read: (path) => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  },
+  real: (path) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return null;
+    }
+  },
+};
+
+/** This computer, for discoverKicad. */
+export function diskHost(): KicadHost {
+  return { platform: process.platform, env: process.env, home: homedir(), files: diskFiles };
 }
