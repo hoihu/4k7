@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { storageHandler } from '../src/storage.ts';
-import { diskFiles, discoverKicad, readKicadFile, type KicadHost } from '../src/kicad.ts';
+import { diskFiles, discoverKicad, KICAD_SEARCH_LIMIT, readKicadFile, type KicadHost, type KicadSearch } from '../src/kicad.ts';
+import { fakeKicad as fake, MOD } from './kicad-fixture.ts';
 
 /**
  * The /api/kicad routes on a fake KiCad in a temp dir (a config dir with an fp-lib-table naming a .pretty dir),
@@ -12,27 +13,11 @@ import { diskFiles, discoverKicad, readKicadFile, type KicadHost } from '../src/
  */
 
 const KEY = '0cd22f19-30de-4d39-9287-ab0123456789';
-const MOD = '(footprint "R_0603" (layer "F.Cu") (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu")))';
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const c of cleanups.splice(0).reverse()) c();
 });
-
-/** A KiCad 9 config dir whose fp-lib-table names one library, Lib, with R_0603 in it; a file outside it. */
-function fakeKicad(): { host: KicadHost; root: string; pretty: string; outside: string } {
-  const root = mkdtempSync(join(tmpdir(), '4k7-kicad-'));
-  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const cfg = join(root, 'cfg', '9.0');
-  const pretty = join(root, 'libs', 'Lib.pretty');
-  mkdirSync(cfg, { recursive: true });
-  mkdirSync(pretty, { recursive: true });
-  // KiCad writes the uri with forward slashes on every platform
-  writeFileSync(join(cfg, 'fp-lib-table'), `(fp_lib_table (version 7)\n  (lib (name "Lib")(type "KiCad")(uri "${pretty.replace(/\\/g, '/')}")(options "")(descr "mine"))\n)\n`);
-  writeFileSync(join(pretty, 'R_0603.kicad_mod'), MOD);
-  const outside = join(root, 'secret.kicad_mod');
-  writeFileSync(outside, '(footprint "SECRET")');
-  return { host: { platform: process.platform, env: { KICAD_CONFIG_HOME: join(root, 'cfg') }, home: root, files: diskFiles }, root, pretty, outside };
-}
+const fakeKicad = () => fake(cleanups);
 
 async function start(host: KicadHost) {
   const root = mkdtempSync(join(tmpdir(), '4k7-kicad-store-'));
@@ -51,7 +36,7 @@ const file = (id: string) => `kicad/file?id=${encodeURIComponent(id)}`;
 describe('/api/kicad', () => {
   it('needs the access key and one of the app\'s origins', async () => {
     const { api, port } = await start(fakeKicad().host);
-    for (const path of ['kicad/libraries', file('Lib:R_0603')]) {
+    for (const path of ['kicad/libraries', file('Lib:R_0603'), 'kicad/search?q=R_0603']) {
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`)).status, path).toBe(401);
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`, { headers: { authorization: 'Bearer nope' } })).status, path).toBe(401);
       expect((await api(path, { headers: { origin: 'https://evil.example' } })).status, path).toBe(403);
@@ -116,5 +101,41 @@ describe('/api/kicad', () => {
     writeFileSync(join(root, 'cfg', '9.0', 'fp-lib-table'), `(fp_lib_table (version 7)\n  (lib (name "Lib")(type "KiCad")(uri "${linked}")(options "")(descr ""))\n)\n`);
     const { api } = await start(host);
     expect(await (await api(file('Lib:R_0603'))).json()).toMatchObject({ text: MOD });
+  });
+
+  describe('search', () => {
+    const search = async (api: (p: string) => Promise<Response>, q: string, limit?: number) =>
+      (await (await api(`kicad/search?q=${encodeURIComponent(q)}${limit ? `&limit=${limit}` : ''}`)).json()) as KicadSearch & { error?: string };
+
+    it('finds a footprint by words of its lib id, case ignored, with its lib id', async () => {
+      const { host, pretty } = fakeKicad();
+      writeFileSync(join(pretty, 'R_0805.kicad_mod'), MOD);
+      writeFileSync(join(pretty, 'C_0603.kicad_mod'), MOD);
+      writeFileSync(join(pretty, 'notes.txt'), 'not a footprint');
+      const { api } = await start(host);
+      expect(await search(api, 'r_0603')).toEqual({ query: 'r_0603', footprints: [{ id: 'Lib:R_0603', library: 'Lib', name: 'R_0603' }], total: 1, libraries: 1 });
+      // every word, in any order; the library's name counts
+      expect((await search(api, '0603 lib')).footprints.map((f) => f.id)).toEqual(['Lib:C_0603', 'Lib:R_0603']);
+      // a name equal to the query, then one starting with it, first
+      expect((await search(api, 'R_0')).footprints.map((f) => f.id)).toEqual(['Lib:R_0603', 'Lib:R_0805']);
+      expect((await search(api, 'txt')).footprints).toEqual([]);
+    });
+
+    it('says so for an empty query and finds nothing where nothing matches', async () => {
+      const { api } = await start(fakeKicad().host);
+      expect(await search(api, '  ')).toEqual({ error: expect.stringMatching(/give words/) });
+      expect(await search(api, 'QFN-48')).toEqual({ query: 'QFN-48', footprints: [], total: 0, libraries: 1 });
+    });
+
+    it('lists at most the cap, saying how many matched', async () => {
+      const { host, pretty } = fakeKicad();
+      for (let i = 0; i < KICAD_SEARCH_LIMIT + 20; i++) writeFileSync(join(pretty, `C_${String(i).padStart(3, '0')}.kicad_mod`), MOD);
+      const { api } = await start(host);
+      const all = await search(api, 'C_');
+      expect(all.footprints).toHaveLength(KICAD_SEARCH_LIMIT);
+      expect(all.total).toBe(KICAD_SEARCH_LIMIT + 20);
+      expect(all.footprints[0]!.id).toBe('Lib:C_000');
+      expect((await search(api, 'C_', 5)).footprints.map((f) => f.name)).toEqual(['C_000', 'C_001', 'C_002', 'C_003', 'C_004']);
+    });
   });
 });

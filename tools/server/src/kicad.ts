@@ -418,6 +418,54 @@ export function readFootprint(h: KicadHost, id: string): { text: string; path: s
   return 'error' in r ? { error: r.error, candidates: [] } : { text: r.text, path: at.path };
 }
 
+/** At most this many footprints in a search's answer, unless asked for fewer. */
+export const KICAD_SEARCH_LIMIT = 50;
+
+export interface KicadSearchHit {
+  /** `<Library>:<Name>`, as use_kicad_footprint and kicad_library show take it. */
+  id: string;
+  library: string;
+  name: string;
+}
+
+export interface KicadSearch {
+  query: string;
+  /** Best first: the name equal to the query, then starting with it, then the rest; then by lib id. */
+  footprints: KicadSearchHit[];
+  /** How many matched in all (more than `footprints` holds when the cap cut it). */
+  total: number;
+  /** How many footprint libraries were searched. */
+  libraries: number;
+}
+
+/**
+ * Footprints of the libraries found whose lib id `<Library>:<Name>` holds every word of the query, case
+ * ignored (e.g. "soic 8 3.9"). Only names: no file is read, so a search over KiCad's stock libraries
+ * (some 15,000 footprints) stays quick. An empty query finds nothing; at most `limit` are listed.
+ */
+export function searchFootprints(h: KicadHost, query: string, limit = KICAD_SEARCH_LIMIT): KicadSearch | { error: string } {
+  const q = query.trim();
+  const words = q.toUpperCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return { error: 'give words of the footprint\'s name, e.g. "SOIC-8" or "Package_SO 3.9x4.9"' };
+  const cap = Math.max(1, Math.min(KICAD_SEARCH_LIMIT * 4, Math.floor(limit) || KICAD_SEARCH_LIMIT));
+  const libs = discoverKicad(h).libraries.filter((l) => l.kind === 'footprint');
+  const whole = q.toUpperCase();
+  const rank = (name: string) => (name.toUpperCase() === whole ? 0 : name.toUpperCase().startsWith(whole) ? 1 : 2);
+  const hits: (KicadSearchHit & { rank: number })[] = [];
+  for (const l of libs) {
+    for (const e of h.files.list(l.path) ?? []) {
+      if (!e.endsWith(EXT.footprint)) continue;
+      const name = e.slice(0, -EXT.footprint.length);
+      const id = `${l.name}:${name}`;
+      const key = id.toUpperCase();
+      if (words.every((w) => key.includes(w))) hits.push({ id, library: l.name, name, rank: rank(name) });
+    }
+  }
+  // code-point order, not the locale's: the same answer on every computer
+  hits.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { query: q, footprints: hits.slice(0, cap).map(({ rank: _, ...x }) => x), total: hits.length, libraries: libs.length };
+}
+
 /* ------------------------------- the disk ------------------------------- */
 
 /** The real file system as discovery reads it, with symlinks resolved before a file is read. */

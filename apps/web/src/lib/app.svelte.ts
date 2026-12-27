@@ -60,6 +60,7 @@ import { checkBoard } from './netcheckClient.ts';
 import { FabWatch, fabRefusal } from './fabFindings.ts';
 import { colourLegend, fabPicture } from './gerberDraw.ts';
 import { sourcingTool } from './sourcing.ts';
+import { kicadLibraryTool } from './kicadLibrary.ts';
 import { fabRefreshPrompt } from './fabRefresh.ts';
 import {
   DEFAULT_SETTINGS,
@@ -1247,6 +1248,15 @@ class AppState {
       }
       case 'sourcing':
         return sourcingTool(input, { stock: (boards, h) => this.sourcing.checkStock(boards, h), cost: (boards, h) => this.sourcing.checkCost(boards, h), values: (boards, h) => this.sourcing.checkValues(boards, h) }, this.sourcing.house);
+      // the user's KiCad libraries, read by the server; show against reads the working copy, changes nothing
+      case 'kicad_library':
+        return kicadLibraryTool(input, {
+          connected: () => disk.status === 'ok',
+          libraries: () => disk.kicadLibraries(),
+          search: (text, limit) => disk.kicadSearch(text, limit),
+          footprint: (id) => disk.kicadFootprint(id),
+          design: () => this.kernel.draftDesign(),
+        });
       case 'import_part': {
         const args = ImportPartInput.safeParse(input);
         if (!args.success) return fail('import', args.error.message);

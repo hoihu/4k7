@@ -3,12 +3,12 @@
  * with, its polarity, what its pins do, the name of a part, and the defaults generic parts are
  * chosen by.
  */
-import { closestPackages, crossCheckKicadMod, footprintFor, generatedLayout, isBoxSymbol, isTwoPin, layoutText, packageOf, parseKicadMod, planUnits, standardPackage, symbolFor, toTopView } from '@4k7/parts';
+import { closestPackages, crossCheckKicadMod, type ParsedKicadMod, footprintFor, generatedLayout, isBoxSymbol, isTwoPin, layoutText, packageOf, parseKicadMod, planUnits, standardPackage, symbolFor, toTopView } from '@4k7/parts';
 import { type Component, type Design, type EditOp, type ESeries, type IngestIssue, type OpResult, type PackageInfo, type PartCard, type PartPin, type SymbolLayout, type ValueSeries } from '@4k7/schema';
 import { hash } from './board.ts';
 import type { ImportSources } from './importops.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
-import { cardOf, findComponent, natCmp, reject, resolveComponent, resolveUnitRef } from './doc.ts';
+import { cardOf, findComponent, natCmp, reject, RejectError, resolveComponent, resolveUnitRef } from './doc.ts';
 import { remakeSymbols } from './drawing.ts';
 import { polarityOf } from './marks.ts';
 
@@ -195,10 +195,80 @@ export function editPads(d: Design, op: Extract<EditOp, { op: 'edit_pads' }>): O
   return { op: 'edit_pads', effect: `${users.join(', ')}: ${changed.size} pad${changed.size === 1 ? '' : 's'} of ${info.name} changed (${[...new Set(list)].join(', ')}); the other ${pads.length - changed.size} as before`, ids: [card.id] };
 }
 
+/** A KiCad footprint held against a part: the card, its components, the parsed file and what disagrees. */
+export interface KicadFootprintCheck {
+  card: PartCard;
+  comps: Component[];
+  mod: ParsedKicadMod;
+  /** The datasheet's package it was held against, if there is one. */
+  was?: PackageInfo;
+  /** Pads against the part's pins (errors: a footprint for another variant). */
+  pinIssues: IngestIssue[];
+  /** Pads against the datasheet's package (errors: position, drill; warnings: size). */
+  sheetIssues: IngestIssue[];
+}
+
+/**
+ * The check use_kicad_footprint runs, changing nothing: the part named by `ref` or `part`, the file
+ * parsed, its pads against the part's pins and against the datasheet's package (the one a KiCad footprint
+ * replaced before, else the card's, else the standard package of its name). Rejects an unknown part or a
+ * file that does not parse. See docs/design/kicad-import.md §3.
+ */
+export function checkKicadFootprint(d: Design, target: { ref?: string; part?: string }, text: string, what = 'use_kicad_footprint'): KicadFootprintCheck {
+  const card = target.ref !== undefined ? cardOf(d, resolveComponent(d, target.ref).part)! : d.parts[target.part!];
+  if (!card) reject({ code: 'PART_UNKNOWN', message: `This design carries no part "${target.part}".`, candidates: Object.keys(d.parts).filter((id) => !id.startsWith('generic:')).slice(0, 8) });
+  const comps = Object.values(d.components).filter((c) => c.part === card.id).sort((a, b) => natCmp(a.refdes, b.refdes));
+  const parsed = parseKicadMod(text);
+  if (!parsed.ok) reject({ code: 'KICAD_INVALID', message: `${what} for ${card.id}: ${parsed.reason}.` });
+  const mod = parsed.mod;
+  const pinIssues = crossCheckKicadMod(mod, { pins: card.pins });
+  const was = card.kicad?.footprint?.was ?? card.packageInfo ?? (card.package ? (standardPackage(card.package, card.pins.length) ?? undefined) : undefined);
+  const sheetIssues = was ? crossCheckKicadMod(mod, { pins: card.pins, package: was }).slice(pinIssues.length) : [];
+  return { card, comps, mod, ...(was ? { was } : {}), pinIssues, sheetIssues };
+}
+
+/** Who uses a part: its refdes, with the board of each on a design of several. */
+const usersOf = (d: Design, comps: Component[]) => (!comps.length ? 'no component uses it yet' : multiBoard(d) ? comps.map((c) => `${c.refdes} (${boardNameOf(d, boardOf(d, c))})`).join(', ') : comps.map((c) => c.refdes).join(', '));
+
+/**
+ * What use_kicad_footprint would make of a footprint for a part, without changing the design (the
+ * kicad_library tool's `show against`): the part and who uses it, the package it is held against, the
+ * errors and warnings, and whether the op would take it as it is, only with accept, or not at all.
+ * `against` is a part id the design carries, else a component's refdes.
+ */
+export function kicadFootprintVerdict(d: Design, against: string, text: string):
+  | { part: string; used_by: string; checked_against: string | null; errors: string[]; warnings: string[]; verdict: string }
+  | { error: string; candidates?: string[] } {
+  try {
+    const c = checkKicadFootprint(d, d.parts[against] ? { part: against } : { ref: against }, text, 'kicad_library show');
+    const all = [...c.pinIssues, ...c.sheetIssues];
+    const pinErrors = c.pinIssues.some((i) => i.severity === 'error');
+    const sheetErrors = c.sheetIssues.some((i) => i.severity === 'error');
+    const shared = c.card.id.startsWith('generic:') && c.comps.length > 1;
+    const verdict = shared
+      ? `use_kicad_footprint refuses it: ${c.card.id} is a generic part shared by several components (their footprint follows set_param package)`
+      : pinErrors
+        ? 'use_kicad_footprint refuses it: a pin error (another variant, or wrong pin numbers), which accept does not take'
+        : sheetErrors
+          ? "use_kicad_footprint refuses it unless accept gives the reason: read the datasheet's land pattern first"
+          : `use_kicad_footprint takes it${all.length ? ', with the warnings kept' : ''}`;
+    return {
+      part: c.card.id,
+      used_by: usersOf(d, c.comps),
+      checked_against: c.was?.name ?? null,
+      errors: all.filter((i) => i.severity === 'error').map((i) => i.message),
+      warnings: all.filter((i) => i.severity !== 'error').map((i) => i.message),
+      verdict,
+    };
+  } catch (e) {
+    if (e instanceof RejectError) return { error: e.rejection.message, ...(e.rejection.candidates?.length ? { candidates: e.rejection.candidates } : {}) };
+    throw e;
+  }
+}
+
 /**
  * Use a KiCad footprint file for a part: parsed, then held against the part's pins and the
- * datasheet's package (the one a KiCad footprint replaced before, else the card's, else the standard
- * package of its name). Pin errors refuse; pads off the datasheet refuse unless `accept` gives a
+ * datasheet's package (checkKicadFootprint). Pin errors refuse; pads off the datasheet refuse unless `accept` gives a
  * reason; warnings apply and are kept with where the footprint came from (`PartCard.kicad`).
  * See docs/design/kicad-import.md §3.
  */
@@ -213,27 +283,19 @@ export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kica
     if ('error' in got) reject({ code: 'KICAD_UNKNOWN', message: `KiCad footprint ${op.footprint}: ${got.error}.`, ...(got.candidates?.length ? { candidates: got.candidates } : {}) });
     text = got.text;
   }
-  const card = op.ref !== undefined ? cardOf(d, resolveComponent(d, op.ref).part)! : d.parts[op.part!];
-  if (!card) reject({ code: 'PART_UNKNOWN', message: `This design carries no part "${op.part}".`, candidates: Object.keys(d.parts).filter((id) => !id.startsWith('generic:')).slice(0, 8) });
-  const comps = Object.values(d.components).filter((c) => c.part === card.id).sort((a, b) => natCmp(a.refdes, b.refdes));
+  const { card, comps, mod, was, pinIssues, sheetIssues } = checkKicadFootprint(d, op, text);
   const users = comps.map((c) => c.refdes);
   if (card.id.startsWith('generic:') && users.length > 1) {
     reject({ code: 'FOOTPRINT_INVALID', message: `${card.id} is a generic part used by ${users.join(', ')}; its footprint follows each component's package parameter (set_param package).` });
   }
-  const parsed = parseKicadMod(text);
-  if (!parsed.ok) reject({ code: 'KICAD_INVALID', message: `use_kicad_footprint for ${card.id}: ${parsed.reason}.` });
-  const mod = parsed.mod;
   const said = (issues: IngestIssue[]) => issues.map((i) => i.message).join(' ');
 
   // the pins first: a footprint for another variant, or wrong pin numbers, is never taken
-  const pinIssues = crossCheckKicadMod(mod, { pins: card.pins });
   const pinErrors = pinIssues.filter((i) => i.severity === 'error');
   if (pinErrors.length) {
     reject({ code: 'KICAD_MISMATCH', message: `KiCad footprint ${mod.name} does not fit ${card.id}'s pins: ${said(pinErrors)} It is for another variant or the pin numbers are wrong: fix the part's pins or pick another footprint (accept does not take a pin error).`, candidates: card.pins.map((p) => p.number) });
   }
   // then against the datasheet's package
-  const was = card.kicad?.footprint?.was ?? card.packageInfo ?? (card.package ? (standardPackage(card.package, card.pins.length) ?? undefined) : undefined);
-  const sheetIssues = was ? crossCheckKicadMod(mod, { pins: card.pins, package: was }).slice(pinIssues.length) : [];
   const sheetErrors = sheetIssues.filter((i) => i.severity === 'error');
   if (sheetErrors.length && !op.accept) {
     const pads = [...new Set(sheetErrors.flatMap((i) => /^Pad (\S+):/.exec(i.message)?.[1] ?? []))];
@@ -270,7 +332,7 @@ export function useKicadFootprint(d: Design, op: Extract<EditOp, { op: 'use_kica
   const c1 = fp.footprint.courtyard;
   const c2 = mod.footprint.courtyard;
   if (Math.abs(c1.w - c2.w) > 0.05 || Math.abs(c1.h - c2.h) > 0.05) lines.push(`KiCad's ${c2.w} × ${c2.h} mm courtyard is not kept: 4k7 draws ${c1.w} × ${c1.h} mm round the body and pads.`);
-  const who = !users.length ? 'no component uses it yet' : multiBoard(d) ? comps.map((c) => `${c.refdes} (${boardNameOf(d, boardOf(d, c))})`).join(', ') : users.join(', ');
+  const who = usersOf(d, comps);
   const accepted = sheetErrors.length ? ` Taken although it disagrees with the datasheet (accepted: ${op.accept}).` : '';
   return {
     op: 'use_kicad_footprint',
