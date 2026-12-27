@@ -60,7 +60,7 @@ import { checkBoard } from './netcheckClient.ts';
 import { FabWatch, fabRefusal } from './fabFindings.ts';
 import { colourLegend, fabPicture } from './gerberDraw.ts';
 import { sourcingTool } from './sourcing.ts';
-import { kicadLibraryTool } from './kicadLibrary.ts';
+import { kicadLibraryTool, type KicadLibraryPort } from './kicadLibrary.ts';
 import { fabRefreshPrompt } from './fabRefresh.ts';
 import {
   DEFAULT_SETTINGS,
@@ -912,6 +912,20 @@ class AppState {
     return this.userEdit(`Remove sheet ${name}`, [{ op: 'remove_sheet', sheet: name }]);
   }
 
+  /**
+   * The user's KiCad libraries, read by the server, and the working copy to check a footprint against: for the
+   * kicad_library tool and the Parts view's KiCad footprint dialog. See docs/design/kicad-import.md §3.
+   */
+  kicadPort(): KicadLibraryPort {
+    return {
+      connected: () => disk.status === 'ok',
+      libraries: () => disk.kicadLibraries(),
+      search: (text, limit) => disk.kicadSearch(text, limit),
+      footprint: (id) => disk.kicadFootprint(id),
+      design: () => this.kernel.draftDesign(),
+    };
+  }
+
   /** A direct user edit (e.g. removing a ledger entry) commits immediately, attributed to the user. */
   async userEdit(summary: string, ops: unknown[]): Promise<boolean> {
     if (this.k?.proposal) {
@@ -1250,13 +1264,7 @@ class AppState {
         return sourcingTool(input, { stock: (boards, h) => this.sourcing.checkStock(boards, h), cost: (boards, h) => this.sourcing.checkCost(boards, h), values: (boards, h) => this.sourcing.checkValues(boards, h) }, this.sourcing.house);
       // the user's KiCad libraries, read by the server; show against reads the working copy, changes nothing
       case 'kicad_library':
-        return kicadLibraryTool(input, {
-          connected: () => disk.status === 'ok',
-          libraries: () => disk.kicadLibraries(),
-          search: (text, limit) => disk.kicadSearch(text, limit),
-          footprint: (id) => disk.kicadFootprint(id),
-          design: () => this.kernel.draftDesign(),
-        });
+        return kicadLibraryTool(input, this.kicadPort());
       case 'import_part': {
         const args = ImportPartInput.safeParse(input);
         if (!args.success) return fail('import', args.error.message);

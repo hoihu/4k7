@@ -13,7 +13,9 @@
 > `/api/kicad/file` (`tools/server/src/storage.ts`), and `footprint: "<Lib>:<Name>"` read through
 > `App.readSources` into `sources.kicad`. So is 3d: the `kicad_library` tool (`libraries`, `search`, `show`;
 `apps/web/src/lib/kicadLibrary.ts`), `/api/kicad/search` (`searchFootprints`) and `kicadFootprintVerdict`
-(`partops.ts`), the op's check without the op. Next is 3e, the Parts view dialog.
+(`partops.ts`), the op's check without the op. So is 3e: the Parts view's **Use KiCad footprint…** dialog
+(`KicadFootprintDialog.svelte`, `apps/web/src/lib/kicadDialog.ts`, [ui](ui.md) §4a). Next is 3f, parts from KiCad
+symbols.
 
 ## 1. What exists
 
@@ -230,7 +232,8 @@ Story 2 makes a new card, which is a library action and not a design op (below).
 Parts view, a part's Footprint pane: **KiCad footprint…** opens a dialog with a search over the found
 libraries and a drop zone / file picker; the chosen footprint is drawn beside the current one
 (`FootprintView.svelte`) with the cross-check listed (errors first). **Use it** runs `use_kicad_footprint`
-(by `user`) when the design uses the part, else changes the library part after the same check in the tab;
+(by `user`) when the design uses the part (built in 3e: the button is in the part's header and is off for a
+part the design does not use; changing a library part alone is not built);
 on errors about the datasheet the button becomes **Use it anyway…**, which asks for the reason. Parts →
 **+ Import** gets a second tab, **From KiCad**, for story 2. Settings shows the libraries found and the
 ones skipped.
@@ -253,7 +256,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3c-1 (built) | Library discovery and reading in the server, as pure functions | `tools/server/src/kicad.ts` | server (`kicad.test.ts`): discovery for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, nested tables, skipped entries; stock dirs without tables; `<Lib>:<Name>` resolved; a path outside the libraries, with `..` or of another extension refused | The server can list the libraries and read a footprint by lib id |
 | 3c-2 (built) | `footprint: "<Lib>:<Name>"` read into `sources.kicad`; `/api/kicad/libraries` and `/api/kicad/file`; symlinks resolved | `tools/server/src/storage.ts` (the `/api/` routes), `kicad.ts`; `App.readSources`; `kernel` `partops.ts` | server (`kicad-routes.test.ts`, a fake KiCad in a temp dir): the routes with the access key, a footprint by lib id, unknown ids and names leaving the library, a link out of a `.pretty` dir refused; kernel: a lib id gives what the same text gives, with `from` the lib id, on two boards; both or neither refused; no server refused | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
 | 3d (built) | `kicad_library` tool: `libraries`, `search`, `show`; `/api/kicad/search` | `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `app.svelte.ts`; server `kicad.ts`, `storage.ts`; `kernel` `partops.ts`; ai-loop.md | server: search with the key, a fixture footprint found, empty query and no match, the cap; tool (`kicadLibrary.test.ts`): search finds the fixture library's footprint, `show` its pads, `show against` a part on two boards clean for a matching SOIC-8 and naming a moved pad, the design unchanged | The agent finds and checks a footprint without being given a file |
-| 3e | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, a new dialog; ui.md | app check in a test project | "Use KiCad's footprint for this part" in the UI |
+| 3e (built) | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, `KicadFootprintDialog.svelte`, `kicadDialog.ts`, `App.kicadPort`; `kernel` `kicadFootprintVerdict` gains `take`; ui.md | `kicadDialog.test.ts` (fake KiCad, the op-amp on two boards): search query → lib ids, no server, a dropped file; selection → verdict: taken, needs a reason, refused; Use by lib id gives the card the op with text gives, undo restores it; a moved pad with a reason changes both boards' components | "Use KiCad's footprint for this part" in the UI |
 | 3f | A part from a KiCad symbol: `kicad_library add_part`, Parts → Import → From KiCad | `parts` (card from symbol), `tools.ts`, `Parts.svelte`; part-ingest.md | parts: a card from a fixture symbol with its footprint; a symbol and footprint that disagree refused | Story 2 works from the agent and the UI |
 
 3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done

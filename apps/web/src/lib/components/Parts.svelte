@@ -10,6 +10,7 @@
   import Body3DView from './Body3DView.svelte';
   import DatasheetView from './DatasheetView.svelte';
   import FootprintView from './FootprintView.svelte';
+  import KicadFootprintDialog from './KicadFootprintDialog.svelte';
   import SchematicCanvas from './SchematicCanvas.svelte';
 
   const ingest = app.ingest;
@@ -18,6 +19,8 @@
   /** 'import' shows the datasheet importer (form, progress, review) instead of a part. */
   let mode = $state<'part' | 'import' | 'art' | 'raster'>(ingest.phase === 'idle' ? 'part' : 'import');
   let hoverPin = $state<string | null>(null);
+  /** The part the KiCad footprint dialog is open for (docs/design/kicad-import.md §3, UI). */
+  let kicadFor = $state<PartCard | null>(null);
 
   const userIds = $derived(new Set(ingest.library.map((p) => p.id)));
   /*
@@ -557,6 +560,8 @@
   {/if}
 {/snippet}
 
+{#if kicadFor}<KicadFootprintDialog card={kicadFor} onclose={() => (kicadFor = null)} />{/if}
+
 <div class="parts" class:withds={!!sheetDoc && !!shown && (mode === 'part' || ingest.phase === 'review')}>
   <div class="pane list">
     <div class="ph">
@@ -695,6 +700,7 @@
         <span class="tag warn" title={part.provenance.note}>{part.provenance.source}{#if part.provenance.page}&nbsp;p.{part.provenance.page}{/if}</span>
         <span class="grow"></span>
         {#if part.datasheet}<a class="muted" href={part.datasheet} target="_blank" rel="noreferrer">datasheet ↗</a>{/if}
+        <button class="btn" disabled={!usedBy.has(part.id)} title={usedBy.has(part.id) ? "Take this part's footprint from your KiCad libraries or a .kicad_mod file, checked against its pins and datasheet" : 'Add the part to the design first: the KiCad footprint goes on the design’s copy of it'} onclick={() => (kicadFor = part)}>Use KiCad footprint…</button>
         {#if userIds.has(part.id)}<button class="btn" onclick={() => remove(part)}>Remove</button>{/if}
       </div>
       <div class="scroll body">{@render detail(part)}</div>
