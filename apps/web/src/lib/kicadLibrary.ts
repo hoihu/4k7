@@ -16,7 +16,7 @@ interface Libraries {
   skipped: { name: string; kind: string; uri: string; reason: string; from: string }[];
   errors: string[];
 }
-interface Search {
+export interface KicadSearchResult {
   query: string;
   footprints: { id: string }[];
   total: number;
@@ -68,7 +68,7 @@ export async function kicadLibraryTool(input: unknown, port: KicadLibraryPort): 
       return { content: lines.join('\n'), isError: false, label, detail: `${fp.length} footprint librar${fp.length === 1 ? 'y' : 'ies'}${skipped.length ? `, ${skipped.length} skipped` : ''}` };
     }
     if (a.action === 'search') {
-      const r = (await port.search(a.text, a.limit)) as Search | { error: string } | null;
+      const r = (await port.search(a.text, a.limit)) as KicadSearchResult | { error: string } | null;
       if (!r) return fail(OLD_SERVER);
       if ('error' in r) return fail(r.error);
       if (!r.footprints.length) {

@@ -234,10 +234,11 @@ const usersOf = (d: Design, comps: Component[]) => (!comps.length ? 'no componen
  * What use_kicad_footprint would make of a footprint for a part, without changing the design (the
  * kicad_library tool's `show against`): the part and who uses it, the package it is held against, the
  * errors and warnings, and whether the op would take it as it is, only with accept, or not at all.
- * `against` is a part id the design carries, else a component's refdes.
+ * `against` is a part id the design carries, else a component's refdes. `take` says the same as `verdict` for
+ * the Parts view's dialog: yes, only with a reason (accept), or no.
  */
 export function kicadFootprintVerdict(d: Design, against: string, text: string):
-  | { part: string; used_by: string; checked_against: string | null; errors: string[]; warnings: string[]; verdict: string }
+  | { part: string; used_by: string; checked_against: string | null; errors: string[]; warnings: string[]; take: 'yes' | 'with_reason' | 'no'; verdict: string }
   | { error: string; candidates?: string[] } {
   try {
     const c = checkKicadFootprint(d, d.parts[against] ? { part: against } : { ref: against }, text, 'kicad_library show');
@@ -258,6 +259,7 @@ export function kicadFootprintVerdict(d: Design, against: string, text: string):
       checked_against: c.was?.name ?? null,
       errors: all.filter((i) => i.severity === 'error').map((i) => i.message),
       warnings: all.filter((i) => i.severity !== 'error').map((i) => i.message),
+      take: shared || pinErrors ? 'no' : sheetErrors ? 'with_reason' : 'yes',
       verdict,
     };
   } catch (e) {

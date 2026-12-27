@@ -246,7 +246,7 @@ describe('kicadFootprintVerdict (kicad_library show against)', () => {
     const k = withOpamp();
     const d = k.draftDesign();
     const before = JSON.stringify(d);
-    expect(kicadFootprintVerdict(d, 'U7', SOIC8)).toEqual({ part: card.id, used_by: 'U7 (Main), U8 (LED board)', checked_against: 'SOIC-8', errors: [], warnings: [], verdict: 'use_kicad_footprint takes it' });
+    expect(kicadFootprintVerdict(d, 'U7', SOIC8)).toEqual({ part: card.id, used_by: 'U7 (Main), U8 (LED board)', checked_against: 'SOIC-8', errors: [], warnings: [], take: 'yes', verdict: 'use_kicad_footprint takes it' });
     expect(kicadFootprintVerdict(d, card.id, SOIC8)).toMatchObject({ part: card.id, errors: [] });
     expect(JSON.stringify(d)).toBe(before);
   });
@@ -254,9 +254,9 @@ describe('kicadFootprintVerdict (kicad_library show against)', () => {
   it('names a moved pad, and a pin error, as the op would refuse them', () => {
     const d = withOpamp().draftDesign();
     const moved = kicadFootprintVerdict(d, 'U8', SOIC8.replace('(at -2.5 0.635)', '(at -3.0 0.635)'));
-    expect(moved).toMatchObject({ errors: [expect.stringMatching(/^Pad 3: KiCad has its centre at/)], verdict: expect.stringMatching(/unless accept/) });
+    expect(moved).toMatchObject({ errors: [expect.stringMatching(/^Pad 3: KiCad has its centre at/)], take: 'with_reason', verdict: expect.stringMatching(/unless accept/) });
     const wrong = kicadFootprintVerdict(d, 'U7', SOIC8.replace('(pad "8"', '(pad "9"'));
-    expect(wrong).toMatchObject({ errors: expect.arrayContaining([expect.stringMatching(/no pad for pin\(s\) 8/)]), verdict: expect.stringMatching(/pin error/) });
+    expect(wrong).toMatchObject({ errors: expect.arrayContaining([expect.stringMatching(/no pad for pin\(s\) 8/)]), take: 'no', verdict: expect.stringMatching(/pin error/) });
   });
 
   it('says why for an unknown component or a file that is not a footprint', () => {

@@ -140,6 +140,20 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   card's category), seven at most, and counts the rest by kind ("and 28 more: 22 capacitors,
   4 resistors, 2 diodes"): thirty decoupling capacitors by name tell nothing (`listParts`).
 
+## 4a. Parts workspace
+
+- **Use KiCad footprint…** (the selected part's header; only for a part the open design uses, since the op changes
+  the design's copy) opens a modal dialog (`KicadFootprintDialog.svelte`; its logic, testable without Svelte, in
+  `kicadDialog.ts`; [kicad-import](kicad-import.md) §3). A search over the user's KiCad libraries through the 4k7
+  server (`/api/kicad/search`, lib ids, at most 50, Enter takes the first) and a drop zone / file picker for a
+  `.kicad_mod` file (read in the tab). Without the server the search is replaced by a line saying to start it; a
+  file still works. The chosen footprint is drawn beside the current one (`FootprintView` on the card with the
+  KiCad package) with the op's own check (`kicadFootprintVerdict`): errors and warnings, and a verdict line in
+  green (taken), amber (needs a reason) or red (refused). **Use it** runs `use_kicad_footprint` (`part`, the lib id
+  or the file's text) as one user edit, undoable; where pads disagree with the datasheet the button is **Use it
+  anyway** and stays off until a reason of at least 3 characters is given (`accept`); a refused footprint (pin
+  error, a shared generic part, not a footprint) cannot be used. Esc closes it.
+
 ## 5. Open UI questions
 
 - Keyboard model: ⌘K everywhere, plus `a`/`r` for accept/reject and `j`/`k` to walk change rows?
