@@ -165,6 +165,18 @@ class Disk {
     return r ? ((await r.json()) as { text: string } | { error: string; candidates?: string[] }) : null;
   }
 
+  /** What the server found of the user's KiCad libraries (kicad.ts discoverKicad). Null: an older server. */
+  async kicadLibraries(): Promise<unknown> {
+    const r = await this.#req('GET', 'kicad/libraries');
+    return r ? await r.json() : null;
+  }
+
+  /** Footprints of the user's KiCad libraries whose lib id holds every word of `text`. Null: an older server. */
+  async kicadSearch(text: string, limit: number): Promise<unknown> {
+    const r = await this.#req('GET', `kicad/search?q=${encodeURIComponent(text)}&limit=${limit}`);
+    return r ? await r.json() : null;
+  }
+
   /** Have the server download the datasheet behind a link and keep it (once per link). Null: an older server. */
   async fetchDatasheet(url: string): Promise<{ hash: string; name: string } | null> {
     const r = await this.#req('POST', 'datasheets/fetch', JSON.stringify({ url }), { 'content-type': 'application/json' });

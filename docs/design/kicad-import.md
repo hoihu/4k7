@@ -11,7 +11,9 @@
 > 3c: finding and reading the libraries in the server (`discoverKicad`, `resolveFootprint`,
 > `readKicadFile`, `readFootprint` in `tools/server/src/kicad.ts`), the routes `/api/kicad/libraries` and
 > `/api/kicad/file` (`tools/server/src/storage.ts`), and `footprint: "<Lib>:<Name>"` read through
-> `App.readSources` into `sources.kicad`. Next is 3d, the `kicad_library` tool (with `/api/kicad/search`).
+> `App.readSources` into `sources.kicad`. So is 3d: the `kicad_library` tool (`libraries`, `search`, `show`;
+`apps/web/src/lib/kicadLibrary.ts`), `/api/kicad/search` (`searchFootprints`) and `kicadFootprintVerdict`
+(`partops.ts`), the op's check without the op. Next is 3e, the Parts view dialog.
 
 ## 1. What exists
 
@@ -122,7 +124,9 @@ symbol by name waits for 3f.
 
 **Browser and CLI.** The tab cannot read the disk; it asks the server (`/api/kicad/libraries`: what
 `discoverKicad` found; `/api/kicad/file?id=<Lib>:<Name>`: `{ text, path }` or `{ error, candidates }`;
-`/api/kicad/search` with 3d; all with the access key, in `tools/server/src/storage.ts`). The libraries are
+`/api/kicad/search?q=<words>&limit=<n>`: the footprints whose lib id holds every word, case ignored, the name
+equal to the query first, then starting with it, then by lib id, at most `limit` (default 50, at most 200)
+with the total, from the file names only; all with the access key, in `tools/server/src/storage.ts`). The libraries are
 looked for again on each request, so a library added in KiCad is found without restarting the server. Where the server is not connected, only a
 file picked or dropped in works (its text read in the tab). An external agent over MCP runs on the same
 computer: it names a `<Library>:<Name>` (read by the server) or, for a file elsewhere, passes the text it
@@ -202,10 +206,15 @@ Story 2 makes a new card, which is a library action and not a design op (below).
 ### Tools and guide
 
 - `design_edit` carries `use_kicad_footprint`: enough for story 1 from the CLI, the in-app agent and MCP.
-- `kicad_library` (new tool, `packages/schema/src/tools.ts`, run in the tab, read by the server):
-  `libraries` (found, skipped, version), `search { text, kind: footprint | symbol }` (lib ids with
-  description and pad or pin count), `show { item | text, against?: <ref or part> }` (the parsed item and,
-  with `against`, the cross-check, changing nothing), `add_part { symbol | text, footprint? }` (story 2).
+- `kicad_library` (new tool, `packages/schema/src/tools.ts`, run in the tab by `kicadLibraryTool`, read by
+  the server; built in 3d for footprints): `libraries` (found, skipped, version), `search { text, limit }`
+  (lib ids, default 25, at most 100; names only, as reading every file of the stock libraries for its
+  description and pad count is too slow), `show { footprint, against?: <ref or part> }` (the pads, body and
+  courtyard and, with `against`, `kicadFootprintVerdict`: the same `checkKicadFootprint` the op runs, with
+  what the op would do, on the working copy and changing nothing). Without the server each action says to
+  connect it or to pass the file to `use_kicad_footprint` as text (a file's text is checked there with
+  `dry_run`). Symbols in `search` and `show`, and `add_part { symbol | text, footprint? }` (story 2), come
+  with 3f.
 - `add_part` makes a card from `kicadSymPins` (id `kicad:<Name>`, `refPrefix` from the symbol's reference,
   category from it, `symbolLayout` from the pins' sides, `datasheet` from its property), with the footprint
   from the symbol's `Footprint` property or `footprint`, checked with `crossCheckKicadMod` against those
@@ -243,7 +252,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3b | `LIB.KICAD_FOOTPRINT`; Parts view and `get_part` show the source and issues | `kernel` `checks.ts` and the `get_part` query; `Parts.svelte` | kernel: the finding after an accepted mismatch, none after a clean one | The flag stays visible after the op |
 | 3c-1 (built) | Library discovery and reading in the server, as pure functions | `tools/server/src/kicad.ts` | server (`kicad.test.ts`): discovery for each OS layout and KiCad 6–10; lib-table parse with `${VAR}`, nested tables, skipped entries; stock dirs without tables; `<Lib>:<Name>` resolved; a path outside the libraries, with `..` or of another extension refused | The server can list the libraries and read a footprint by lib id |
 | 3c-2 (built) | `footprint: "<Lib>:<Name>"` read into `sources.kicad`; `/api/kicad/libraries` and `/api/kicad/file`; symlinks resolved | `tools/server/src/storage.ts` (the `/api/` routes), `kicad.ts`; `App.readSources`; `kernel` `partops.ts` | server (`kicad-routes.test.ts`, a fake KiCad in a temp dir): the routes with the access key, a footprint by lib id, unknown ids and names leaving the library, a link out of a `.pretty` dir refused; kernel: a lib id gives what the same text gives, with `from` the lib id, on two boards; both or neither refused; no server refused | `use_kicad_footprint` with a lib id works on a machine with KiCad installed |
-| 3d | `kicad_library` tool: `libraries`, `search`, `show` | `schema` `tools.ts`; `apps/web` `app.svelte.ts`; ai-loop.md | tool: search finds a fixture library, `show against` gives the cross-check | The agent finds and checks a footprint without being given a file |
+| 3d (built) | `kicad_library` tool: `libraries`, `search`, `show`; `/api/kicad/search` | `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `app.svelte.ts`; server `kicad.ts`, `storage.ts`; `kernel` `partops.ts`; ai-loop.md | server: search with the key, a fixture footprint found, empty query and no match, the cap; tool (`kicadLibrary.test.ts`): search finds the fixture library's footprint, `show` its pads, `show against` a part on two boards clean for a matching SOIC-8 and naming a moved pad, the design unchanged | The agent finds and checks a footprint without being given a file |
 | 3e | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, a new dialog; ui.md | app check in a test project | "Use KiCad's footprint for this part" in the UI |
 | 3f | A part from a KiCad symbol: `kicad_library add_part`, Parts → Import → From KiCad | `parts` (card from symbol), `tools.ts`, `Parts.svelte`; part-ingest.md | parts: a card from a fixture symbol with its footprint; a symbol and footprint that disagree refused | Story 2 works from the agent and the UI |
 

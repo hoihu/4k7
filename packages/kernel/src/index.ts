@@ -18,3 +18,4 @@ export type { RouteProgress } from './router.ts';
 export type { HelperHooks } from './copperops.ts';
 export type { ImportSources } from './importops.ts';
 export { analyse as analyseLine, widthFor as widthForLine, gapFor as gapForLine, sideGapFor as sideGapForLine, microstripHJ, type Section as LineSection, type LineResult } from './impedance.ts';
+export { checkKicadFootprint, kicadFootprintVerdict, type KicadFootprintCheck } from './partops.ts';

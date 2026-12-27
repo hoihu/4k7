@@ -111,6 +111,25 @@ export const SourcingInput = z.discriminatedUnion('action', [
 ]);
 export type SourcingInput = z.infer<typeof SourcingInput>;
 
+/**
+ * kicad_library: the user's KiCad footprint libraries, read by the 4k7 server; changes nothing.
+ * See docs/design/kicad-import.md §3.
+ */
+export const KicadLibraryInput = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('libraries') }).describe('The footprint libraries found (name, path, the table that lists them) and the rows skipped, with why'),
+  z.object({
+    action: z.literal('search'),
+    text: z.string().trim().min(1).describe('Words of the footprint\'s lib id, any order, case ignored: "SOIC-8 3.9x4.9", "Package_SO TSSOP-20", "PinHeader 1x04 P2.54mm Vertical"'),
+    limit: z.number().int().min(1).max(100).default(25),
+  }).describe('Footprints whose lib id "<Library>:<Name>" holds every word, best first'),
+  z.object({
+    action: z.literal('show'),
+    footprint: z.string().regex(/^[^:]+:.+$/, 'a KiCad lib id, <Library>:<Name>').describe('The lib id, e.g. "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"'),
+    against: z.string().min(1).optional().describe('A component ("U3") or a part id the design carries: the check use_kicad_footprint would run, against its pins and datasheet package, without taking it'),
+  }).describe('One footprint: its pads (number, centre, size, drill), body and courtyard; with against, the cross-check'),
+]);
+export type KicadLibraryInput = z.infer<typeof KicadLibraryInput>;
+
 export const AskUser = z.object({
   question: z.string().min(5),
   options: z.array(z.string()).min(2).max(5).describe('Short, mutually exclusive choices'),
@@ -407,6 +426,7 @@ export const TOOL_NAMES = {
   edit: 'design_edit',
   calc: 'calc',
   sourcing: 'sourcing',
+  kicadLibrary: 'kicad_library',
   importPart: 'import_part',
   pendingImport: 'pending_import',
   artwork: 'artwork',
@@ -509,6 +529,14 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
       input_schema: schemaOf(ImportPartInput),
     },
     SOURCING_TOOL,
+    {
+      name: TOOL_NAMES.kicadLibrary,
+      description:
+        "The user's KiCad footprint libraries (KiCad 6 to 10 on this computer, read by the 4k7 server; changes nothing). libraries: what was found. " +
+        'search: footprints by words of their lib id. show: one footprint\'s pads, and with against (a component or part) the check ' +
+        'use_kicad_footprint would run, so you can see whether it fits before you take it with design_edit use_kicad_footprint.',
+      input_schema: schemaOf(KicadLibraryInput),
+    },
     {
       name: TOOL_NAMES.pendingImport,
       description:
