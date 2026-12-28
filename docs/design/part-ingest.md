@@ -139,6 +139,14 @@ the user's local Claude Code through the server, like the app chat.
    is drawn from what its pins' texts say is joined inside, so the op compares the symbol before and
    after, redraws it where it stands if it changed, and says so.
 
+10. **A part from a KiCad symbol** (no datasheet): the agent's `kicad_library add_part` makes a card from a
+   KiCad symbol (pins, KiCad's pin types, units, its arrangement) and its footprint (the symbol's `Footprint`
+   property or one given), checked against each other: a pin without its pad, or pads for pins the symbol lacks,
+   refuse it with the pins named (`kicadPartCard`, `packages/parts/src/kicad-part.ts`). The card is
+   `kicad:<Symbol>`, `provenance.source: 'kicad'`, with where both came from in `kicad`, and is saved as a clean
+   import is; there are no two passes and no datasheet check, so the agent prefers the datasheet import for an
+   IC. See [kicad-import](kicad-import.md) §3.
+
 Not yet: per-field bounding boxes (the row is found again by searching the page text), the
 footprint overlay on the datasheet's land-pattern drawing, and STEP/GLB export.
 

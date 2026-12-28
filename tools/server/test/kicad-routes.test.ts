@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { storageHandler } from '../src/storage.ts';
 import { diskFiles, discoverKicad, KICAD_SEARCH_LIMIT, readKicadFile, type KicadHost, type KicadSearch } from '../src/kicad.ts';
 import { fakeKicad as fake, MOD } from './kicad-fixture.ts';
+import { OPA8_SYM } from '../../../packages/parts/test/fixtures/kicad.ts';
 
 /**
  * The /api/kicad routes on a fake KiCad in a temp dir (a config dir with an fp-lib-table naming a .pretty dir),
@@ -17,7 +18,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const c of cleanups.splice(0).reverse()) c();
 });
-const fakeKicad = () => fake(cleanups);
+const fakeKicad = (symbols?: string) => fake(cleanups, {}, symbols);
 
 async function start(host: KicadHost) {
   const root = mkdtempSync(join(tmpdir(), '4k7-kicad-store-'));
@@ -32,11 +33,12 @@ async function start(host: KicadHost) {
 }
 
 const file = (id: string) => `kicad/file?id=${encodeURIComponent(id)}`;
+const symbol = (id: string) => `kicad/symbol?id=${encodeURIComponent(id)}`;
 
 describe('/api/kicad', () => {
   it('needs the access key and one of the app\'s origins', async () => {
-    const { api, port } = await start(fakeKicad().host);
-    for (const path of ['kicad/libraries', file('Lib:R_0603'), 'kicad/search?q=R_0603']) {
+    const { api, port } = await start(fakeKicad(OPA8_SYM).host);
+    for (const path of ['kicad/libraries', file('Lib:R_0603'), symbol('Mine:OPA8'), 'kicad/search?q=R_0603']) {
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`)).status, path).toBe(401);
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`, { headers: { authorization: 'Bearer nope' } })).status, path).toBe(401);
       expect((await api(path, { headers: { origin: 'https://evil.example' } })).status, path).toBe(403);
@@ -101,6 +103,56 @@ describe('/api/kicad', () => {
     writeFileSync(join(root, 'cfg', '9.0', 'fp-lib-table'), `(fp_lib_table (version 7)\n  (lib (name "Lib")(type "KiCad")(uri "${linked}")(options "")(descr ""))\n)\n`);
     const { api } = await start(host);
     expect(await (await api(file('Lib:R_0603'))).json()).toMatchObject({ text: MOD });
+  });
+
+  describe('symbol', () => {
+    type Sym = { text?: string; path?: string; name?: string; error?: string; candidates?: string[] };
+    const get = async (api: (p: string) => Promise<Response>, id: string) => (await (await api(symbol(id))).json()) as Sym;
+
+    it("gives a symbol's text by lib id, cut from its library with the symbol it derives from", async () => {
+      const { host, symLib } = fakeKicad(OPA8_SYM);
+      const { api } = await start(host);
+      const r = await api(symbol('Mine:OPA8X'));
+      expect(r.status).toBe(200);
+      const body = (await r.json()) as Sym;
+      expect(body).toMatchObject({ name: 'OPA8X', path: symLib });
+      expect(body.text).toMatch(/^\(kicad_symbol_lib \(version 20231120\)/);
+      expect(body.text).toContain('(symbol "OPA8" ');
+      expect(body.text).toContain('(symbol "OPA8X" (extends "OPA8")');
+      expect(body.text).not.toContain('BUF9');
+      // the name ignoring case where none is exact
+      expect(await get(api, 'Mine:buf9')).toMatchObject({ name: 'BUF9' });
+    });
+
+    it('says why for an unknown library or symbol, with the closest names', async () => {
+      const { api } = await start(fakeKicad(OPA8_SYM).host);
+      expect(await get(api, 'Mien:OPA8')).toEqual({ error: expect.stringMatching(/no symbol library "Mien"/), candidates: ['Mine'] });
+      expect(await get(api, 'Mine:OPA9')).toEqual({ error: 'KiCad library "Mine": no symbol "OPA9"', candidates: expect.arrayContaining(['OPA8', 'OPA8X']) });
+      expect(await get(api, 'OPA8')).toEqual({ error: expect.stringMatching(/<Library>:<Symbol>/), candidates: [] });
+    });
+
+    it('never reads anything but a symbol library found', async () => {
+      const { host, root } = fakeKicad(OPA8_SYM);
+      writeFileSync(join(root, 'secret.kicad_sym'), '(kicad_symbol_lib (symbol "SECRET"))');
+      const { api } = await start(host);
+      for (const id of ['Mine:../secret', 'Mine:../../secret.kicad_sym', 'secret:SECRET', '../secret:SECRET']) {
+        const body = await get(api, id);
+        expect(body.text, id).toBeUndefined();
+        expect(JSON.stringify(body), id).not.toContain('SECRET"');
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')('reads a symbol library that is itself a link, and refuses a file outside the libraries', async () => {
+      const { host, root, symLib } = fakeKicad(OPA8_SYM);
+      const secret = join(root, 'secret.kicad_sym');
+      writeFileSync(secret, '(kicad_symbol_lib (symbol "SECRET"))');
+      // the library found is the link; the file it leads to is read (as a library dir that is a link)
+      rmSync(symLib);
+      symlinkSync(secret, symLib);
+      expect(await get(await start(host).then((s) => s.api), 'Mine:SECRET')).toMatchObject({ name: 'SECRET' });
+      // a file outside, named directly, is refused before it is read
+      expect(readKicadFile(discoverKicad(host), secret, 'symbol', diskFiles)).toEqual({ error: expect.stringMatching(/not a KiCad symbol library found/) });
+    });
   });
 
   describe('search', () => {

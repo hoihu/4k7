@@ -913,8 +913,9 @@ class AppState {
   }
 
   /**
-   * The user's KiCad libraries, read by the server, and the working copy to check a footprint against: for the
-   * kicad_library tool and the Parts view's KiCad footprint dialog. See docs/design/kicad-import.md §3.
+   * The user's KiCad libraries, read by the server, the working copy to check a footprint against, and the part
+   * library a part from a KiCad symbol goes to: for the kicad_library tool and the Parts view's KiCad footprint
+   * dialog. See docs/design/kicad-import.md §3.
    */
   kicadPort(): KicadLibraryPort {
     return {
@@ -922,7 +923,11 @@ class AppState {
       libraries: () => disk.kicadLibraries(),
       search: (text, limit) => disk.kicadSearch(text, limit),
       footprint: (id) => disk.kicadFootprint(id),
+      symbol: (id) => disk.kicadSymbol(id),
       design: () => this.kernel.draftDesign(),
+      hasPart: (id) => !!getBuiltinPart(id) || this.ingest.library.some((p) => p.id === id),
+      // saved and registered as a clean datasheet import is (IngestState.#store)
+      addPart: (card) => this.ingest.update(card),
     };
   }
 

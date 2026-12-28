@@ -165,6 +165,16 @@ class Disk {
     return r ? ((await r.json()) as { text: string } | { error: string; candidates?: string[] }) : null;
   }
 
+  /**
+   * One symbol of the user's KiCad libraries by lib id `<Library>:<Symbol>`, cut from its `.kicad_sym` by the
+   * server (with the symbols it derives from): its text and name, or why there is none with the closest names.
+   * Null: an older server. See docs/design/kicad-import.md §3.
+   */
+  async kicadSymbol(id: string): Promise<{ text: string; name: string } | { error: string; candidates?: string[] } | null> {
+    const r = await this.#req('GET', `kicad/symbol?id=${encodeURIComponent(id)}`);
+    return r ? ((await r.json()) as { text: string; name: string } | { error: string; candidates?: string[] }) : null;
+  }
+
   /** What the server found of the user's KiCad libraries (kicad.ts discoverKicad). Null: an older server. */
   async kicadLibraries(): Promise<unknown> {
     const r = await this.#req('GET', 'kicad/libraries');
