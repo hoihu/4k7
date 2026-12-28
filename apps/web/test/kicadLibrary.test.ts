@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { discoverKicad, readFootprint, readSymbol, searchFootprints, type KicadHost } from '../../../tools/server/src/kicad.ts';
+import { discoverKicad, readFootprint, readSymbol, searchFootprints, searchSymbols, type KicadHost } from '../../../tools/server/src/kicad.ts';
 import { fakeKicad } from '../../../tools/server/test/kicad-fixture.ts';
 import { card, ok, SOIC8, withOpamp } from '../../../packages/kernel/test/kicad-fixture.ts';
 import { OPA8_SYM } from '../../../packages/parts/test/fixtures/kicad.ts';
@@ -31,7 +31,7 @@ function setup(symbols?: string) {
   const port = (h: KicadHost = host): KicadLibraryPort => ({
     connected: () => true,
     libraries: async () => discoverKicad(h),
-    search: async (text, limit) => searchFootprints(h, text, limit),
+    search: async (text, limit, kind) => (kind === 'symbol' ? searchSymbols(h, text, limit) : searchFootprints(h, text, limit)),
     footprint: async (id) => readFootprint(h, id),
     symbol: async (id) => readSymbol(h, id),
     design: async () => k.draftDesign(),
@@ -63,6 +63,29 @@ describe('kicad_library', () => {
     expect((await kicadLibraryTool({ action: 'search', text: 'SOIC', limit: 1 }, port)).content).toMatch(/2 match; the first 1 here/);
     expect((await kicadLibraryTool({ action: 'search', text: 'QFN-48' }, port)).content).toMatch(/^No footprint/);
     expect((await kicadLibraryTool({ action: 'search', text: ' ' }, port)).isError).toBe(true);
+  });
+
+  it('searches the symbol libraries with kind symbol, and a lib id found works in add_part', async () => {
+    const { port, library } = setup(OPA8_SYM);
+    const out = await kicadLibraryTool({ action: 'search', kind: 'symbol', text: 'opa8' }, port);
+    expect(out.isError).toBe(false);
+    expect(out.label).toBe('kicad · search symbols "opa8"');
+    expect(out.content).toContain('2 KiCad symbol(s) for "opa8"');
+    expect(out.content).toContain('- Mine:OPA8\n- Mine:OPA8X');
+    expect(out.content).not.toMatch(/OPA8_1_1|BUF9|SOIC/);
+    expect((await kicadLibraryTool({ action: 'search', kind: 'symbol', text: 'NE555' }, port)).content).toMatch(/^No symbol of the 1 KiCad symbol library/);
+    // the default is still footprints
+    expect((await kicadLibraryTool({ action: 'search', text: 'opa8' }, port)).content).toMatch(/^No footprint/);
+    const id = /- (Mine:\S+)/.exec(out.content)![1]!;
+    const added = await kicadLibraryTool({ action: 'add_part', symbol: id }, port);
+    expect(added.isError, added.content).toBe(false);
+    expect(library.map((c) => c.id)).toEqual(['kicad:OPA8']);
+  });
+
+  it('says to update an older server that answers a symbol search with footprints', async () => {
+    const { port } = setup(OPA8_SYM);
+    const old = { ...port, search: async (text: string, limit: number) => searchFootprints(fakeKicad(cleanups).host, text, limit) };
+    expect((await kicadLibraryTool({ action: 'search', kind: 'symbol', text: 'R_0603' }, old)).content).toMatch(/update it/);
   });
 
   it("shows a footprint's pads", async () => {

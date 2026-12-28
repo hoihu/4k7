@@ -120,9 +120,10 @@ export const KicadLibraryInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('libraries') }).describe('The footprint and symbol libraries found (name, path, the table that lists them) and the rows skipped, with why'),
   z.object({
     action: z.literal('search'),
-    text: z.string().trim().min(1).describe('Words of the footprint\'s lib id, any order, case ignored: "SOIC-8 3.9x4.9", "Package_SO TSSOP-20", "PinHeader 1x04 P2.54mm Vertical"'),
+    text: z.string().trim().min(1).describe('Words of the lib id, any order, case ignored: "SOIC-8 3.9x4.9", "Package_SO TSSOP-20", "PinHeader 1x04 P2.54mm Vertical"; a symbol: "LM358", "Conn_01x04"'),
+    kind: z.enum(['footprint', 'symbol']).default('footprint').describe('symbol: the symbols (for add_part symbol), not the footprints'),
     limit: z.number().int().min(1).max(100).default(25),
-  }).describe('Footprints whose lib id "<Library>:<Name>" holds every word, best first'),
+  }).describe('Footprints (or with kind symbol, symbols) whose lib id "<Library>:<Name>" holds every word, best first'),
   z.object({
     action: z.literal('show'),
     footprint: z.string().regex(/^[^:]+:.+$/, 'a KiCad lib id, <Library>:<Name>').describe('The lib id, e.g. "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"'),
@@ -545,7 +546,7 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
       name: TOOL_NAMES.kicadLibrary,
       description:
         "The user's KiCad libraries (KiCad 6 to 10 on this computer, read by the 4k7 server; changes no design). libraries: what was found. " +
-        'search: footprints by words of their lib id. show: one footprint\'s pads, and with against (a component or part) the check ' +
+        'search: footprints (or symbols, kind: "symbol") by words of their lib id. show: one footprint\'s pads, and with against (a component or part) the check ' +
         'use_kicad_footprint would run, so you can see whether it fits before you take it with design_edit use_kicad_footprint. ' +
         'add_part: a part for the user\'s library from a KiCad symbol and its footprint (pin types are KiCad\'s: for an IC prefer import_part from the datasheet).',
       input_schema: schemaOf(KicadLibraryInput),

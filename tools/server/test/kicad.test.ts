@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   discoverKicad,
   expandUri,
+  kicadSymbolNames,
+  KICAD_SEARCH_LIMIT,
   parseLibTable,
   readKicadFile,
   resolveFootprint,
+  searchSymbols,
   type KicadFiles,
+  type KicadSymbolNameCache,
+  type KicadSymbolSearch,
   type KicadLibraries,
 } from '../src/kicad.ts';
 
@@ -347,5 +352,100 @@ describe('KiCad: reading a footprint', () => {
     expect(readKicadFile(wl, 'd:/KICAD/lib.pretty/R.kicad_mod', 'footprint', w)).toEqual({ error: expect.stringMatching(/could not read/) });
     expect(readKicadFile(wl, 'D:/kicad/Lib.pretty/R.kicad_mod', 'footprint', w)).toEqual({ text: MOD });
     expect(readKicadFile(wl, 'D:\\kicad\\Lib.pretty\\..\\Other\\R.kicad_mod', 'footprint', w)).toEqual({ error: expect.stringMatching(/\.\./) });
+  });
+});
+
+describe('KiCad: searching symbols', () => {
+  // units inside their symbol, a power symbol, a derived one, a name with an escaped quote
+  const LIB = `(kicad_symbol_lib (version 20241209) (generator "kicad_symbol_editor")
+	(symbol "LM358" (pin_names (offset 0.127)) (exclude_from_sim no)
+		(property "Reference" "U" (at 0 5.08 0))
+		(symbol "LM358_0_1" (polyline (pts (xy 0 0) (xy 1 1))))
+		(symbol "LM358_1_1" (pin input line (at -7.62 2.54 0) (length 2.54) (name "+" ) (number "3")))
+	)
+	(symbol "LM358_DGK" (extends "LM358")
+		(property "Reference" "U" (at 0 5.08 0))
+	)
+	(symbol "+3V3" (power) (pin_names (offset 0))
+		(property "Reference" "#PWR" (at 0 0 0))
+		(symbol "+3V3_0_1" (polyline (pts (xy 0 0) (xy 1 1))))
+	)
+	(symbol "TL072" (in_bom yes)
+		(property "Description" "has (power) in it" (at 0 0 0))
+		(symbol "TL072_1_1")
+	)
+	(symbol "Q \\"x\\"" (in_bom yes))
+)
+`;
+  const setup = (more: Record<string, string> = {}) => {
+    const text: Record<string, string> = {
+      '/home/u/.config/kicad/9.0/sym-lib-table': symTable(row('Amplifier', '/lib/Amplifier.kicad_sym')),
+      '/lib/Amplifier.kicad_sym': LIB,
+      ...more,
+    };
+    const mem = memFiles(text);
+    const mtimes: Record<string, number> = {};
+    const files: KicadFiles = { ...mem, stat: (p) => (p in text ? { mtimeMs: mtimes[p] ?? 1, size: text[p]!.length } : null) };
+    const cache: KicadSymbolNameCache = new Map();
+    const host = { platform: 'linux' as const, env: {}, home: '/home/u', files };
+    const search = (q: string, limit?: number) => searchSymbols(host, q, limit, cache) as KicadSymbolSearch & { error?: string };
+    return { text, mtimes, reads: mem.reads, search };
+  };
+  const libReads = (reads: string[]) => reads.filter((r) => r.endsWith('.kicad_sym')).length;
+
+  it('lists the top-level symbols, not their units nor power symbols', () => {
+    expect(kicadSymbolNames(LIB)).toEqual(['LM358', 'LM358_DGK', 'TL072', 'Q "x"']);
+    expect(kicadSymbolNames('(kicad_symbol_lib (version 1))')).toEqual([]);
+  });
+
+  it('finds a symbol by part of its name, with its lib id, best first', () => {
+    const { search } = setup();
+    expect(search('lm358')).toEqual({
+      query: 'lm358',
+      symbols: [
+        { id: 'Amplifier:LM358', library: 'Amplifier', name: 'LM358' },
+        { id: 'Amplifier:LM358_DGK', library: 'Amplifier', name: 'LM358_DGK' },
+      ],
+      total: 2,
+      libraries: 1,
+    });
+    expect(search('amp 072').symbols.map((s) => s.id)).toEqual(['Amplifier:TL072']);
+    // units and power symbols are not offered
+    expect(search('_1_1').symbols).toEqual([]);
+    expect(search('3V3').symbols).toEqual([]);
+  });
+
+  it('says so for an empty query and finds nothing where nothing matches', () => {
+    const { search } = setup();
+    expect(search('  ')).toEqual({ error: expect.stringMatching(/give words/) });
+    expect(search('NE555')).toEqual({ query: 'NE555', symbols: [], total: 0, libraries: 1 });
+  });
+
+  it('lists at most the cap, saying how many matched', () => {
+    const many = Array.from({ length: KICAD_SEARCH_LIMIT + 20 }, (_, i) => `(symbol "R_${String(i).padStart(3, '0')}" (in_bom yes) (symbol "R_${String(i).padStart(3, '0')}_1_1"))`);
+    const { search } = setup({ '/lib/Amplifier.kicad_sym': `(kicad_symbol_lib (version 1)\n${many.join('\n')})` });
+    const all = search('R_');
+    expect(all.symbols).toHaveLength(KICAD_SEARCH_LIMIT);
+    expect(all.total).toBe(KICAD_SEARCH_LIMIT + 20);
+    expect(search('R_', 3).symbols.map((s) => s.name)).toEqual(['R_000', 'R_001', 'R_002']);
+  });
+
+  it('reads an unchanged library once, and again when it changed', () => {
+    const { text, mtimes, reads, search } = setup();
+    expect(search('LM358').total).toBe(2);
+    expect(libReads(reads)).toBe(1);
+    expect(search('TL072').total).toBe(1);
+    expect(libReads(reads)).toBe(1);
+    // the same size, a later mtime
+    text['/lib/Amplifier.kicad_sym'] = LIB.replace('TL072', 'TL082');
+    mtimes['/lib/Amplifier.kicad_sym'] = 2;
+    expect(search('TL082').symbols.map((s) => s.id)).toEqual(['Amplifier:TL082']);
+    expect(libReads(reads)).toBe(2);
+    // the same mtime, another size
+    text['/lib/Amplifier.kicad_sym'] = LIB.replace('TL072', 'TL0720');
+    expect(search('TL0720').total).toBe(1);
+    expect(libReads(reads)).toBe(3);
+    expect(search('TL0720').total).toBe(1);
+    expect(libReads(reads)).toBe(3);
   });
 });

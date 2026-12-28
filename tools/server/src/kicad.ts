@@ -23,6 +23,8 @@ export interface KicadFiles {
   read(path: string): string | null;
   /** The path with every symlink resolved, or null when it is not there (the disk's view has it; a test's may not). */
   real?(path: string): string | null;
+  /** A file's modification time and size (after symlinks), or null; where there is none, symbol names are not cached. */
+  stat?(path: string): { mtimeMs: number; size: number } | null;
 }
 
 export interface KicadHost {
@@ -440,11 +442,11 @@ export function readSymbol(h: KicadHost, id: string): { text: string; path: stri
   return { text: cut.text, path: found.path, name: cut.name };
 }
 
-/** At most this many footprints in a search's answer, unless asked for fewer. */
+/** At most this many footprints or symbols in a search's answer, unless asked for fewer. */
 export const KICAD_SEARCH_LIMIT = 50;
 
 export interface KicadSearchHit {
-  /** `<Library>:<Name>`, as use_kicad_footprint and kicad_library show take it. */
+  /** `<Library>:<Name>`, as use_kicad_footprint and kicad_library show (a footprint) or add_part (a symbol) take it. */
   id: string;
   library: string;
   name: string;
@@ -460,24 +462,28 @@ export interface KicadSearch {
   libraries: number;
 }
 
+/** A symbol search's answer: as KicadSearch, with the hits in `symbols` and `libraries` the symbol libraries. */
+export interface KicadSymbolSearch {
+  query: string;
+  symbols: KicadSearchHit[];
+  total: number;
+  libraries: number;
+}
+
 /**
- * Footprints of the libraries found whose lib id `<Library>:<Name>` holds every word of the query, case
- * ignored (e.g. "soic 8 3.9"). Only names: no file is read, so a search over KiCad's stock libraries
- * (some 15,000 footprints) stays quick. An empty query finds nothing; at most `limit` are listed.
+ * The lib ids `<Library>:<Name>` of `names` (per library) that hold every word of the query, case ignored,
+ * ranked and cut to the cap; or the hint `empty` for a query of no words.
  */
-export function searchFootprints(h: KicadHost, query: string, limit = KICAD_SEARCH_LIMIT): KicadSearch | { error: string } {
+function searchNames(libs: KicadLibrary[], namesOf: (l: KicadLibrary) => string[], query: string, limit: number, empty: string): { query: string; hits: KicadSearchHit[]; total: number; libraries: number } | { error: string } {
   const q = query.trim();
   const words = q.toUpperCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return { error: 'give words of the footprint\'s name, e.g. "SOIC-8" or "Package_SO 3.9x4.9"' };
+  if (!words.length) return { error: empty };
   const cap = Math.max(1, Math.min(KICAD_SEARCH_LIMIT * 4, Math.floor(limit) || KICAD_SEARCH_LIMIT));
-  const libs = discoverKicad(h).libraries.filter((l) => l.kind === 'footprint');
   const whole = q.toUpperCase();
   const rank = (name: string) => (name.toUpperCase() === whole ? 0 : name.toUpperCase().startsWith(whole) ? 1 : 2);
   const hits: (KicadSearchHit & { rank: number })[] = [];
   for (const l of libs) {
-    for (const e of h.files.list(l.path) ?? []) {
-      if (!e.endsWith(EXT.footprint)) continue;
-      const name = e.slice(0, -EXT.footprint.length);
+    for (const name of namesOf(l)) {
       const id = `${l.name}:${name}`;
       const key = id.toUpperCase();
       if (words.every((w) => key.includes(w))) hits.push({ id, library: l.name, name, rank: rank(name) });
@@ -485,7 +491,70 @@ export function searchFootprints(h: KicadHost, query: string, limit = KICAD_SEAR
   }
   // code-point order, not the locale's: the same answer on every computer
   hits.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { query: q, footprints: hits.slice(0, cap).map(({ rank: _, ...x }) => x), total: hits.length, libraries: libs.length };
+  return { query: q, hits: hits.slice(0, cap).map(({ rank: _, ...x }) => x), total: hits.length, libraries: libs.length };
+}
+
+/**
+ * Footprints of the libraries found whose lib id `<Library>:<Name>` holds every word of the query, case
+ * ignored (e.g. "soic 8 3.9"). Only names: no file is read, so a search over KiCad's stock libraries
+ * (some 15,000 footprints) stays quick. An empty query finds nothing; at most `limit` are listed.
+ */
+export function searchFootprints(h: KicadHost, query: string, limit = KICAD_SEARCH_LIMIT): KicadSearch | { error: string } {
+  const libs = discoverKicad(h).libraries.filter((l) => l.kind === 'footprint');
+  const namesOf = (l: KicadLibrary) => (h.files.list(l.path) ?? []).filter((e) => e.endsWith(EXT.footprint)).map((e) => e.slice(0, -EXT.footprint.length));
+  const r = searchNames(libs, namesOf, query, limit, 'give words of the footprint\'s name, e.g. "SOIC-8" or "Package_SO 3.9x4.9"');
+  if ('error' in r) return r;
+  return { query: r.query, footprints: r.hits, total: r.total, libraries: r.libraries };
+}
+
+/**
+ * The symbols a `.kicad_sym` text offers, in file order: the names of its top-level `(symbol "Name"`, by a scan
+ * of the text rather than a parse (KiCad's Device library is some 2 MB). Left out: each symbol's units
+ * (`Name_0_1`, `Name_1_1`: a symbol inside the one before it) and power symbols (a `(power)` among the
+ * symbol's own items, before its first property or unit), which are not parts.
+ */
+export function kicadSymbolNames(text: string): string[] {
+  const out: string[] = [];
+  const re = /\(\s*symbol\s+"((?:[^"\\]|\\.)*)"/g;
+  let parent: string | null = null;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]!.replace(/\\(.)/g, '$1');
+    if (parent !== null && name.startsWith(parent + '_') && /^\d+_\d+$/.test(name.slice(parent.length + 1))) continue;
+    parent = name;
+    const head = text.slice(re.lastIndex, re.lastIndex + 300);
+    const stop = head.search(/\(\s*(?:property|symbol)\b/);
+    if (/\(\s*power\b/.test(stop < 0 ? head : head.slice(0, stop))) continue;
+    out.push(name);
+  }
+  return out;
+}
+
+/** Symbol names by library path, with the file's mtime and size when they were read (kept for the server's life). */
+export type KicadSymbolNameCache = Map<string, { mtimeMs: number; size: number; names: string[] }>;
+const symbolNameCache: KicadSymbolNameCache = new Map();
+
+/**
+ * Symbols of the symbol libraries found whose lib id `<Library>:<Symbol>` holds every word of the query, as
+ * searchFootprints (same ranking and cap). The names come from each `.kicad_sym` (read by readKicadFile, so
+ * nothing outside the libraries) by kicadSymbolNames, and are kept in `cache` by path, mtime and size: a second
+ * search reads only the libraries changed since. A library that cannot be read adds no names.
+ */
+export function searchSymbols(h: KicadHost, query: string, limit = KICAD_SEARCH_LIMIT, cache: KicadSymbolNameCache = symbolNameCache): KicadSymbolSearch | { error: string } {
+  if (!query.trim()) return { error: 'give words of the symbol\'s name, e.g. "LM358" or "Connector_Generic Conn_01x04"' };
+  const found = discoverKicad(h);
+  const libs = found.libraries.filter((l) => l.kind === 'symbol');
+  const namesOf = (l: KicadLibrary) => {
+    const st = h.files.stat?.(l.path) ?? null;
+    const had = cache.get(l.path);
+    if (st && had && had.mtimeMs === st.mtimeMs && had.size === st.size) return had.names;
+    const r = readKicadFile(found, l.path, 'symbol', h.files);
+    const names = 'error' in r ? [] : kicadSymbolNames(r.text);
+    if (st && !('error' in r)) cache.set(l.path, { ...st, names });
+    return names;
+  };
+  const r = searchNames(libs, namesOf, query, limit, '');
+  if ('error' in r) return r;
+  return { query: r.query, symbols: r.hits, total: r.total, libraries: r.libraries };
 }
 
 /* ------------------------------- the disk ------------------------------- */
@@ -510,6 +579,14 @@ export const diskFiles: KicadFiles = {
   real: (path) => {
     try {
       return realpathSync(path);
+    } catch {
+      return null;
+    }
+  },
+  stat: (path) => {
+    try {
+      const st = statSync(path);
+      return { mtimeMs: st.mtimeMs, size: st.size };
     } catch {
       return null;
     }

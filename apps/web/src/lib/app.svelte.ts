@@ -921,7 +921,7 @@ class AppState {
     return {
       connected: () => disk.status === 'ok',
       libraries: () => disk.kicadLibraries(),
-      search: (text, limit) => disk.kicadSearch(text, limit),
+      search: (text, limit, kind) => disk.kicadSearch(text, limit, kind),
       footprint: (id) => disk.kicadFootprint(id),
       symbol: (id) => disk.kicadSymbol(id),
       design: () => this.kernel.draftDesign(),

@@ -153,7 +153,7 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   nor other local pages reach the server; no call is forwarded before the key matches; one connected tab at a time.
 - **Tools**: one set for every engine (`agentTools(engine)` in `packages/schema/src/tools.ts`), run by one executor
   in the tab (`App.runTool`): `design_query`, `design_edit`, `calc`, `sourcing`, `kicad_library` (the user's KiCad
-  libraries through the server: libraries, search, show with the cross-check, all read-only; add_part, a part for the
+  libraries through the server: libraries, search (footprints, or symbols), show with the cross-check, all read-only; add_part, a part for the
   user's library from a KiCad symbol and its footprint checked against each other, [kicad-import](kicad-import.md) §3), `import_part`, `pending_import`,
   `artwork`, `read_datasheet`, `get_schematic_image`, `export_schematic_pdf`, `app_feedback` (§7). Only how a turn starts and ends differs: Claude Code gets
   `get_context` (design state + canvas selection + pending changeset), `propose` (hands the working copy to the user;

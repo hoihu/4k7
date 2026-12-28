@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { storageHandler } from '../src/storage.ts';
-import { diskFiles, discoverKicad, KICAD_SEARCH_LIMIT, readKicadFile, type KicadHost, type KicadSearch } from '../src/kicad.ts';
+import { diskFiles, discoverKicad, KICAD_SEARCH_LIMIT, readKicadFile, type KicadHost, type KicadSearch, type KicadSymbolSearch } from '../src/kicad.ts';
 import { fakeKicad as fake, MOD } from './kicad-fixture.ts';
 import { OPA8_SYM } from '../../../packages/parts/test/fixtures/kicad.ts';
 
@@ -38,7 +38,7 @@ const symbol = (id: string) => `kicad/symbol?id=${encodeURIComponent(id)}`;
 describe('/api/kicad', () => {
   it('needs the access key and one of the app\'s origins', async () => {
     const { api, port } = await start(fakeKicad(OPA8_SYM).host);
-    for (const path of ['kicad/libraries', file('Lib:R_0603'), symbol('Mine:OPA8'), 'kicad/search?q=R_0603']) {
+    for (const path of ['kicad/libraries', file('Lib:R_0603'), symbol('Mine:OPA8'), 'kicad/search?q=R_0603', 'kicad/search?q=OPA&kind=symbol']) {
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`)).status, path).toBe(401);
       expect((await fetch(`http://127.0.0.1:${port}/api/${path}`, { headers: { authorization: 'Bearer nope' } })).status, path).toBe(401);
       expect((await api(path, { headers: { origin: 'https://evil.example' } })).status, path).toBe(403);
@@ -188,6 +188,24 @@ describe('/api/kicad', () => {
       expect(all.total).toBe(KICAD_SEARCH_LIMIT + 20);
       expect(all.footprints[0]!.id).toBe('Lib:C_000');
       expect((await search(api, 'C_', 5)).footprints.map((f) => f.name)).toEqual(['C_000', 'C_001', 'C_002', 'C_003', 'C_004']);
+    });
+
+    it('finds symbols with kind=symbol, not their units, and only footprints without it', async () => {
+      const { api } = await start(fakeKicad(OPA8_SYM).host);
+      const sym = async (q: string) => (await (await api(`kicad/search?kind=symbol&q=${encodeURIComponent(q)}`)).json()) as KicadSymbolSearch & { error?: string };
+      expect(await sym('opa')).toEqual({
+        query: 'opa',
+        symbols: [
+          { id: 'Mine:OPA8', library: 'Mine', name: 'OPA8' },
+          { id: 'Mine:OPA8X', library: 'Mine', name: 'OPA8X' },
+        ],
+        total: 2,
+        libraries: 1,
+      });
+      expect((await sym('_1_1')).symbols).toEqual([]);
+      expect(await sym(' ')).toEqual({ error: expect.stringMatching(/give words/) });
+      expect((await search(api, 'OPA8')).footprints).toEqual([]);
+      expect((await api('kicad/search?q=OPA8&kind=both')).status).toBe(400);
     });
   });
 });
