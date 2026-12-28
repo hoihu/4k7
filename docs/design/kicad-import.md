@@ -16,7 +16,9 @@
 (`partops.ts`), the op's check without the op. So is 3e: the Parts view's **Use KiCad footprint…** dialog
 (`KicadFootprintDialog.svelte`, `apps/web/src/lib/kicadDialog.ts`, [ui](ui.md) §4a). So is 3f-1, the agent's half of
 story 2: `kicadPartCard` and `cutKicadSymbol` (`packages/parts/src/kicad-part.ts`), `readSymbol` and
-`/api/kicad/symbol`, and `kicad_library add_part`. Next is 3f-2, Parts → Import → From KiCad.
+`/api/kicad/symbol`, and `kicad_library add_part`. So is 3g: `searchSymbols` (symbol names scanned from each
+`.kicad_sym`, cached per file), `/api/kicad/search?kind=symbol` and `kicad_library search kind: "symbol"`. Next is
+3f-2, Parts → Import → From KiCad.
 
 ## 1. What exists
 
@@ -132,7 +134,10 @@ the text as it is), as a stock library holds hundreds; an unknown library or sym
 `/api/kicad/symbol?id=<Lib>:<Symbol>`: `{ text, path, name }`, the cut symbol, or `{ error, candidates }`;
 `/api/kicad/search?q=<words>&limit=<n>`: the footprints whose lib id holds every word, case ignored, the name
 equal to the query first, then starting with it, then by lib id, at most `limit` (default 50, at most 200)
-with the total, from the file names only; all with the access key, in `tools/server/src/storage.ts`). The libraries are
+with the total, from the file names only; with `&kind=symbol` the symbols the same way, in `symbols` (`searchSymbols`:
+each `.kicad_sym` read by `readKicadFile` and scanned for its top-level `(symbol "Name"` entries, not parsed, leaving
+out units `Name_1_1` and power symbols; the names kept in the server's memory per file by path, mtime and size, so
+a second search reads only the libraries changed since); all with the access key, in `tools/server/src/storage.ts`). The libraries are
 looked for again on each request, so a library added in KiCad is found without restarting the server. Where the server is not connected, only a
 file picked or dropped in works (its text read in the tab). An external agent over MCP runs on the same
 computer: it names a `<Library>:<Name>` (read by the server) or, for a file elsewhere, passes the text it
@@ -219,7 +224,8 @@ Story 2 makes a new card, which is a library action and not a design op (below).
   courtyard and, with `against`, `kicadFootprintVerdict`: the same `checkKicadFootprint` the op runs, with
   what the op would do, on the working copy and changing nothing). Without the server each action says to
   connect it or to pass the file to `use_kicad_footprint` as text (a file's text is checked there with
-  `dry_run`). `libraries` lists the symbol libraries too. Symbols in `search` and `show` are not built.
+  `dry_run`). `libraries` lists the symbol libraries too. `search { kind: "symbol" }` (built in 3g) finds symbols
+by words of their lib id, for `add_part`. Symbols in `show` are not built.
 - `add_part { symbol | text (+ name), footprint | footprint_text }` (built in 3f-1, `kicadPartCard` in
   `packages/parts/src/kicad-part.ts`) makes a card from `kicadSymPins` (id `kicad:<Symbol>`, `refPrefix`
   from the symbol's reference, category from it, `mpn` the value for an IC, transistor, diode or crystal,
@@ -272,6 +278,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3d (built) | `kicad_library` tool: `libraries`, `search`, `show`; `/api/kicad/search` | `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `app.svelte.ts`; server `kicad.ts`, `storage.ts`; `kernel` `partops.ts`; ai-loop.md | server: search with the key, a fixture footprint found, empty query and no match, the cap; tool (`kicadLibrary.test.ts`): search finds the fixture library's footprint, `show` its pads, `show against` a part on two boards clean for a matching SOIC-8 and naming a moved pad, the design unchanged | The agent finds and checks a footprint without being given a file |
 | 3e (built) | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, `KicadFootprintDialog.svelte`, `kicadDialog.ts`, `App.kicadPort`; `kernel` `kicadFootprintVerdict` gains `take`; ui.md | `kicadDialog.test.ts` (fake KiCad, the op-amp on two boards): search query → lib ids, no server, a dropped file; selection → verdict: taken, needs a reason, refused; Use by lib id gives the card the op with text gives, undo restores it; a moved pad with a reason changes both boards' components | "Use KiCad's footprint for this part" in the UI |
 | 3f-1 (built) | A part from a KiCad symbol for the agent: `kicad_library add_part`, `/api/kicad/symbol` | `parts` `kicad-part.ts`; server `kicad.ts`, `storage.ts`; `schema` `tools.ts`, `guide.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; part-ingest.md, ai-loop.md | parts (`kicad-part.test.ts`): a card from a fixture symbol with its footprint (pins, units, pads), a symbol and footprint that disagree refused naming the pins, the cut of one symbol; server: a symbol by lib id, unknown ids with candidates, the key, nothing outside the libraries; tool: `add_part` on the fake KiCad, the part placed on two boards | Story 2 works from the agent |
+| 3g (built) | Symbol search: `searchSymbols`, `/api/kicad/search?kind=symbol`, `kicad_library search kind` | server `kicad.ts`, `storage.ts`; `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; ai-loop.md | server: a fixture symbol found by part of its name, units and power symbols not listed, empty query and no match, the cap, the name cache (an unchanged file not read again, a changed one read), the route with and without the key; tool: `search kind: "symbol"` finds the fixture symbol and its lib id works in `add_part` | The agent finds a KiCad symbol without being told its exact name |
 | 3f-2 | Parts → Import → From KiCad | `Parts.svelte`; ui.md | the dialog: a symbol by search or file, its check, Add | Story 2 works from the UI |
 
 3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done

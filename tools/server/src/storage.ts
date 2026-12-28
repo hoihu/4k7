@@ -10,7 +10,7 @@
  *   export_schematic_pdf writes), PUT exports/<name>: a PDF only, never a project file.
  * - Not files: the assembly houses' parts catalogues (/api/sourcing, see sourcing.ts).
  * - The user's KiCad libraries, read only: /api/kicad/libraries, /api/kicad/file?id=<Lib>:<Name>,
- *   /api/kicad/symbol?id=<Lib>:<Symbol> and /api/kicad/search?q=<words>&limit=<n> (kicad.ts;
+ *   /api/kicad/symbol?id=<Lib>:<Symbol> and /api/kicad/search?q=<words>&limit=<n>&kind=<footprint|symbol> (kicad.ts;
  *   docs/design/kicad-import.md §3).
  *
  * Every request needs the access key (`authorization: Bearer <key>`). Requests from a page carry
@@ -27,7 +27,7 @@ import { secretsMatch } from './mcp.ts';
 import type { HttpHandler } from './server.ts';
 import { download as fetchPdf, isPdf, MAX_PDF_BYTES, pdfName } from './download.ts';
 import { partQuery, quoteRequest, type Sourcing } from './sourcing.ts';
-import { discoverKicad, readFootprint, readSymbol, searchFootprints, type KicadHost } from './kicad.ts';
+import { discoverKicad, readFootprint, readSymbol, searchFootprints, searchSymbols, type KicadHost } from './kicad.ts';
 
 export const PROJECT_EXT = '.twd.json';
 const RECORD_STORES = ['library', 'artwork', 'feedback'] as const;
@@ -262,13 +262,19 @@ export function storageHandler(opts: StorageOptions): HttpHandler {
       // the user's KiCad libraries: GET kicad/libraries (found, skipped, version); GET kicad/file?id=<Lib>:<Name>
       // ({ text, path } of the footprint's .kicad_mod, or { error, candidates }: why not, and the closest names);
       // GET kicad/symbol?id=<Lib>:<Symbol> ({ text, path, name }: that symbol cut from its .kicad_sym, or { error, candidates });
-      // GET kicad/search?q=<words>&limit=<n> (the footprints whose lib id holds every word, best first)
+      // GET kicad/search?q=<words>&limit=<n>&kind=<footprint|symbol> (the footprints, default, or the symbols whose
+      // lib id holds every word, best first)
       if (kind === 'kicad' && opts.kicad && parts.length === 2) {
         if (m !== 'GET') return res.writeHead(405).end();
         if (id === 'libraries') return json(200, discoverKicad(opts.kicad()));
         if (id === 'file') return json(200, readFootprint(opts.kicad(), url.searchParams.get('id') ?? ''));
         if (id === 'symbol') return json(200, readSymbol(opts.kicad(), url.searchParams.get('id') ?? ''));
-        if (id === 'search') return json(200, searchFootprints(opts.kicad(), url.searchParams.get('q') ?? '', Number(url.searchParams.get('limit')) || undefined));
+        if (id === 'search') {
+          const what = url.searchParams.get('kind') ?? 'footprint';
+          if (what !== 'footprint' && what !== 'symbol') return json(400, { error: 'kind is footprint or symbol' });
+          const search = what === 'symbol' ? searchSymbols : searchFootprints;
+          return json(200, search(opts.kicad(), url.searchParams.get('q') ?? '', Number(url.searchParams.get('limit')) || undefined));
+        }
         return notFound();
       }
 

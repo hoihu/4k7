@@ -1,6 +1,6 @@
 /**
  * The kicad_library agent tool: the user's KiCad libraries as the 4k7 server finds them (libraries), a search
- * over their footprints (search), one footprint's pads with, given a component or part, the check
+ * over their footprints or symbols (search), one footprint's pads with, given a component or part, the check
  * use_kicad_footprint would run (show), and a part for the user's library from a KiCad symbol and its
  * footprint (add_part). It never changes the design. See docs/design/kicad-import.md §3.
  */
@@ -23,6 +23,12 @@ export interface KicadSearchResult {
   total: number;
   libraries: number;
 }
+interface KicadSymbolSearchResult {
+  query: string;
+  symbols: { id: string }[];
+  total: number;
+  libraries: number;
+}
 type FootprintFile = { text: string } | { error: string; candidates?: string[] };
 type SymbolFile = { text: string; name: string } | { error: string; candidates?: string[] };
 
@@ -31,7 +37,8 @@ export interface KicadLibraryPort {
   /** Whether the 4k7 server is connected. */
   connected(): boolean;
   libraries(): Promise<unknown>;
-  search(text: string, limit: number): Promise<unknown>;
+  /** Footprints, or with kind 'symbol' symbols; an older server ignores the kind and answers footprints. */
+  search(text: string, limit: number, kind?: 'footprint' | 'symbol'): Promise<unknown>;
   footprint(id: string): Promise<FootprintFile | null>;
   /** One symbol by lib id, cut from its library by the server. */
   symbol(id: string): Promise<SymbolFile | null>;
@@ -59,7 +66,7 @@ export async function kicadLibraryTool(input: unknown, port: KicadLibraryPort): 
     return { content: `Invalid kicad_library input: ${why}`, isError: true, label: 'kicad', detail: 'invalid input' };
   }
   const a = parsed.data;
-  const label = `kicad · ${a.action}${a.action === 'search' ? ` "${a.text}"` : a.action === 'show' ? ` ${a.footprint}${a.against ? ` against ${a.against}` : ''}` : a.action === 'add_part' ? ` ${a.symbol ?? a.name ?? 'file'}` : ''}`;
+  const label = `kicad · ${a.action}${a.action === 'search' ? `${a.kind === 'symbol' ? ' symbols' : ''} "${a.text}"` : a.action === 'show' ? ` ${a.footprint}${a.against ? ` against ${a.against}` : ''}` : a.action === 'add_part' ? ` ${a.symbol ?? a.name ?? 'file'}` : ''}`;
   const fail = (content: string, detail = content): ToolOutcome => ({ content, isError: true, label, detail: detail.slice(0, 120) });
   if (a.action === 'add_part') return addPart(a, port, label, fail);
   if (!port.connected()) return fail(KICAD_NO_SERVER, 'the 4k7 server is not connected');
@@ -81,6 +88,17 @@ export async function kicadLibraryTool(input: unknown, port: KicadLibraryPort): 
         ...(l.errors.length ? ['Not read:', ...l.errors.map((e) => `- ${e}`)] : []),
       ];
       return { content: lines.join('\n'), isError: false, label, detail: `${libs(fp.length, 'footprint')}${sym.length ? `, ${libs(sym.length, 'symbol')}` : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}` };
+    }
+    if (a.action === 'search' && a.kind === 'symbol') {
+      const r = (await port.search(a.text, a.limit, 'symbol')) as KicadSymbolSearchResult | { error: string } | null;
+      if (!r || !('error' in r || Array.isArray(r.symbols))) return fail(OLD_SERVER);
+      if ('error' in r) return fail(r.error);
+      if (!r.symbols.length) {
+        return { content: `No symbol of the ${r.libraries} KiCad symbol librar${r.libraries === 1 ? 'y' : 'ies'} found holds every word of "${r.query}". Try fewer or other words (the part number as KiCad writes it, e.g. "LM358", "Conn_01x04", or the library's name).`, isError: false, label, detail: 'none' };
+      }
+      const more = r.total > r.symbols.length ? ` (${r.total} match; the first ${r.symbols.length} here: give more words or a higher limit)` : '';
+      const lines = [`${r.symbols.length} KiCad symbol(s) for "${r.query}"${more}:`, ...r.symbols.map((s) => `- ${s.id}`), 'Make a part of one with kicad_library add_part symbol: "<lib id>".'];
+      return { content: lines.join('\n'), isError: false, label, detail: `${r.total} result(s)` };
     }
     if (a.action === 'search') {
       const r = (await port.search(a.text, a.limit)) as KicadSearchResult | { error: string } | null;

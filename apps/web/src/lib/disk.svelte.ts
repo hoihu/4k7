@@ -181,9 +181,9 @@ class Disk {
     return r ? await r.json() : null;
   }
 
-  /** Footprints of the user's KiCad libraries whose lib id holds every word of `text`. Null: an older server. */
-  async kicadSearch(text: string, limit: number): Promise<unknown> {
-    const r = await this.#req('GET', `kicad/search?q=${encodeURIComponent(text)}&limit=${limit}`);
+  /** Footprints (or symbols) of the user's KiCad libraries whose lib id holds every word of `text`. Null: an older server. */
+  async kicadSearch(text: string, limit: number, kind: 'footprint' | 'symbol' = 'footprint'): Promise<unknown> {
+    const r = await this.#req('GET', `kicad/search?q=${encodeURIComponent(text)}&limit=${limit}${kind === 'symbol' ? '&kind=symbol' : ''}`);
     return r ? await r.json() : null;
   }
 
