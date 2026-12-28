@@ -1,6 +1,6 @@
 # KiCad import
 
-> Package X3 (step 3) of the [roadmap](../ROADMAP.md). Status: steps 3a to 3f-2 built, 2026-12-28. Steps 1 and 2 are built:
+> Package X3 (step 3) of the [roadmap](../ROADMAP.md). Status: steps 3a to 3h built, 2026-12-28. Steps 1 and 2 are built:
 > the readers `parseKicadMod`/`crossCheckKicadMod` (`packages/parts/src/kicad-mod.ts`) and
 > `parseKicadSym`/`kicadSymbol`/`kicadSymPins`/`crossCheckKicadSym` (`packages/parts/src/kicad-sym.ts`). This
 > doc is about what is left: finding the user's KiCad libraries or taking a file, and getting a KiCad
@@ -20,8 +20,9 @@ story 2: `kicadPartCard` and `cutKicadSymbol` (`packages/parts/src/kicad-part.ts
 KiCad…** (`KicadPartDialog.svelte`, `apps/web/src/lib/kicadPartDialog.ts`, [ui](ui.md) §4a), which checks and adds
 through add_part's own `prepareKicadPart` / `addKicadPart` (`kicadLibrary.ts`). So is 3g: `searchSymbols` (symbol
 names scanned from each `.kicad_sym`, cached per file), `/api/kicad/search?kind=symbol` and `kicad_library search
-kind: "symbol"`. Not built: symbol suggestions in the From KiCad dialog (it still asks for the lib id), Settings'
-list of the libraries found.
+kind: "symbol"`. So is 3h: Settings → **KiCad libraries** (`KicadSection.svelte`, its logic in
+`apps/web/src/lib/kicadSettings.ts`) lists the libraries found and skipped. Not built: symbol suggestions in the From
+KiCad dialog (it still asks for the lib id).
 
 ## 1. What exists
 
@@ -261,8 +262,12 @@ on errors about the datasheet the button becomes **Use it anyway…**, which ask
 **+ Import** gets **From KiCad…** for story 2 (built in 3f-2, a button in the import pane's header opening a
 dialog rather than a second tab: the symbol by lib id or a dropped `.kicad_sym`, its footprint the symbol's
 `Footprint` property unless a lib id or a `.kicad_mod` is given, the pins listed with those without a pad marked,
-and **Add** off where add_part's check refuses). Settings shows the libraries found and the
-ones skipped (not built).
+and **Add** off where add_part's check refuses). Settings → **KiCad libraries** shows the libraries found and the
+ones skipped (built in 3h, `KicadSection.svelte`, `kicadSettings.ts`): the version and settings dir read (or the
+stock dirs read without settings, or that KiCad was not found), other versions' settings not used, the footprint and
+symbol libraries with their counts (name, description, path; a list of more than 8 folded, each scrolling), the
+skipped ones with their reason, and the tables that could not be read. It asks `/api/kicad/libraries` when the
+server connects and on **Read again**; without the server one line says to start it. It reads no design.
 
 ### Several boards
 
@@ -286,6 +291,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3f-1 (built) | A part from a KiCad symbol for the agent: `kicad_library add_part`, `/api/kicad/symbol` | `parts` `kicad-part.ts`; server `kicad.ts`, `storage.ts`; `schema` `tools.ts`, `guide.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; part-ingest.md, ai-loop.md | parts (`kicad-part.test.ts`): a card from a fixture symbol with its footprint (pins, units, pads), a symbol and footprint that disagree refused naming the pins, the cut of one symbol; server: a symbol by lib id, unknown ids with candidates, the key, nothing outside the libraries; tool: `add_part` on the fake KiCad, the part placed on two boards | Story 2 works from the agent |
 | 3f-2 (built) | Parts → Import → From KiCad | `Parts.svelte`, `KicadPartDialog.svelte`, `kicadPartDialog.ts`; `kicadLibrary.ts` (`prepareKicadPart`, `addKicadPart` shared with the tool); ui.md | `kicadPartDialog.test.ts` (fake KiCad): lib id and file input, a file's symbols; preview: pins with units, a mismatch refused with the pin without a pad marked, a footprint by lib id or file, unknown names, a part already in the library, no server; Add gives the card `add_part` gives, placed on two boards; a mismatch and no server add nothing. Symbol search not built | Story 2 works from the UI |
 | 3g (built) | Symbol search: `searchSymbols`, `/api/kicad/search?kind=symbol`, `kicad_library search kind` | server `kicad.ts`, `storage.ts`; `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; ai-loop.md | server: a fixture symbol found by part of its name, units and power symbols not listed, empty query and no match, the cap, the name cache (an unchanged file not read again, a changed one read), the route with and without the key; tool: `search kind: "symbol"` finds the fixture symbol and its lib id works in `add_part` | The agent finds a KiCad symbol without being told its exact name |
+| 3h (built) | Settings → KiCad libraries: found and skipped | `Settings.svelte`, `settings/KicadSection.svelte`, `kicadSettings.ts`; ui.md | `kicadSettings.test.ts`: a fake answer's footprint and symbol libraries counted and listed, skipped ones with their reason, the server's answer for the fake KiCad dir, stock dirs without settings, KiCad found with no library, KiCad not found, no server (no request), an older server and a failed request | The user sees which KiCad libraries 4k7 reads and why one is missing |
 
 3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done
 after 3f.
