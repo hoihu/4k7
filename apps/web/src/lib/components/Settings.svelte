@@ -4,6 +4,7 @@
   import AgentsSection from './settings/AgentsSection.svelte';
   import AppearanceSection from './settings/AppearanceSection.svelte';
   import ServerSection from './settings/ServerSection.svelte';
+  import KicadSection from './settings/KicadSection.svelte';
   import ProjectSection from './settings/ProjectSection.svelte';
   import ApiKeysSection from './settings/ApiKeysSection.svelte';
   import RulesSection from './settings/RulesSection.svelte';
@@ -18,6 +19,7 @@
     { id: 'agents', label: 'Coding agents', section: AgentsSection },
     { id: 'apis', label: 'API keys', section: ApiKeysSection },
     { id: 'server', label: 'Local server', section: ServerSection },
+    { id: 'kicad', label: 'KiCad libraries', section: KicadSection },
     { id: 'agent', label: 'Layout and Schematic', section: AgentSection },
     { id: 'rules', label: 'Schematic drawing', section: RulesSection },
     { id: 'layout', label: 'Board layout', section: LayoutSection },
