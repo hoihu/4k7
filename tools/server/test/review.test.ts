@@ -155,5 +155,15 @@ describe('review over MCP in cli mode', () => {
     expect(await call('report_finding', f)).toMatchObject({ isError: false, text: expect.stringContaining('Recorded') });
     expect(k.draftDesign().reviews![key]).toMatchObject({ kind: 'datasheet', findings: [{ code: 'REV.DATASHEET' }], cost: { engine: 'cli' } });
     expect(k.diagnostics().filter((d) => d.code === 'REV.DATASHEET')).toEqual([expect.objectContaining({ fixHints: [expect.objectContaining({ op: 'constrain', kind: 'near', a: 'C1', b: 'U1', pin: 'VIN', max_mm: 3, from: { part: 'U1', page: 31 }, quote })] })]);
+    // the author agent applies the hint (get_diagnostics shows it) with design_edit: a pending changeset, not committed
+    const hints = JSON.parse((await call('design_query', { op: 'get_diagnostics' })).text).diagnostics.find((d: { code: string }) => d.code === 'REV.DATASHEET').fixHints;
+    expect(await call('review', { scope: key, done: true })).toMatchObject({ isError: false });
+    expect((await call('design_edit', { summary: 'Add constraint', ops: hints })).isError).toBe(false);
+    expect(k.state().proposal).toBeTruthy();
+    expect(Object.values(k.committedDesign().ledger).some((c) => c.kind === 'near')).toBe(false);
+    // the user accepts it: in the ledger, the finding gone
+    k.accept(undefined, 'user');
+    expect(Object.values(k.committedDesign().ledger).filter((c) => c.kind === 'near')).toEqual([expect.objectContaining({ maxMm: 3, source: expect.objectContaining({ type: 'agent', datasheet: expect.objectContaining({ page: 31 }) }) })]);
+    expect(k.diagnostics().filter((d) => d.code === 'REV.DATASHEET')).toEqual([]);
   });
 });

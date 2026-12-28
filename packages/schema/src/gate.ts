@@ -5,6 +5,7 @@
  * See docs/design/agent-workflows.md §5.
  */
 import { z } from 'zod';
+import type { EditOp } from './ops.ts';
 import type { DesignSummary, Diagnostic, Scorecard, SpecAnswer, SpecStatus } from './results.ts';
 
 export const GATES = ['architecture', 'schematic', 'placement', 'routing', 'files'] as const;
@@ -50,6 +51,8 @@ export interface GateCard {
   findings: { total: number; shown: string[] };
   /** The reviews run at this gate, from the schematic gate on (docs/design/reviewers.md §5). */
   review?: GateReview;
+  /** Constraints reviewers proposed that are not in the ledger yet (docs/design/datasheet-reviewer.md §2); absent when none. */
+  proposals?: number;
 }
 
 /** What a gate reviewed: each scope with its count of findings, those left (and why), the cost. Tokens absent: unknown. */
@@ -82,6 +85,7 @@ export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot,
     verified: items.filter((i) => i.status === 'verified').length,
     violated: items.filter((i) => i.status === 'violated').length,
   };
+  const proposals = state.diagnostics.filter((d) => !d.waivedBy && proposedConstraints(d).length).length;
   const open = state.diagnostics
     .filter((d) => !d.waivedBy && (d.severity === 'error' || d.severity === 'warning' || d.code.startsWith('REV.')))
     .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
@@ -97,7 +101,23 @@ export function gateCard(state: GateState, gate: GateName, since?: GateSnapshot,
     questions: items.filter((i) => i.assumed && i.asked).map((i) => ({ id: i.id, ...i.asked! })),
     findings: { total: open.length, shown: open.slice(0, 10).map((d) => `${d.code}${d.entities.length ? ` ${d.entities.join(',')}` : ''}: ${d.message}`) },
     ...(review ? { review } : {}),
+    ...(proposals ? { proposals } : {}),
   };
+}
+
+/**
+ * The constrain ops a finding proposes (a REV.DATASHEET finding's fix hint): what the Issues tab's "Add constraint"
+ * applies as a changeset and the gate card counts. A finding whose constraint is in the ledger has none (the kernel
+ * leaves it out). See docs/design/datasheet-reviewer.md §2.
+ */
+export function proposedConstraints(d: Pick<Diagnostic, 'fixHints'>): Extract<EditOp, { op: 'constrain' }>[] {
+  return (d.fixHints ?? []).filter((h): h is Extract<EditOp, { op: 'constrain' }> => h.op === 'constrain');
+}
+
+/** "1 proposed constraint not yet accepted …", or nothing when none is waiting. */
+export function proposalLine(c: GateCard): string[] {
+  const n = c.proposals ?? 0;
+  return n ? [`${plural(n, 'proposed constraint')} not yet accepted (Issues tab: Add constraint)`] : [];
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -152,6 +172,7 @@ export function gateText(c: GateCard): string {
     ...section('Assumptions', c.assumptions.map((a) => `${a.id} ${a.text}`)),
     ...section('Open questions', c.questions.map((q) => `${q.id} ${questionLine(q)}`)),
     ...gateReviewLines(c),
+    ...proposalLine(c),
     ...section(`Open findings (${c.findings.total})`, [...c.findings.shown, ...(c.findings.total > c.findings.shown.length ? [`… ${c.findings.total - c.findings.shown.length} more (design_query get_diagnostics)`] : [])]),
   ].join('\n');
 }

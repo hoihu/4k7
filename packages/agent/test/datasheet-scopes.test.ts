@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { Kernel, reviewScopes } from '@4k7/kernel';
-import type { Design, EditOp } from '@4k7/schema';
+import { Kernel, boardOf, reviewScopes } from '@4k7/kernel';
+import { gateCard, proposedConstraints, type Design, type EditOp } from '@4k7/schema';
 import { solvedBase } from '../eval/faults.ts';
 import { reviewScope, staleScopes } from '../src/review.ts';
 import { ScriptedProvider, type ScriptStep } from '../src/providers/scripted.ts';
@@ -105,5 +105,39 @@ describe('datasheet scopes on two boards', () => {
       expect(k.committedDesign().reviews![scope.key]).toMatchObject({ kind: 'datasheet', scope: { part: scope.parts[0] } });
     }
     expect(k.diagnostics().filter((x) => x.code === 'REV.DATASHEET').map((x) => x.entities)).toEqual([['U1'], ['U3']]);
+  });
+
+  it('a proposal on each board: applied pending, accepted for the LED board only, the main board\'s stays proposed (A4d)', async () => {
+    const k = stack();
+    const near: Record<string, string> = { U2: 'C3', U3: 'J3' };
+    for (const ref of ['U2', 'U3']) {
+      const d = k.draftDesign();
+      const scope = ds(d).find((s) => refdes(d, s.parts[0]!) === ref)!;
+      const constraint = { kind: 'near', a: near[ref], b: ref, pin: 'VCC', max_mm: 3 };
+      const steps: ScriptStep[] = [
+        [use('read_datasheet', { part: ref, page: 4 })],
+        [use('report_finding', { severity: 'warning', message: `Page 4 asks for ${near[ref]} close to ${ref}'s VCC pin; 3 mm.`, entities: [near[ref]!, `${ref}.VCC`], evidence: [{ kind: 'datasheet', part: ref, page: 4 }], constraint })],
+        [{ type: 'text', text: 'Done.' }],
+      ];
+      const op = await reviewScope(d, scope.key, { provider: new ScriptedProvider([{ name: 'r', match: /./, steps }]), exec: stub, task: TASKS });
+      expect(op.findings, ref).toHaveLength(1);
+      ok(k, [op]);
+    }
+    const proposed = () => k.diagnostics().filter((x) => x.code === 'REV.DATASHEET').flatMap(proposedConstraints);
+    const gate = () => gateCard({ ...k.state(), scorecard: k.scorecard() }, 'schematic').proposals ?? 0;
+    expect(proposed().map((o) => `${o.a}-${o.b}`)).toEqual(['C3-U2', 'J3-U3']);
+    expect(gate()).toBe(2);
+    // the LED board's: the hint as it is, no board added, pending until accepted
+    const hint = proposed().find((o) => o.b === 'U3')!;
+    expect(hint).not.toHaveProperty('board');
+    expect(k.transact({ summary: 'Add constraint', ops: [hint] }, 'user').status).toBe('ok');
+    expect(k.state().proposal).toBeTruthy();
+    expect(Object.values(k.committedDesign().ledger).filter((c) => c.kind === 'near')).toEqual([]);
+    k.accept(undefined, 'user');
+    const d = k.committedDesign();
+    const ledger = Object.values(d.ledger).filter((c) => c.kind === 'near');
+    expect(ledger.map((c) => [refdes(d, c.a!), refdes(d, c.b!), boardNameOf(d, boardOf(d, d.components[c.b!]!))])).toEqual([['J3', 'U3', 'LED board']]);
+    expect(proposed().map((o) => `${o.a}-${o.b}`)).toEqual(['C3-U2']);
+    expect(gate()).toBe(1);
   });
 });

@@ -6,7 +6,7 @@
   import { SPEC_EMPTY, specTab } from '../specdoc.ts';
   import { specEdit, type SpecAction } from '../specedit.ts';
   import { whyNetSection, whySection, type WhySection } from '../whydoc.ts';
-  import { reviewLines } from '../reviewlines.ts';
+  import { constraintChange, reviewLines } from '../reviewlines.ts';
 
   interface ComponentInfo {
     refdes: string;
@@ -389,6 +389,7 @@
       {/if}
       <ul class="rows">
         {#each open as d, i (i)}
+          {@const proposed = constraintChange(d)}
           <li>
             <details class="row">
               <summary class="r">
@@ -398,9 +399,11 @@
               <div class="more">
                 <code>{d.code}</code> · {d.entities.join(', ')}
                 {#if d.source}<div class="muted">source: {d.source}</div>{/if}
-                {#if d.fixHints?.length}<pre class="hints">{d.fixHints.map((h) => JSON.stringify(h)).join('\n')}</pre>{/if}
+                {#if proposed}<div class="muted">proposes {proposed.text}</div>
+                {:else if d.fixHints?.length}<pre class="hints">{d.fixHints.map((h) => JSON.stringify(h)).join('\n')}</pre>{/if}
                 <div class="acts">
-                  <button class="btn pri" disabled={app.running} onclick={() => fixWithAgent(d)}>Ask agent to fix</button>
+                  {#if proposed}<button class="btn pri" disabled={app.running || !!app.k?.proposal} title={app.k?.proposal ? 'Review the pending changes first' : 'Propose this constraint as a pending change you accept or reject'} onclick={() => void app.addConstraint(d)}>Add constraint</button>{/if}
+                  <button class="btn" class:pri={!proposed} disabled={app.running} onclick={() => fixWithAgent(d)}>Ask agent to fix</button>
                   <button class="btn" onclick={() => selectEntities(d.entities)}>Select</button>
                 </div>
               </div>

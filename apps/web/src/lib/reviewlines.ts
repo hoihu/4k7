@@ -1,5 +1,5 @@
 import type { KernelState } from '@4k7/kernel';
-import type { Design } from '@4k7/schema';
+import { proposedConstraints, type Design, type Diagnostic, type EditOp } from '@4k7/schema';
 import { staleScopes } from '@4k7/agent';
 
 /** One line of the Issues tab per review scope, with what its run cost. See docs/design/ui.md and reviewers.md §5. */
@@ -63,4 +63,17 @@ export async function reviewEach(keys: string[] | undefined, design: () => Desig
     recorded.push(key);
   }
   return { recorded };
+}
+
+/**
+ * The transaction a finding's "Add constraint" applies: the constraints a reviewer proposed (its fix hints), left
+ * pending for the user to accept or reject, never committed by the button; null on a finding without one. The ops
+ * name their parts, so they keep to those parts' board (not the board shown). See docs/design/datasheet-reviewer.md §2.
+ */
+export function constraintChange(d: Pick<Diagnostic, 'fixHints'>): { summary: string; text: string; ops: EditOp[] } | null {
+  const ops = proposedConstraints(d);
+  if (!ops.length) return null;
+  const what = (o: (typeof ops)[number]) => `${o.kind}(${o.a}, ${o.b}${o.pin ? `.${o.pin}` : ''})${o.max_mm ? ` ≤ ${o.max_mm} mm` : ''}${o.from ? `, ${o.from.part} datasheet p. ${o.from.page}` : ''}`;
+  const text = ops.map(what).join('; ');
+  return { summary: `Add constraint ${text}`, text, ops };
 }
