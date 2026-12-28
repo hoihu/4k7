@@ -20,8 +20,8 @@ story 2: `kicadPartCard` and `cutKicadSymbol` (`packages/parts/src/kicad-part.ts
 KiCad…** (`KicadPartDialog.svelte`, `apps/web/src/lib/kicadPartDialog.ts`, [ui](ui.md) §4a), which checks and adds
 through add_part's own `prepareKicadPart` / `addKicadPart` (`kicadLibrary.ts`). So is 3g: `searchSymbols` (symbol
 names scanned from each `.kicad_sym`, cached per file), `/api/kicad/search?kind=symbol` and `kicad_library search
-kind: "symbol"`. Not built: symbol suggestions in the From KiCad dialog (it still asks for the lib id), Settings'
-list of the libraries found.
+kind: "symbol"`. So is 3g-2: the From KiCad dialog suggests symbols through that search as the lib id is typed
+(`suggestSymbols` in `kicadPartDialog.ts`). Not built: Settings' list of the libraries found.
 
 ## 1. What exists
 
@@ -259,7 +259,8 @@ libraries and a drop zone / file picker; the chosen footprint is drawn beside th
 part the design does not use; changing a library part alone is not built);
 on errors about the datasheet the button becomes **Use it anyway…**, which asks for the reason. Parts →
 **+ Import** gets **From KiCad…** for story 2 (built in 3f-2, a button in the import pane's header opening a
-dialog rather than a second tab: the symbol by lib id or a dropped `.kicad_sym`, its footprint the symbol's
+dialog rather than a second tab: the symbol by lib id, suggested from words of its name as it is typed (3g-2), or a
+dropped `.kicad_sym`, its footprint the symbol's
 `Footprint` property unless a lib id or a `.kicad_mod` is given, the pins listed with those without a pad marked,
 and **Add** off where add_part's check refuses). Settings shows the libraries found and the
 ones skipped (not built).
@@ -286,6 +287,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3f-1 (built) | A part from a KiCad symbol for the agent: `kicad_library add_part`, `/api/kicad/symbol` | `parts` `kicad-part.ts`; server `kicad.ts`, `storage.ts`; `schema` `tools.ts`, `guide.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; part-ingest.md, ai-loop.md | parts (`kicad-part.test.ts`): a card from a fixture symbol with its footprint (pins, units, pads), a symbol and footprint that disagree refused naming the pins, the cut of one symbol; server: a symbol by lib id, unknown ids with candidates, the key, nothing outside the libraries; tool: `add_part` on the fake KiCad, the part placed on two boards | Story 2 works from the agent |
 | 3f-2 (built) | Parts → Import → From KiCad | `Parts.svelte`, `KicadPartDialog.svelte`, `kicadPartDialog.ts`; `kicadLibrary.ts` (`prepareKicadPart`, `addKicadPart` shared with the tool); ui.md | `kicadPartDialog.test.ts` (fake KiCad): lib id and file input, a file's symbols; preview: pins with units, a mismatch refused with the pin without a pad marked, a footprint by lib id or file, unknown names, a part already in the library, no server; Add gives the card `add_part` gives, placed on two boards; a mismatch and no server add nothing. Symbol search not built | Story 2 works from the UI |
 | 3g (built) | Symbol search: `searchSymbols`, `/api/kicad/search?kind=symbol`, `kicad_library search kind` | server `kicad.ts`, `storage.ts`; `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; ai-loop.md | server: a fixture symbol found by part of its name, units and power symbols not listed, empty query and no match, the cap, the name cache (an unchanged file not read again, a changed one read), the route with and without the key; tool: `search kind: "symbol"` finds the fixture symbol and its lib id works in `add_part` | The agent finds a KiCad symbol without being told its exact name |
+| 3g-2 (built) | Symbol suggestions in Parts → Import → From KiCad | `KicadPartDialog.svelte`, `kicadPartDialog.ts` (`suggestSymbols`, `symbolOnEnter`); ui.md | `kicadPartDialog.test.ts` (fake KiCad): part of a symbol's name gives its lib id, the cap and no match say so; a chosen hit gives the same preview and card as the lib id typed; Enter takes the hit named or the first; an empty field and no server give no hits and no request; an older server is named | The user finds a KiCad symbol without knowing its exact name |
 
 3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done
 after 3f.

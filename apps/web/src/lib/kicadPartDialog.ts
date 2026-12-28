@@ -1,7 +1,7 @@
 /**
  * The Parts view's "From KiCad" import dialog, without the Svelte: a symbol chosen by lib id (read by the 4k7
  * server) or from a dropped .kicad_sym file, its footprint (the symbol's Footprint property, or one given by lib
- * id or as a .kicad_mod file), the preview (the pins, which have no pad, the check's verdict), and Add, which is
+ * id or as a .kicad_mod file), symbols suggested as the lib id is typed (the server's symbol search), the preview (the pins, which have no pad, the check's verdict), and Add, which is
  * kicad_library add_part's own path (addKicadPart). See docs/design/kicad-import.md §3 (UI) and docs/design/ui.md.
  */
 import type { PartCard } from '@4k7/schema';
@@ -9,7 +9,7 @@ import { kicadSymbol, parseKicadMod, parseKicadSym, type ParsedKicadSymbol } fro
 import { addKicadPart, KICAD_NO_SERVER_PART, prepareKicadPart, type KicadLibraryPort, type KicadPartPrepared, type KicadPartRequest } from './kicadLibrary.ts';
 
 /** What the dialog needs of the app: the server (may be absent) and the part library. */
-export type KicadPartPort = Pick<KicadLibraryPort, 'connected' | 'symbol' | 'footprint' | 'hasPart' | 'addPart'>;
+export type KicadPartPort = Pick<KicadLibraryPort, 'connected' | 'search' | 'symbol' | 'footprint' | 'hasPart' | 'addPart'>;
 
 export const NO_SERVER_PART_LINE = 'Adding a part from KiCad needs the 4k7 server (it reads your KiCad libraries and keeps the part library): start 4k7 on this computer.';
 
@@ -25,6 +25,41 @@ export function libIdError(id: string, what = 'symbol'): string | null {
   const t = id.trim();
   if (!t) return null;
   return LIB_ID.test(t) ? null : `A KiCad ${what} is named <Library>:<Name>, e.g. ${what === 'symbol' ? 'Amplifier_Operational:LM358' : 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm'}.`;
+}
+
+/** Symbols suggested at most; more words narrow them. */
+export const SYMBOL_SUGGESTIONS = 20;
+
+export type SymbolSuggestions = { ids: string[]; note: string } | { error: string };
+
+/**
+ * The symbols whose lib id holds every word typed in the symbol field (the server's symbol search). Nothing, and
+ * no request, for an empty field or without the server (the dialog says to start it).
+ */
+export async function suggestSymbols(port: Pick<KicadPartPort, 'connected' | 'search'>, query: string, limit = SYMBOL_SUGGESTIONS): Promise<SymbolSuggestions> {
+  const q = query.trim();
+  if (!q || !port.connected()) return { ids: [], note: '' };
+  try {
+    const r = (await port.search(q, limit, 'symbol')) as { symbols?: { id: string }[]; total: number; libraries: number } | { error: string } | null;
+    if (r && 'error' in r) return { error: r.error };
+    // an older server ignores the kind and answers footprints
+    if (!r || !Array.isArray(r.symbols)) return { error: 'This 4k7 server does not search KiCad symbols: update it, or name the symbol as KiCad does.' };
+    const ids = r.symbols.map((s) => s.id);
+    const note = !ids.length
+      ? `No symbol of your ${r.libraries} KiCad symbol librar${r.libraries === 1 ? 'y' : 'ies'} holds every word. Try the part number as KiCad writes it (LM358, Conn_01x04) or the library's name.`
+      : r.total > ids.length
+        ? `${r.total} match; the first ${ids.length} shown. Add words to narrow them.`
+        : '';
+    return { ids, note };
+  } catch (e) {
+    return { error: `The 4k7 server could not search the KiCad symbols: ${(e as Error).message}` };
+  }
+}
+
+/** The lib id Enter takes in the symbol field: the hit the text names, else the first hit, else the text. */
+export function symbolOnEnter(query: string, ids: string[]): string {
+  const q = query.trim();
+  return ids.find((id) => id.toUpperCase() === q.toUpperCase()) ?? ids[0] ?? q;
 }
 
 /** A .kicad_sym file dropped in or picked (read in the tab): the part symbols in it, power symbols left out. */
