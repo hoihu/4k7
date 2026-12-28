@@ -18,6 +18,12 @@ export interface DiffField {
 /** One entity that was added, removed or changed. */
 export interface DiffEntry {
   change: 'added' | 'removed' | 'changed';
+  /**
+   * What it was matched on, unique within its section: a part's refdes, a net's name (its id when
+   * unnamed), a board's, mate's, constraint's or spec item's id; for copper the board's id. A list row
+   * and its marks on the canvas find each other by it (the diff overlay, docs/ROADMAP.md X7).
+   */
+  key: string;
   /** What it is, in words: "R1", "+3V3", "near C3 – U1", "q_1a", a board's name. */
   name: string;
   /** The board's name, on a design of several boards where the entity is on one. */
@@ -138,17 +144,17 @@ function diffBoards(a: Design, b: Design, multi: boolean): DiffEntry[] {
     const d = inB ? b : a;
     const key: [number, string] = [boardOrder(d, id), id];
     const name = boardName(d, id);
-    if (inA && !inB) list.push({ key, e: { change: 'removed', name, fields: [field('outline', outlineText(settingsOf(a, id)), undefined)] } });
+    if (inA && !inB) list.push({ key, e: { change: 'removed', key: id, name, fields: [field('outline', outlineText(settingsOf(a, id)), undefined)] } });
     else if (!inA && inB) {
       const s = settingsOf(b, id);
-      list.push({ key, e: { change: 'added', name, fields: [field('outline', undefined, outlineText(s)), field('layers', undefined, text(s?.layers ?? 2))] } });
+      list.push({ key, e: { change: 'added', key: id, name, fields: [field('outline', undefined, outlineText(s)), field('layers', undefined, text(s?.layers ?? 2))] } });
     } else {
       const fields: DiffField[] = [];
       if (multi && a.boards?.[id] && b.boards?.[id] && a.boards[id].name !== b.boards[id].name) fields.push(field('name', a.boards[id].name, b.boards[id].name));
       fields.push(...boardSettingsFields(settingsOf(a, id), settingsOf(b, id)));
       const p3 = (d: Design) => text(d.boards?.[id]?.placement3d);
       if (p3(a) !== p3(b)) fields.push(field('place in the assembly', p3(a) ? 'set' : undefined, p3(b) ? (p3(a) ? 'changed' : 'set') : undefined));
-      if (fields.length) list.push({ key, e: { change: 'changed', name, fields } });
+      if (fields.length) list.push({ key, e: { change: 'changed', key: id, name, fields } });
     }
   }
   return sortEntries(list);
@@ -187,7 +193,7 @@ function diffCopper(a: Design, b: Design): DiffEntry[] {
     const sb = settingsOf(b, id);
     if (!fields.some((f) => f.field.startsWith('drawn')) && text([sa?.drawn?.tracks, sa?.drawn?.vias]) !== text([sb?.drawn?.tracks, sb?.drawn?.vias])) fields.push(field('drawn copper', 'as before', 'edited'));
     if (!fields.some((f) => f.field.startsWith('locked')) && text(sa?.locked) !== text(sb?.locked)) fields.push(field('locked copper', 'as before', 'edited'));
-    if (fields.length) list.push({ key: [boardOrder(b, id), id], e: { change: 'changed', name: boardName(b, id), fields } });
+    if (fields.length) list.push({ key: [boardOrder(b, id), id], e: { change: 'changed', key: id, name: boardName(b, id), fields } });
   }
   return sortEntries(list);
 }
@@ -224,9 +230,9 @@ function diffParts(a: Design, b: Design, multi: boolean): DiffEntry[] {
     const ca = ma.get(k);
     const cb = mb.get(k);
     if (ca && !cb) {
-      list.push({ key: [boardOrder(a, boardOf(a, ca)), k], e: { change: 'removed', name: k, ...on(a, ca), fields: partSummary(a, ca, false).map((f) => field(f.field, f.to, undefined)) } });
+      list.push({ key: [boardOrder(a, boardOf(a, ca)), k], e: { change: 'removed', key: k, name: k, ...on(a, ca), fields: partSummary(a, ca, false).map((f) => field(f.field, f.to, undefined)) } });
     } else if (!ca && cb) {
-      list.push({ key: [boardOrder(b, boardOf(b, cb)), k], e: { change: 'added', name: k, ...on(b, cb), fields: partSummary(b, cb, false) } });
+      list.push({ key: [boardOrder(b, boardOf(b, cb)), k], e: { change: 'added', key: k, name: k, ...on(b, cb), fields: partSummary(b, cb, false) } });
     } else if (ca && cb) {
       const fields: DiffField[] = [];
       if (ca.part !== cb.part) fields.push(field('part', ca.part, cb.part));
@@ -241,7 +247,7 @@ function diffParts(a: Design, b: Design, multi: boolean): DiffEntry[] {
       if (pa.fixed !== pb.fixed) fields.push(field('fixed', pa.fixed ? 'yes' : 'no', pb.fixed ? 'yes' : 'no'));
       if (pa.at && pb.at && pa.at !== pb.at) fields.push(field('position', pa.at, pb.at));
       if (pa.rot && pb.rot && pa.rot !== pb.rot) fields.push(field('rotation', pa.rot, pb.rot));
-      if (fields.length) list.push({ key: [boardOrder(b, boardOf(b, cb)), k], e: { change: 'changed', name: k, ...on(b, cb), fields } });
+      if (fields.length) list.push({ key: [boardOrder(b, boardOf(b, cb)), k], e: { change: 'changed', key: k, name: k, ...on(b, cb), fields } });
     }
   }
   return sortEntries(list);
@@ -313,15 +319,15 @@ function diffNets(a: Design, b: Design): DiffEntry[] {
     const added = after.filter((p) => !before.includes(p));
     const removed = before.filter((p) => !after.includes(p));
     if (x && !y) {
-      list.push({ key: [0, name], e: { change: 'removed', name, fields: Object.entries(attrsText(a, x.attrs)).map(([k, v]) => field(k, v, undefined)), ...(before.length ? { pinsRemoved: before } : {}) } });
+      list.push({ key: [0, name], e: { change: 'removed', key: name, name, fields: Object.entries(attrsText(a, x.attrs)).map(([k, v]) => field(k, v, undefined)), ...(before.length ? { pinsRemoved: before } : {}) } });
     } else if (!x && y) {
-      list.push({ key: [0, name], e: { change: 'added', name, fields: Object.entries(attrsText(b, y.attrs)).map(([k, v]) => field(k, undefined, v)), ...(after.length ? { pinsAdded: after } : {}) } });
+      list.push({ key: [0, name], e: { change: 'added', key: name, name, fields: Object.entries(attrsText(b, y.attrs)).map(([k, v]) => field(k, undefined, v)), ...(after.length ? { pinsAdded: after } : {}) } });
     } else if (x && y) {
       const fields: DiffField[] = [];
       if (netKey(x) !== netKey(y)) fields.push(field('name', netKey(x), netKey(y)));
       fields.push(...recordFields(attrsText(a, x.attrs), attrsText(b, y.attrs)));
       if (fields.length || added.length || removed.length)
-        list.push({ key: [0, name], e: { change: 'changed', name, fields, ...(added.length ? { pinsAdded: added } : {}), ...(removed.length ? { pinsRemoved: removed } : {}) } });
+        list.push({ key: [0, name], e: { change: 'changed', key: name, name, fields, ...(added.length ? { pinsAdded: added } : {}), ...(removed.length ? { pinsRemoved: removed } : {}) } });
     }
   }
   return sortEntries(list);
@@ -359,11 +365,11 @@ function diffConstraints(a: Design, b: Design, multi: boolean): DiffEntry[] {
     const key: [number, string] = [0, `${name} ${id}`];
     const fa = ka ? constraintFields(a, ka) : {};
     const fb = kb ? constraintFields(b, kb) : {};
-    if (ka && !kb) list.push({ key, e: { change: 'removed', name, ...on(a, ka), fields: recordFields(fa, {}) } });
-    else if (!ka && kb) list.push({ key, e: { change: 'added', name, ...on(b, kb), fields: recordFields({}, fb) } });
+    if (ka && !kb) list.push({ key, e: { change: 'removed', key: id, name, ...on(a, ka), fields: recordFields(fa, {}) } });
+    else if (!ka && kb) list.push({ key, e: { change: 'added', key: id, name, ...on(b, kb), fields: recordFields({}, fb) } });
     else {
       const fields = recordFields(fa, fb);
-      if (fields.length) list.push({ key, e: { change: 'changed', name, ...on(b, kb!), fields } });
+      if (fields.length) list.push({ key, e: { change: 'changed', key: id, name, ...on(b, kb!), fields } });
     }
   }
   return sortEntries(list);
@@ -403,11 +409,11 @@ function diffSpec(a: Design, b: Design): DiffEntry[] {
     const x = sa[id];
     const y = sb[id];
     const key: [number, string] = [0, id];
-    if (x && !y) list.push({ key, e: { change: 'removed', name: id, fields: [field('statement', x.text, undefined)] } });
-    else if (!x && y) list.push({ key, e: { change: 'added', name: id, fields: recordFields({}, specFields(b, y), undefined, [], true) } });
+    if (x && !y) list.push({ key, e: { change: 'removed', key: id, name: id, fields: [field('statement', x.text, undefined)] } });
+    else if (!x && y) list.push({ key, e: { change: 'added', key: id, name: id, fields: recordFields({}, specFields(b, y), undefined, [], true) } });
     else {
       const fields = recordFields(specFields(a, x!), specFields(b, y!), undefined, [], true);
-      if (fields.length) list.push({ key, e: { change: 'changed', name: id, fields } });
+      if (fields.length) list.push({ key, e: { change: 'changed', key: id, name: id, fields } });
     }
   }
   return sortEntries(list);
@@ -439,11 +445,11 @@ function diffMates(a: Design, b: Design): DiffEntry[] {
     const y = mb[id];
     const name = y ? mateName(b, y) : mateName(a, x!);
     const key: [number, string] = [0, `${name} ${id}`];
-    if (x && !y) list.push({ key, e: { change: 'removed', name, fields: recordFields(mateFields(a, x), {}, undefined, ['connectors'], true) } });
-    else if (!x && y) list.push({ key, e: { change: 'added', name, fields: recordFields({}, mateFields(b, y), undefined, ['connectors'], true) } });
+    if (x && !y) list.push({ key, e: { change: 'removed', key: id, name, fields: recordFields(mateFields(a, x), {}, undefined, ['connectors'], true) } });
+    else if (!x && y) list.push({ key, e: { change: 'added', key: id, name, fields: recordFields({}, mateFields(b, y), undefined, ['connectors'], true) } });
     else {
       const fields = recordFields(mateFields(a, x!), mateFields(b, y!), undefined, [], true);
-      if (fields.length) list.push({ key, e: { change: 'changed', name, fields } });
+      if (fields.length) list.push({ key, e: { change: 'changed', key: id, name, fields } });
     }
   }
   return sortEntries(list);

@@ -114,8 +114,8 @@ describe('diffDesigns', () => {
     b.nets.n_1!.attrs = { voltage: 3.0, power: true, trackWidth: 0.5, maxCurrent: 1.2 };
     delete b.nets.n_2!.attrs.voltage;
     const diff = diffDesigns(a, b);
-    expect(entry(diff.nets, 'SENSE')).toEqual({ change: 'added', name: 'SENSE', fields: [], pinsAdded: ['R1.2'] });
-    expect(entry(diff.nets, 'ADC')).toEqual({ change: 'changed', name: 'ADC', fields: [], pinsRemoved: ['R1.2'] });
+    expect(entry(diff.nets, 'SENSE')).toEqual({ change: 'added', key: 'SENSE', name: 'SENSE', fields: [], pinsAdded: ['R1.2'] });
+    expect(entry(diff.nets, 'ADC')).toEqual({ change: 'changed', key: 'ADC', name: 'ADC', fields: [], pinsRemoved: ['R1.2'] });
     expect(entry(diff.nets, '+3V3')!.fields).toEqual([
       { field: 'max current', to: '1.2 A' },
       { field: 'track width', to: '0.5 mm' },
@@ -148,10 +148,10 @@ describe('diffDesigns', () => {
     b.spec!.q_2 = { id: 'q_2', text: 'Fits a 50 × 30 mm case', source: { type: 'user' }, verify: [{ kind: 'measure', of: 'board.width_mm', max: 50 }] };
     const diff = diffDesigns(a, b);
     expect(diff.constraints).toEqual([
-      { change: 'changed', name: 'near R1 – U1', fields: [{ field: 'maxMm', from: '5', to: '3' }] },
-      expect.objectContaining({ change: 'added', name: 'note', fields: expect.arrayContaining([{ field: 'text', to: 'keep the divider short' }]) }),
+      { change: 'changed', key: 'k_1', name: 'near R1 – U1', fields: [{ field: 'maxMm', from: '5', to: '3' }] },
+      expect.objectContaining({ change: 'added', key: 'k_2', name: 'note', fields: expect.arrayContaining([{ field: 'text', to: 'keep the divider short' }]) }),
     ]);
-    expect(diff.spec[0]).toEqual({ change: 'changed', name: 'q_1', fields: [{ field: 'said by', from: 'the agent (assumption)', to: 'the user (confirmed)' }] });
+    expect(diff.spec[0]).toEqual({ change: 'changed', key: 'q_1', name: 'q_1', fields: [{ field: 'said by', from: 'the agent (assumption)', to: 'the user (confirmed)' }] });
     expect(diff.spec[1]).toMatchObject({ change: 'added', name: 'q_2', fields: expect.arrayContaining([{ field: 'verified', to: 'board.width_mm ≤ 50' }]) });
 
     const c = clone(b);
@@ -180,6 +180,7 @@ describe('diffDesigns', () => {
     expect(diff.copper).toEqual([
       {
         change: 'changed',
+        key: 'b_1',
         name: 'Main',
         fields: [
           { field: 'copper mode', from: 'router', to: 'drawn' },
@@ -206,6 +207,7 @@ describe('diffDesigns', () => {
     expect(diff.boards).toEqual([
       {
         change: 'changed',
+        key: 'b_1',
         name: 'Main',
         fields: [
           { field: 'outline', from: '50 × 30 mm', to: '60 × 30 mm' },
@@ -222,15 +224,15 @@ describe('diffDesigns', () => {
       const two = multi();
       const diff = diffDesigns(one, two);
       expect(diff.multiBoard).toBe(true);
-      expect(diff.boards).toEqual([{ change: 'added', name: 'Sensor', fields: [{ field: 'outline', to: '20 × 20 mm' }, { field: 'layers', to: '2' }] }]);
+      expect(diff.boards).toEqual([{ change: 'added', key: 'b_2', name: 'Sensor', fields: [{ field: 'outline', to: '20 × 20 mm' }, { field: 'layers', to: '2' }] }]);
       expect(entry(diff.parts, 'U1')!.fields).toEqual([{ field: 'board', from: 'Main', to: 'Sensor' }]);
       expect(entry(diff.parts, 'J2')).toMatchObject({ change: 'added', board: 'Sensor' });
       expect(formatDesignDiff(diff)).toContain('  + J2 [Sensor]: part generic:CONN_4');
-      expect(diffDesigns(two, one).boards).toEqual([{ change: 'removed', name: 'Sensor', fields: [{ field: 'outline', from: '20 × 20 mm' }] }]);
+      expect(diffDesigns(two, one).boards).toEqual([{ change: 'removed', key: 'b_2', name: 'Sensor', fields: [{ field: 'outline', from: '20 × 20 mm' }] }]);
 
       const renamed = clone(two);
       renamed.boards!.b_2!.name = 'Probe';
-      expect(diffDesigns(two, renamed).boards).toEqual([{ change: 'changed', name: 'Probe', fields: [{ field: 'name', from: 'Sensor', to: 'Probe' }] }]);
+      expect(diffDesigns(two, renamed).boards).toEqual([{ change: 'changed', key: 'b_2', name: 'Probe', fields: [{ field: 'name', from: 'Sensor', to: 'Probe' }] }]);
     });
 
     it('reports a part moved to another board', () => {
@@ -238,7 +240,7 @@ describe('diffDesigns', () => {
       const b = clone(a);
       b.components.c_2!.board = 'b_2';
       const diff = diffDesigns(a, b);
-      expect(diff.parts).toEqual([{ change: 'changed', name: 'R2', board: 'Sensor', fields: [{ field: 'board', from: 'Main', to: 'Sensor' }] }]);
+      expect(diff.parts).toEqual([{ change: 'changed', key: 'R2', name: 'R2', board: 'Sensor', fields: [{ field: 'board', from: 'Main', to: 'Sensor' }] }]);
     });
 
     it('lists mates added and changed', () => {
@@ -247,13 +249,14 @@ describe('diffDesigns', () => {
       b.mates = { m_1: { id: 'm_1', a: 'c_4', b: 'c_5', kind: 'cable', length_mm: 100 } };
       const added = diffDesigns(a, b);
       expect(added.mates).toEqual([
-        { change: 'added', name: 'J1 ↔ J2', fields: [{ field: 'kind', to: 'cable' }, { field: 'length', to: '100 mm' }] },
+        { change: 'added', key: 'm_1', name: 'J1 ↔ J2', fields: [{ field: 'kind', to: 'cable' }, { field: 'length', to: '100 mm' }] },
       ]);
       const c = clone(b);
       c.mates!.m_1 = { ...c.mates!.m_1!, kind: 'stack', length_mm: undefined, height_mm: 11 };
       expect(diffDesigns(b, c).mates).toEqual([
         {
           change: 'changed',
+          key: 'm_1',
           name: 'J1 ↔ J2',
           fields: [
             { field: 'kind', from: 'cable', to: 'stack' },
@@ -276,8 +279,46 @@ describe('diffDesigns', () => {
       const a = multi();
       const b = clone(a);
       b.boards!.b_2!.settings!.holes = [{ id: 'h1', d: 3, plated: false, corner: 'top_left' }];
-      expect(diffDesigns(a, b).copper).toEqual([{ change: 'changed', name: 'Sensor', fields: [{ field: 'mounting holes', from: '0', to: '1' }] }]);
+      expect(diffDesigns(a, b).copper).toEqual([{ change: 'changed', key: 'b_2', name: 'Sensor', fields: [{ field: 'mounting holes', from: '0', to: '1' }] }]);
     });
+  });
+
+  it('gives every entry a key, unique in its section, where names repeat', () => {
+    const a = multi();
+    a.mates = { m_1: { id: 'm_1', a: 'c_4', b: 'c_5', kind: 'cable' } };
+    const b = clone(a);
+    // two constraints of the same name, both new: one row each, told apart by their ids
+    b.ledger.k_2 = { id: 'k_2', kind: 'near', a: 'c_1', b: 'c_3', maxMm: 3, domain: 'placement', strength: 'soft', source: { type: 'user' } };
+    b.ledger.k_3 = { id: 'k_3', kind: 'near', a: 'c_1', b: 'c_3', maxMm: 8, domain: 'placement', strength: 'soft', source: { type: 'agent' } };
+    delete b.components.c_2;
+    b.components.c_1!.params.resistance = '4k7';
+    b.nets.n_1!.name = 'VDD';
+    b.nets.n_9 = { id: 'n_9', name: '', attrs: { voltage: 5 } };
+    b.mates!.m_1!.kind = 'stack';
+    b.boards!.b_2!.settings!.layers = 4;
+    b.boards!.b_2!.settings!.holes = [{ id: 'h1', d: 3, plated: false, corner: 'top_left' }];
+    b.spec!.q_1!.text = 'Runs from 3.0 V to 3.6 V';
+    const diff = diffDesigns(a, b);
+    const sections = ['boards', 'mates', 'parts', 'nets', 'constraints', 'spec', 'copper'] as const;
+    for (const k of sections) {
+      expect(diff[k].length, k).toBeGreaterThan(0);
+      const keys = diff[k].map((e) => e.key);
+      expect(keys.every((x) => typeof x === 'string' && x.length > 0), k).toBe(true);
+      expect(new Set(keys).size, k).toBe(keys.length);
+    }
+    expect(diff.constraints.map((e) => [e.name, e.key])).toEqual([
+      ['near R1 – U1', 'k_2'],
+      ['near R1 – U1', 'k_3'],
+    ]);
+    expect(diff.parts.map((e) => e.key)).toEqual(['R1', 'R2']);
+    expect(diff.nets.map((e) => e.key)).toEqual(['ADC', 'GND', 'n_9', 'VDD']);
+    expect(diff.boards.map((e) => e.key)).toEqual(['b_2']);
+    expect(diff.copper.map((e) => e.key)).toEqual(['b_2']);
+    expect(diff.mates.map((e) => e.key)).toEqual(['m_1']);
+    expect(diff.spec.map((e) => e.key)).toEqual(['q_1']);
+    // the same keys on another run, and the text does not show them
+    expect(diffDesigns(clone(a), clone(b))).toEqual(diff);
+    expect(formatDesignDiff(diff)).not.toMatch(/k_2|k_3|b_2|m_1/);
   });
 
   it('gives the same text and JSON on every run, whatever the order of the records', () => {
