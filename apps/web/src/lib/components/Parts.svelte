@@ -11,6 +11,7 @@
   import DatasheetView from './DatasheetView.svelte';
   import FootprintView from './FootprintView.svelte';
   import KicadFootprintDialog from './KicadFootprintDialog.svelte';
+  import KicadPartDialog from './KicadPartDialog.svelte';
   import SchematicCanvas from './SchematicCanvas.svelte';
 
   const ingest = app.ingest;
@@ -21,6 +22,8 @@
   let hoverPin = $state<string | null>(null);
   /** The part the KiCad footprint dialog is open for (docs/design/kicad-import.md §3, UI). */
   let kicadFor = $state<PartCard | null>(null);
+  /** Import → From KiCad: a part from a KiCad symbol and its footprint (kicad-import.md §3, UI). */
+  let kicadPart = $state(false);
 
   const userIds = $derived(new Set(ingest.library.map((p) => p.id)));
   /*
@@ -561,6 +564,7 @@
 {/snippet}
 
 {#if kicadFor}<KicadFootprintDialog card={kicadFor} onclose={() => (kicadFor = null)} />{/if}
+{#if kicadPart}<KicadPartDialog onclose={() => (kicadPart = false)} onadded={(c) => select(c)} />{/if}
 
 <div class="parts" class:withds={!!sheetDoc && !!shown && (mode === 'part' || ingest.phase === 'review')}>
   <div class="pane list">
@@ -734,6 +738,7 @@
       <div class="ph">
         <b>Import from datasheet</b>
         <span class="grow"></span>
+        {#if ingest.phase !== 'running'}<button class="btn" title="Add a part from a KiCad symbol and its footprint: from your KiCad libraries or a .kicad_sym file" onclick={() => (kicadPart = true)}>From KiCad…</button>{/if}
         {#if ingest.phase === 'running'}<button class="btn" onclick={() => ingest.cancel()}>Stop</button>{/if}
       </div>
       <div class="scroll body">

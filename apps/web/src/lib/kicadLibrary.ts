@@ -4,7 +4,7 @@
  * use_kicad_footprint would run (show), and a part for the user's library from a KiCad symbol and its
  * footprint (add_part). It never changes the design. See docs/design/kicad-import.md §3.
  */
-import { KicadLibraryInput, r3, type Design, type PartCard } from '@4k7/schema';
+import { KicadLibraryInput, r3, type Design, type IngestIssue, type PartCard } from '@4k7/schema';
 import { kicadPartCard, kicadSymbol, parseKicadMod, parseKicadSym, type ParsedKicadMod } from '@4k7/parts';
 import { kicadFootprintVerdict } from '@4k7/kernel';
 import type { ToolOutcome } from '@4k7/agent';
@@ -136,12 +136,25 @@ export async function kicadLibraryTool(input: unknown, port: KicadLibraryPort): 
 
 type AddPart = Extract<KicadLibraryInput, { action: 'add_part' }>;
 
+/** Where a part from KiCad comes from: add_part's input (the tool's, or the Parts view dialog's). */
+export type KicadPartRequest = Pick<AddPart, 'symbol' | 'text' | 'name' | 'footprint' | 'footprint_text'>;
+
 /**
- * add_part: the symbol (by lib id from the server, or the file's text) and its footprint (given, else the
- * symbol's Footprint property, read by the server; or the file's text) made into a card by kicadPartCard,
- * which refuses a symbol and footprint that disagree; the card saved to the user's library.
+ * A part from KiCad made ready to add: the card, or why it cannot be added. The symbol's text and the footprint
+ * read so far come back either way, so the dialog can show the pins and which of them have no pad.
  */
-async function addPart(a: AddPart, port: KicadLibraryPort, label: string, fail: (content: string, detail?: string) => ToolOutcome): Promise<ToolOutcome> {
+export type KicadPartPrepared =
+  | { ok: true; card: PartCard; issues: IngestIssue[]; notes: string[]; symbolText: string; footprint: { text: string; from: string } }
+  | { ok: false; error: string; detail: string; symbolText?: string; footprint?: { text: string; from: string } };
+
+/**
+ * add_part's check, changing nothing: the symbol (by lib id from the server, or the file's text) and its
+ * footprint (given, else the symbol's Footprint property, read by the server; or the file's text) made into a
+ * card by kicadPartCard, which refuses a symbol and footprint that disagree; a part of that id already in the
+ * library refused. Used by the tool and by the Parts view's "From KiCad" dialog. Never throws.
+ */
+export async function prepareKicadPart(a: KicadPartRequest, port: Pick<KicadLibraryPort, 'connected' | 'symbol' | 'footprint' | 'hasPart'>): Promise<KicadPartPrepared> {
+  const fail = (error: string, detail = error, got: { symbolText?: string; footprint?: { text: string; from: string } } = {}): KicadPartPrepared => ({ ok: false, error, detail: detail.slice(0, 120), ...got });
   if ((a.symbol === undefined) === (a.text === undefined)) return fail('add_part needs symbol (a KiCad lib id, "<Library>:<Symbol>") or text (the .kicad_sym file), one of them.');
   if (a.footprint !== undefined && a.footprint_text !== undefined) return fail('add_part takes footprint (a lib id) or footprint_text (the .kicad_mod file), not both.');
   if (!port.connected()) return fail(KICAD_NO_SERVER_PART, 'the 4k7 server is not connected');
@@ -168,34 +181,52 @@ async function addPart(a: AddPart, port: KicadLibraryPort, label: string, fail: 
       const named = a.footprint ?? footprintOf(symbolText, name);
       if (named) {
         const got = await port.footprint(named);
-        if (!got) return fail(OLD_SERVER);
-        if ('error' in got) return fail(`KiCad footprint ${named}${a.footprint ? '' : " (the symbol's Footprint property)"}: ${got.error}.${got.candidates?.length ? ` Closest: ${got.candidates.join(', ')}.` : ''} Give another with footprint.`, got.error);
+        if (!got) return fail(OLD_SERVER, OLD_SERVER, { symbolText });
+        if ('error' in got) return fail(`KiCad footprint ${named}${a.footprint ? '' : " (the symbol's Footprint property)"}: ${got.error}.${got.candidates?.length ? ` Closest: ${got.candidates.join(', ')}.` : ''} Give another with footprint.`, got.error, { symbolText });
         footprint = { text: got.text, from: named };
       }
     }
+    const got = { symbolText, ...(footprint ? { footprint } : {}) };
     const r = kicadPartCard({ symbolText, ...(name ? { name } : {}), ...(symbolFrom ? { symbolFrom } : {}), ...(footprint ? { footprint } : {}) });
-    if (!r.ok) return fail(withCandidates(r.reason, r.candidates), r.reason);
-    const card = r.card;
-    if (port.hasPart(card.id)) return fail(`${card.id} is in the library already: place it with design_edit add_part, or remove it in Parts first to add it again.`);
-    await port.addPart(card);
-    const units = card.units?.length ? ` in ${card.units.length} units (${card.units.map((u) => `${u.name}: ${u.title}`).join(', ')})` : '';
-    const lines = [
-      `Added ${card.id} to the library: ${card.description}; ${card.pins.length} pins${units}, footprint ${footprint!.from} (${card.packageInfo?.pads?.length ?? 0} pads), every pin with its pad.`,
-      `Pins: ${card.pins.map((p) => `${p.number} ${p.name} (${p.type})`).join(', ')}.`,
-      ...r.issues.map((i) => `${i.severity === 'error' ? 'Error' : 'Warning'}: ${i.message}`),
-      ...r.notes,
-      `Pin types are KiCad's, not checked against a datasheet${card.datasheet ? ` (${card.datasheet})` : ''}. Place it with design_edit add_part part: "${card.id}".`,
-    ];
-    return { content: lines.join('\n'), isError: false, label, detail: `${card.id}, ${card.pins.length} pins` };
+    if (!r.ok) return fail(withCandidates(r.reason, r.candidates), r.reason, got);
+    if (port.hasPart(r.card.id)) return fail(`${r.card.id} is in the library already: place it with design_edit add_part, or remove it in Parts first to add it again.`, `${r.card.id} is in the library already`, got);
+    return { ok: true, card: r.card, issues: r.issues, notes: r.notes, symbolText, footprint: footprint! };
   } catch (e) {
     return fail(`The 4k7 server could not read the KiCad libraries: ${(e as Error).message}`);
   }
 }
 
+/** add_part: prepareKicadPart, then the card saved to the user's library. The one path for the tool and the UI. */
+export async function addKicadPart(a: KicadPartRequest, port: Pick<KicadLibraryPort, 'connected' | 'symbol' | 'footprint' | 'hasPart' | 'addPart'>): Promise<KicadPartPrepared> {
+  const r = await prepareKicadPart(a, port);
+  if (!r.ok) return r;
+  try {
+    await port.addPart(r.card);
+  } catch (e) {
+    return { ok: false, error: `${r.card.id} could not be saved to the library: ${(e as Error).message}`, detail: 'not saved' };
+  }
+  return r;
+}
+
+async function addPart(a: AddPart, port: KicadLibraryPort, label: string, fail: (content: string, detail?: string) => ToolOutcome): Promise<ToolOutcome> {
+  const r = await addKicadPart(a, port);
+  if (!r.ok) return fail(r.error, r.detail);
+  const card = r.card;
+  const units = card.units?.length ? ` in ${card.units.length} units (${card.units.map((u) => `${u.name}: ${u.title}`).join(', ')})` : '';
+  const lines = [
+    `Added ${card.id} to the library: ${card.description}; ${card.pins.length} pins${units}, footprint ${r.footprint.from} (${card.packageInfo?.pads?.length ?? 0} pads), every pin with its pad.`,
+    `Pins: ${card.pins.map((p) => `${p.number} ${p.name} (${p.type})`).join(', ')}.`,
+    ...r.issues.map((i) => `${i.severity === 'error' ? 'Error' : 'Warning'}: ${i.message}`),
+    ...r.notes,
+    `Pin types are KiCad's, not checked against a datasheet${card.datasheet ? ` (${card.datasheet})` : ''}. Place it with design_edit add_part part: "${card.id}".`,
+  ];
+  return { content: lines.join('\n'), isError: false, label, detail: `${card.id}, ${card.pins.length} pins` };
+}
+
 const withCandidates = (reason: string, candidates?: string[]) => `${reason}.${candidates?.length ? ` Candidates: ${candidates.join(', ')}.` : ''}`;
 
 /** The Footprint property of the symbol `name` (or the file's only part symbol) where it is a lib id; else undefined (kicadPartCard says why). */
-function footprintOf(symbolText: string, name: string | undefined): string | undefined {
+export function footprintOf(symbolText: string, name: string | undefined): string | undefined {
   const r = parseKicadSym(symbolText);
   if (!r.ok) return undefined;
   const parts = r.lib.symbols.filter((x) => !x.power);
