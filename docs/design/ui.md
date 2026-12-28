@@ -154,8 +154,11 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   anyway** and stays off until a reason of at least 3 characters is given (`accept`); a refused footprint (pin
   error, a shared generic part, not a footprint) cannot be used. Esc closes it.
 - **+ Import → From KiCad…** (the import pane's header; [kicad-import](kicad-import.md) story 2) opens a modal dialog
-  (`KicadPartDialog.svelte`; its logic in `kicadPartDialog.ts`). The symbol by lib id (`<Library>:<Symbol>`, a text
-  field offering the symbol libraries' names as `<Library>:`; no search over symbols yet) or a `.kicad_sym` file
+  (`KicadPartDialog.svelte`; its logic in `kicadPartDialog.ts`). The symbol by lib id (`<Library>:<Symbol>`) in a
+  text field that also searches: 200 ms after typing stops, the server's symbol search lists up to 20 symbols whose
+  lib id holds every word typed (`suggestSymbols`; a line when none matches or more do), and clicking one fills the
+  field and runs its preview; Enter takes the hit the text names, else the first hit, else the text as typed
+  (`symbolOnEnter`). Without the server there are no suggestions (the no-server line stands). Or a `.kicad_sym` file
   dropped / picked (read in the tab), with a choice of its part symbols where it holds several. The footprint field
   is empty for the symbol's `Footprint` property (shown as its placeholder); a lib id or a dropped `.kicad_mod`
   overrides it. As the choice changes (300 ms after typing, at once on Enter) the dialog runs add_part's own check
