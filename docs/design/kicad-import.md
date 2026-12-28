@@ -1,6 +1,6 @@
 # KiCad import
 
-> Package X3 (step 3) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-27. Steps 1 and 2 are built:
+> Package X3 (step 3) of the [roadmap](../ROADMAP.md). Status: steps 3a to 3f-2 built, 2026-12-28. Steps 1 and 2 are built:
 > the readers `parseKicadMod`/`crossCheckKicadMod` (`packages/parts/src/kicad-mod.ts`) and
 > `parseKicadSym`/`kicadSymbol`/`kicadSymPins`/`crossCheckKicadSym` (`packages/parts/src/kicad-sym.ts`). This
 > doc is about what is left: finding the user's KiCad libraries or taking a file, and getting a KiCad
@@ -16,7 +16,11 @@
 (`partops.ts`), the op's check without the op. So is 3e: the Parts view's **Use KiCad footprint…** dialog
 (`KicadFootprintDialog.svelte`, `apps/web/src/lib/kicadDialog.ts`, [ui](ui.md) §4a). So is 3f-1, the agent's half of
 story 2: `kicadPartCard` and `cutKicadSymbol` (`packages/parts/src/kicad-part.ts`), `readSymbol` and
-`/api/kicad/symbol`, and `kicad_library add_part`. Next is 3f-2, Parts → Import → From KiCad.
+`/api/kicad/symbol`, and `kicad_library add_part`. So is 3f-2, its UI half: Parts → **+ Import** → **From
+KiCad…** (`KicadPartDialog.svelte`, `apps/web/src/lib/kicadPartDialog.ts`, [ui](ui.md) §4a), which checks and adds
+through add_part's own `prepareKicadPart` / `addKicadPart` (`kicadLibrary.ts`). Not built: a search over symbols
+(the server reads only file names for footprints; symbols are inside the `.kicad_sym` files, so a search would read
+every library: an index is a step of its own), Settings' list of the libraries found.
 
 ## 1. What exists
 
@@ -249,8 +253,11 @@ libraries and a drop zone / file picker; the chosen footprint is drawn beside th
 (by `user`) when the design uses the part (built in 3e: the button is in the part's header and is off for a
 part the design does not use; changing a library part alone is not built);
 on errors about the datasheet the button becomes **Use it anyway…**, which asks for the reason. Parts →
-**+ Import** gets a second tab, **From KiCad**, for story 2. Settings shows the libraries found and the
-ones skipped.
+**+ Import** gets **From KiCad…** for story 2 (built in 3f-2, a button in the import pane's header opening a
+dialog rather than a second tab: the symbol by lib id or a dropped `.kicad_sym`, its footprint the symbol's
+`Footprint` property unless a lib id or a `.kicad_mod` is given, the pins listed with those without a pad marked,
+and **Add** off where add_part's check refuses). Settings shows the libraries found and the
+ones skipped (not built).
 
 ### Several boards
 
@@ -272,7 +279,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 3d (built) | `kicad_library` tool: `libraries`, `search`, `show`; `/api/kicad/search` | `schema` `tools.ts`; `apps/web` `kicadLibrary.ts`, `app.svelte.ts`; server `kicad.ts`, `storage.ts`; `kernel` `partops.ts`; ai-loop.md | server: search with the key, a fixture footprint found, empty query and no match, the cap; tool (`kicadLibrary.test.ts`): search finds the fixture library's footprint, `show` its pads, `show against` a part on two boards clean for a matching SOIC-8 and naming a moved pad, the design unchanged | The agent finds and checks a footprint without being given a file |
 | 3e (built) | Parts view dialog: search, drop, preview, cross-check, use | `Parts.svelte`, `KicadFootprintDialog.svelte`, `kicadDialog.ts`, `App.kicadPort`; `kernel` `kicadFootprintVerdict` gains `take`; ui.md | `kicadDialog.test.ts` (fake KiCad, the op-amp on two boards): search query → lib ids, no server, a dropped file; selection → verdict: taken, needs a reason, refused; Use by lib id gives the card the op with text gives, undo restores it; a moved pad with a reason changes both boards' components | "Use KiCad's footprint for this part" in the UI |
 | 3f-1 (built) | A part from a KiCad symbol for the agent: `kicad_library add_part`, `/api/kicad/symbol` | `parts` `kicad-part.ts`; server `kicad.ts`, `storage.ts`; `schema` `tools.ts`, `guide.ts`; `apps/web` `kicadLibrary.ts`, `disk.svelte.ts`, `app.svelte.ts`; part-ingest.md, ai-loop.md | parts (`kicad-part.test.ts`): a card from a fixture symbol with its footprint (pins, units, pads), a symbol and footprint that disagree refused naming the pins, the cut of one symbol; server: a symbol by lib id, unknown ids with candidates, the key, nothing outside the libraries; tool: `add_part` on the fake KiCad, the part placed on two boards | Story 2 works from the agent |
-| 3f-2 | Parts → Import → From KiCad | `Parts.svelte`; ui.md | the dialog: a symbol by search or file, its check, Add | Story 2 works from the UI |
+| 3f-2 (built) | Parts → Import → From KiCad | `Parts.svelte`, `KicadPartDialog.svelte`, `kicadPartDialog.ts`; `kicadLibrary.ts` (`prepareKicadPart`, `addKicadPart` shared with the tool); ui.md | `kicadPartDialog.test.ts` (fake KiCad): lib id and file input, a file's symbols; preview: pins with units, a mismatch refused with the pin without a pad marked, a footprint by lib id or file, unknown names, a part already in the library, no server; Add gives the card `add_part` gives, placed on two boards; a mismatch and no server add nothing. Symbol search not built | Story 2 works from the UI |
 
 3a alone meets the done-when through the agent; 3c–3e make it a user feature. The roadmap row is done
 after 3f.

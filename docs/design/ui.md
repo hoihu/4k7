@@ -153,6 +153,17 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   or the file's text) as one user edit, undoable; where pads disagree with the datasheet the button is **Use it
   anyway** and stays off until a reason of at least 3 characters is given (`accept`); a refused footprint (pin
   error, a shared generic part, not a footprint) cannot be used. Esc closes it.
+- **+ Import → From KiCad…** (the import pane's header; [kicad-import](kicad-import.md) story 2) opens a modal dialog
+  (`KicadPartDialog.svelte`; its logic in `kicadPartDialog.ts`). The symbol by lib id (`<Library>:<Symbol>`, a text
+  field offering the symbol libraries' names as `<Library>:`; no search over symbols yet) or a `.kicad_sym` file
+  dropped / picked (read in the tab), with a choice of its part symbols where it holds several. The footprint field
+  is empty for the symbol's `Footprint` property (shown as its placeholder); a lib id or a dropped `.kicad_mod`
+  overrides it. As the choice changes (300 ms after typing, at once on Enter) the dialog runs add_part's own check
+  (`prepareKicadPart`, changing nothing) and shows the pins (number, name, type, unit) with those that have no
+  pad in red, the verdict (green: every pin has its pad; red: the reason, the pins named), warnings and the readers'
+  notes. **Add** runs `addKicadPart`, the path of `kicad_library add_part`, and selects the new part; it is off for
+  a refused choice (symbol and footprint disagree, a part of that id already in the library, unknown names) and
+  without the server, where a line says to start it. Esc closes it.
 
 ## 5. Open UI questions
 
