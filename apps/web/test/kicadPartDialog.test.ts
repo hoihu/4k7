@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFootprint, readSymbol, type KicadHost } from '../../../tools/server/src/kicad.ts';
+import { readFootprint, readSymbol, searchSymbols, type KicadHost } from '../../../tools/server/src/kicad.ts';
 import { fakeKicad } from '../../../tools/server/test/kicad-fixture.ts';
 import { ok, SOIC8, withOpamp } from '../../../packages/kernel/test/kicad-fixture.ts';
 import { OPA8_SYM } from '../../../packages/parts/test/fixtures/kicad.ts';
@@ -15,6 +15,8 @@ import {
   NO_SERVER_PART_LINE,
   partRequest,
   previewKicadPart,
+  suggestSymbols,
+  symbolOnEnter,
   symbolsInFile,
   type FootprintChoice,
   type KicadPartPort,
@@ -38,10 +40,11 @@ function setup() {
   const { host } = fakeKicad(cleanups, { [`${NAME}.kicad_mod`]: SOIC8 }, OPA8_SYM);
   const k = withOpamp();
   const library: PartCard[] = [];
+  const searches: string[] = [];
   const port = (h: KicadHost = host, connected = true): KicadLibraryPort & KicadPartPort => ({
     connected: () => connected,
     libraries: async () => null,
-    search: async () => null,
+    search: async (text, limit, kind) => (searches.push(`${kind}:${text}`), kind === 'symbol' ? searchSymbols(h, text, limit) : null),
     footprint: async (id) => readFootprint(h, id),
     symbol: async (id) => readSymbol(h, id),
     design: async () => k.draftDesign(),
@@ -52,7 +55,7 @@ function setup() {
       cleanups.push(() => unregisterUserPart(c.id));
     },
   });
-  return { k, library, port: port(), offline: port(host, false) };
+  return { k, library, searches, port: port(), offline: port(host, false) };
 }
 
 describe('the From KiCad dialog: input', () => {
@@ -128,6 +131,43 @@ describe('the From KiCad dialog: preview', () => {
     expect(errorLine(off)).toBe(NO_SERVER_PART_LINE);
     expect(off.pins).toHaveLength(8);
     expect(library).toHaveLength(1);
+  });
+});
+
+describe('the From KiCad dialog: symbol suggestions', () => {
+  it('offers the symbols holding every word typed, by lib id', async () => {
+    const { port, searches } = setup();
+    expect(await suggestSymbols(port, 'opa')).toEqual({ ids: ['Mine:OPA8', 'Mine:OPA8X'], note: '' });
+    expect(await suggestSymbols(port, 'mine 9')).toEqual({ ids: ['Mine:BUF9'], note: '' });
+    expect(await suggestSymbols(port, 'Mine', 1)).toEqual({ ids: ['Mine:BUF9'], note: '3 match; the first 1 shown. Add words to narrow them.' });
+    expect(await suggestSymbols(port, 'LM358')).toEqual({ ids: [], note: expect.stringMatching(/^No symbol of your 1 KiCad symbol library holds every word/) });
+    expect(searches).toEqual(['symbol:opa', 'symbol:mine 9', 'symbol:Mine', 'symbol:LM358']);
+  });
+
+  it('gives the same preview and card for a suggestion chosen as for the lib id typed', async () => {
+    const { port } = setup();
+    const r = await suggestSymbols(port, 'OPA8');
+    if ('error' in r) throw new Error(r.error);
+    const chosen = r.ids[0]!;
+    expect(chosen).toBe('Mine:OPA8');
+    const viaHit = await previewKicadPart(port, { symbol: chosen }, SYMBOL);
+    expect(viaHit).toEqual(await previewKicadPart(port, { symbol: 'Mine:OPA8' }, SYMBOL));
+    expect(viaHit.card?.id).toBe('kicad:OPA8');
+  });
+
+  it('takes on Enter the hit the text names, else the first hit, else the text', () => {
+    expect(symbolOnEnter('opa', ['Mine:OPA8', 'Mine:OPA8X'])).toBe('Mine:OPA8');
+    expect(symbolOnEnter(' mine:opa8x ', ['Mine:OPA8', 'Mine:OPA8X'])).toBe('Mine:OPA8X');
+    expect(symbolOnEnter('Mine:OPA9', [])).toBe('Mine:OPA9');
+  });
+
+  it('asks nothing for an empty query or without the server, and says when the server is too old', async () => {
+    const { port, offline, searches } = setup();
+    expect(await suggestSymbols(port, '  ')).toEqual({ ids: [], note: '' });
+    expect(await suggestSymbols(offline, 'OPA')).toEqual({ ids: [], note: '' });
+    expect(searches).toEqual([]);
+    const old = { ...port, search: async () => ({ query: 'OPA', footprints: [], total: 0, libraries: 1 }) };
+    expect(await suggestSymbols(old, 'OPA')).toEqual({ error: expect.stringMatching(/does not search KiCad symbols: update it/) });
   });
 });
 

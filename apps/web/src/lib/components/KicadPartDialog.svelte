@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { PartCard } from '@4k7/schema';
+  import { tick } from 'svelte';
   import { app } from '../app.svelte.ts';
-  import { addFromDialog, canAdd, errorLine, footprintFile, libIdError, NO_SERVER_PART_LINE, previewKicadPart, symbolsInFile, type FootprintChoice, type PartPreview, type SymbolChoice } from '../kicadPartDialog.ts';
+  import { addFromDialog, canAdd, errorLine, footprintFile, libIdError, NO_SERVER_PART_LINE, previewKicadPart, suggestSymbols, symbolOnEnter, symbolsInFile, type FootprintChoice, type PartPreview, type SymbolChoice } from '../kicadPartDialog.ts';
 
   /**
    * Parts → Import → From KiCad: a part for the user's library from a KiCad symbol (by lib id, read by the 4k7
-   * server, or from a dropped .kicad_sym) and its footprint (the symbol's Footprint property, or one given),
+   * server and suggested as it is typed, or from a dropped .kicad_sym) and its footprint (the symbol's Footprint property, or one given),
    * previewed with add_part's own check and added by its own path. The logic is in kicadPartDialog.ts.
    * See docs/design/kicad-import.md §3 and docs/design/ui.md.
    */
@@ -25,27 +26,40 @@
   let dragging = $state<'sym' | 'fp' | null>(null);
   let symPicker: HTMLInputElement | undefined = $state();
   let fpPicker: HTMLInputElement | undefined = $state();
-  let symbolLibs = $state<string[]>([]);
+  let hits = $state<string[]>([]);
+  let hitNote = $state('');
   let seq = 0;
+  let searchSeq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   $effect(() => {
     if (dialog && !dialog.open) dialog.showModal();
-    return () => clearTimeout(timer);
+    return () => (clearTimeout(timer), clearTimeout(searchTimer));
   });
 
-  // the symbol libraries' names, offered as "<Library>:" in the lib id field
-  $effect(() => {
-    if (!online) return;
-    void port.libraries().then((l) => {
-      const libs = (l as { libraries?: { name: string; kind: string }[] } | null)?.libraries ?? [];
-      symbolLibs = libs.filter((x) => x.kind === 'symbol').map((x) => x.name);
-    }).catch(() => {});
-  });
+  /** Suggest symbols for the text typed, a moment after typing stops. */
+  function suggest() {
+    clearTimeout(searchTimer);
+    const n = ++searchSeq;
+    searchTimer = setTimeout(async () => {
+      const r = await suggestSymbols(port, symId);
+      if (n !== searchSeq) return;
+      if ('error' in r) ((hits = []), (hitNote = r.error));
+      else ((hits = r.ids), (hitNote = r.note));
+    }, 200);
+  }
+
+  /** A lib id chosen from the suggestions (or by Enter): its preview at once. */
+  async function choose(id: string) {
+    symId = id;
+    await tick();
+    refresh(true);
+  }
 
   const symChoice = $derived<SymbolChoice | null>(symFile ? (symName ? { file: symFile.file, text: symFile.text, name: symName } : null) : symId.trim() && !libIdError(symId) ? { symbol: symId.trim() } : null);
   const fpChoice = $derived<FootprintChoice>(fpFile ?? (fpId.trim() ? { kind: 'lib', id: fpId.trim() } : { kind: 'symbol' }));
-  const idHint = $derived(symFile ? null : libIdError(symId) ?? (fpFile ? null : libIdError(fpId, 'footprint')));
+  const idHint = $derived(symFile ? null : (hits.length ? null : libIdError(symId)) ?? (fpFile ? null : libIdError(fpId, 'footprint')));
 
   // check the choices again whenever they change
   $effect(() => {
@@ -109,6 +123,7 @@
   }
 
   const enter = (e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), refresh(true));
+  const symEnter = (e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), void choose(symbolOnEnter(symId, hits)));
 </script>
 
 <dialog class="kicad" bind:this={dialog} onclose={onclose} aria-labelledby="kicad-part-title">
@@ -124,8 +139,7 @@
         </select>
       {:else}
         <!-- svelte-ignore a11y_autofocus -->
-        <input class="text mono" list="kicad-sym-libs" placeholder="Library:Symbol, e.g. Amplifier_Operational:LM358" autofocus disabled={!online} bind:value={symId} onkeydown={enter} />
-        <datalist id="kicad-sym-libs">{#each symbolLibs as l (l)}<option value="{l}:"></option>{/each}</datalist>
+        <input class="text mono" placeholder="Search, e.g. LM358, or Library:Symbol" autofocus disabled={!online} bind:value={symId} oninput={suggest} onkeydown={symEnter} />
       {/if}
     </label>
     <div
@@ -142,6 +156,18 @@
       {#if symFile}<b>{symFile.file}</b> <button class="link" onclick={(e) => (e.stopPropagation(), (symFile = null), (symName = ''), (preview = null))}>clear</button>{:else}Drop a .kicad_sym file, or click{/if}
     </div>
     <input bind:this={symPicker} type="file" accept=".kicad_sym" hidden onchange={(e) => void takeSymbolFile(e.currentTarget.files?.[0])} />
+    {#if !symFile && online && (hits.length || hitNote)}
+      <div class="hits">
+        {#if hits.length}
+          <ul class="results">
+            {#each hits as id (id)}
+              <li><button class="r mono" aria-current={symId.trim() === id} onclick={() => void choose(id)}>{id}</button></li>
+            {/each}
+          </ul>
+        {/if}
+        {#if hitNote}<p class="small muted">{hitNote}</p>{/if}
+      </div>
+    {/if}
 
     <label class="small">Footprint
       <input class="text mono" placeholder={preview?.footprintProperty ? `${preview.footprintProperty} (the symbol's)` : "Library:Footprint; empty: the symbol's Footprint property"} disabled={!!fpFile || !online} value={fpFile ? '' : fpId} oninput={(e) => (fpId = e.currentTarget.value)} onkeydown={enter} />
@@ -161,7 +187,6 @@
     </div>
     <input bind:this={fpPicker} type="file" accept=".kicad_mod" hidden onchange={(e) => void takeFootprintFile(e.currentTarget.files?.[0])} />
   </div>
-  <p class="small muted">Symbol search is not built yet: name the symbol as KiCad does (<span class="mono">Library:Symbol</span>), or drop its library file.</p>
 
   {#if idHint}<p class="small muted">{idHint}</p>{/if}
   {#if error}<p class="small err">{error}</p>{/if}
@@ -209,6 +234,10 @@
   .pickers input.text, .pickers select { width: 100%; }
   .drop { border: 1.5px dashed var(--line-2); border-radius: 8px; padding: 7px 8px; text-align: center; color: var(--txt-3); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drop.on, .drop:hover { border-color: var(--accent); color: var(--txt-2); }
+  .hits { grid-column: 1 / -1; min-width: 0; }
+  .results { list-style: none; margin: 0; padding: 0; max-height: 150px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .results .r { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 2px 8px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .results .r:hover, .results .r[aria-current='true'] { background: var(--accent-soft); }
   .pins { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin: 6px 0; }
   table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
   th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600; color: var(--txt-3); }
