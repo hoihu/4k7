@@ -1,6 +1,6 @@
 # Diff overlay
 
-> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a, 2b and 2c built (the overlay items, `Kernel.compare`, and the board's Changes layer for a pending changeset). Step 1
+> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a to 2d built (the overlay items, `Kernel.compare`, the board's Changes layer and the schematic's marks for a pending changeset). Step 1
 > is built: `diffDesigns` and `formatDesignDiff` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`
 > (`tools/server/src/diff.ts`, `cli.ts`). This doc covers what is left of X7: the same comparison in the app,
 > drawn over the schematic and the board, with a list of the changes linked to the canvas, and the same words
@@ -221,6 +221,14 @@ whose pins alone changed has none: its parts' hunks carry that); copper with its
 (drawn copper); boards, mates, constraints by id. A row with no hunk (a part the placer moved, routed
 copper) stays whatever is switched off. On the board, a changed part's label shows beside its frame while
 its row is hovered, not in the hover card, which is the net's.
+
+As built (2d): the schematic's `overlays` record is gone; `schematicLayer` (`apps/web/src/lib/diffLayer.ts`)
+draws the shown sheet's items, and also frames a part whose `component:` hunk the word diff draws nothing
+for on the schematic (a pin moved to another net, another board or sheet, a calc behind an unchanged
+value), so the card's part rows keep their marks. The card's hover names the hunk by its id
+(`component:<id>`; it was the entity id), so both canvases thicken a hovered hunk's marks. A changed
+value's label stands under the part's value at all times, not only on hover. The frames stay in the
+agent's schematic pictures, as the old frames were; ghosts, labels, pins and the net glow are left out.
 
 For a comparison, a **Compare** panel: one section per `DesignDiff` section, and one row per entry, split as
 `formatDesignDiff` writes it (mark, name, `[board]`, details). A new `diffRows(diff)` in `diff.ts` gives the

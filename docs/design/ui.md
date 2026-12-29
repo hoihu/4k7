@@ -81,10 +81,21 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   row (or its target icon) zooms and focuses the item on the schematic or 2D layout—switching view, sheet
   or board (and turning on its copper layer) when needed (`apps/web/src/lib/focus.ts`). Ledger rows in
   the Inspector's Ledger tab focus the same way. Accept/Reject in the card or in the canvas bar. The diff
-  overlay can be toggled. Where the design after the changeset has a spec, the card has a spec line above
+  marks can be toggled (◧ in the canvas bar). Where the design after the changeset has a spec, the card has a spec line above
   its buttons: `Spec: 7 of 9 verified · 1 violated · 2 assumed`, each violated item by name, and the
   agent's `spec_open` text (`specLine` in `apps/web/src/lib/specdoc.ts`; [spec](spec.md) §5).
 - **Questions** from the agent come as option buttons, not free text.
+- **Diff marks** (2026-12-29, [diff-overlay](diff-overlay.md) §3): while a changeset is pending the
+  sheet shows it before Accept. Added parts framed green (dashed, light fill), changed ones amber with
+  the new value (`10k → 33k`) under the part's value, removed ones as a dashed red ghost with their
+  refdes where they stood on that sheet; a net that gained or lost a pin glows amber (wires and labels,
+  under the drawing), the pins that joined ringed green and those that left red. A part the changeset
+  card lists that the word diff draws nothing for (a pin moved to another net, another board or sheet)
+  is framed as before. A hunk switched off on the card hides its marks; the one under the pointer
+  thickens them. `Kernel.compare('pending')` in the worker gives the items, asked again when the
+  kernel's state changes, not on redraws; `schematicLayer` (`diffLayer.ts`) picks the shown sheet's.
+  The frames are in the agent's schematic pictures (they were before); ghosts, labels, pins and the
+  net glow are not (`data-nosnap`).
 
 - **Hand editing** (2026-10-29), kept small and agent-first: no tools, no buttons. Drag a symbol to
   move it (its wires are drawn again), drag a part's name or value to move that text (with Shift both),

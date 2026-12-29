@@ -67,7 +67,7 @@ export async function drawSheets(view: SchematicView, designName: string): Promi
   const total = view.sheets.reduce((n, s) => n + s.pages.length, 0);
   const out = new Map<string, string>();
   for (const sheet of view.sheets) {
-    out.set(sheet.id, await drawOffscreen(SchematicCanvas, { sheet, designName, pageCount: total, paper: view.paper, showDiff: false, compact: true }, 'svg.sch'));
+    out.set(sheet.id, await drawOffscreen(SchematicCanvas, { sheet, designName, pageCount: total, paper: view.paper, compact: true }, 'svg.sch'));
   }
   return out;
 }

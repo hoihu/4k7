@@ -16,6 +16,8 @@
   import { panes } from './lib/panes.svelte.ts';
   import { printSchematic } from './lib/print.ts';
   import { PAPER_IDS, type PaperId } from '@4k7/schema';
+  import type { Comparison } from '@4k7/kernel';
+  import { schematicLayer } from './lib/diffLayer.ts';
 
   let canvas: SchematicCanvas | undefined = $state();
   // the agent is told which area of the sheet the user is looking at
@@ -142,13 +144,33 @@
   ];
 
   const sheet = $derived(app.k?.view.sheets[app.sheet]);
-  const overlays = $derived.by(() => {
-    const o: Record<string, 'add' | 'change'> = {};
-    for (const h of app.k?.proposal?.hunks ?? []) {
-      if (h.kind === 'component' && h.change !== 'remove' && !app.hunkOff[h.id]) o[h.entityId] = h.change === 'add' ? 'add' : 'change';
+  /*
+   * The schematic's diff marks (◧): the pending changeset (Kernel.compare('pending'), worked out in the
+   * worker) on the sheet shown, while one is pending and ◧ is on. Asked again when the kernel's state,
+   * and so the proposal, changes: not on every redraw. A hunk switched off on the changeset card hides
+   * its marks; the one under the pointer thickens them. See docs/design/diff-overlay.md §3.
+   */
+  const pending = $derived(app.k?.proposal ?? null);
+  const diffOn = $derived(!!pending && app.showDiff && app.view === 'sch');
+  let pendingDiff = $state.raw<Comparison | null>(null);
+  $effect(() => {
+    if (!diffOn || !pending) {
+      pendingDiff = null;
+      return;
     }
-    return o;
+    let gone = false;
+    void app.compare('pending').then((c) => {
+      if (!gone) pendingDiff = 'error' in c ? null : c;
+    }).catch(() => {
+      if (!gone) pendingDiff = null;
+    });
+    return () => (gone = true);
   });
+  const changes = $derived(
+    diffOn && sheet && pending
+      ? schematicLayer(pendingDiff?.overlay.items ?? [], sheet, { hunks: pendingDiff?.hunks, off: app.hunkOff, hot: app.hoverHunk, parts: pending.hunks.filter((h) => h.kind === 'component') })
+      : null,
+  );
   // (the board's checks too, once it is laid for the design as it is now)
   const counts = $derived.by(() => {
     const [c, b] = [app.k?.counts, app.boardCounts];
@@ -235,9 +257,7 @@
             designName={app.k?.summary.name}
             pageCount={app.k?.summary.pages}
             paper={app.k?.view.paper}
-            {overlays}
-            hot={app.hoverHunk}
-            showDiff={app.showDiff}
+            {changes}
             selection={app.selection}
             selectedNet={app.selectedNet}
             focus={schFocus && schFocus.sheetIndex === app.sheet ? schFocus : null}
@@ -282,7 +302,7 @@
               <span class="trunc"><b>{app.acceptedCount}</b> of {app.pendingCount} changes pending</span>
               <button class="btn pri" disabled={app.running || app.acceptedCount === 0} onclick={() => app.accept()}>Accept</button>
               <button class="btn" disabled={app.running} onclick={() => app.reject()}>Reject</button>
-              <button class="ib" aria-pressed={app.showDiff} onclick={() => (app.showDiff = !app.showDiff)} title="Toggle diff overlay">◧</button>
+              <button class="ib" aria-pressed={app.showDiff} onclick={() => (app.showDiff = !app.showDiff)} title="Show the changes on the schematic: added parts green, changed amber with the new value, removed ones as red ghosts where they stood, the nets that gained or lost a pin lit, those pins ringed">◧</button>
             </div>
           {/if}
           </div>
