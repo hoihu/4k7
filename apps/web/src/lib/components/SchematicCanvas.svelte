@@ -4,6 +4,7 @@
   import { Dropped, SvgView, pastDrag, plainKey, type Pan } from '../canvas.svelte.ts';
   import type { SchematicFocus } from '../focus.ts';
   import { schematicThemeStyle } from '../schematicThemes.ts';
+  import type { SchematicLayer } from '../diffLayer.ts';
 
   interface Props {
     sheet: SheetView | undefined;
@@ -13,10 +14,8 @@
     pageCount?: number;
     /** The paper the pages are cut for (default A4). */
     paper?: PaperId;
-    /** componentId → overlay kind for pending changes */
-    overlays?: Record<string, 'add' | 'change'>;
-    hot?: string | null;
-    showDiff?: boolean;
+    /** The diff marks (diffLayer.ts schematicLayer): a pending changeset on this sheet, or none. */
+    changes?: SchematicLayer | null;
     selection?: string[];
     /** The selected net (id): its wires and labels are highlighted. */
     selectedNet?: string | null;
@@ -60,7 +59,7 @@
   type Dir = 'left' | 'right' | 'up' | 'down';
   type Spot = { page: number; x: number; y: number };
 
-  let { sheet, designName, pageCount, paper = 'A4', overlays = {}, hot = null, showDiff = true, selection = [], selectedNet = null, focus = null, hover = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
+  let { sheet, designName, pageCount, paper = 'A4', changes = null, selection = [], selectedNet = null, focus = null, hover = null, onselect, onselectnet, onclear, scopeRect = null, compact = false, theme, editable = false, onmovesymbol, onmovetext, onturnsymbol, onlabeldir, onmovesupply, onerase, onremove, onnote }: Props = $props();
 
   /** A dragged name or value moves in whole steps of this, finer than the wires' grid so it fits between them. */
   const TEXT_STEP = 25;
@@ -529,6 +528,20 @@
       </g>
     {/each}
 
+    {#if changes?.nets.size}
+      <!-- the diff marks' nets: their wires and labels glow in the mark's colour, under the drawing (not in pictures for the agent) -->
+      <g class="dnet" data-nosnap>
+        {#each sheet.wires as w, i (i)}
+          {@const m = changes.nets.get(w.netId)}
+          {#if m}<polyline class="d-{m.cls}" class:hot={m.hot} points={w.pts.join(',')} />{/if}
+        {/each}
+        {#each sheet.labels as l, i (i)}
+          {@const m = changes.nets.get(l.netId)}
+          {#if m}<circle class="d-{m.cls}" class:hot={m.hot} cx={l.x} cy={l.y} r="70" />{/if}
+        {/each}
+      </g>
+    {/if}
+
     <!-- wires -->
     {#each sheet.wires as w, i (i)}
       <!-- (a wide invisible stroke makes the thin wire easy to click) -->
@@ -642,14 +655,28 @@
       </g>
     {/each}
 
-    <!-- overlays -->
-    {#if showDiff}
-      {#each sheet.symbols as s (s.componentId + (s.unit ?? ""))}
-        {#if overlays[s.componentId]}
-          {@const b = box(s)}
-          <rect class="ov {overlays[s.componentId]}" class:hot={hot === s.componentId} x={b.x} y={b.y} width={b.w} height={b.h} rx="40" transform={b.transform} />
-        {/if}
-      {/each}
+    <!-- the diff marks: frames on added and changed parts (as before X7, also in pictures for the agent) -->
+    {#each changes?.shapes ?? [] as d, i (i)}
+      {#if d.t === 'frame'}
+        {@const sym = d.sym !== undefined ? sheet.symbols[d.sym] : undefined}
+        {@const b = sym ? box(sym) : { x: d.rect.x - pad, y: d.rect.y - pad, w: d.rect.w + 2 * pad, h: d.rect.h + 2 * pad, transform: undefined }}
+        <rect class="ov {d.cls}" class:hot={d.hot} x={b.x} y={b.y} width={b.w} height={b.h} rx="40" transform={b.transform} />
+      {/if}
+    {/each}
+    {#if changes?.shapes.length}
+      <!-- … and what X7 added: ghosts of removed parts, changed values, pins that joined or left a net (not in pictures for the agent) -->
+      <g class="dmark" data-nosnap>
+        {#each changes.shapes as d, i (i)}
+          {#if d.t === 'ghost'}
+            <rect class="ghost d-{d.cls}" class:hot={d.hot} x={d.rect.x - pad} y={d.rect.y - pad} width={d.rect.w + 2 * pad} height={d.rect.h + 2 * pad} rx="40" />
+            <text class="ref d-{d.cls}" text-anchor="middle" x={d.rect.x + d.rect.w / 2} y={d.rect.y + d.rect.h / 2} font-size={Math.max(60, Math.min(110, d.rect.h * 0.5))}>{d.row.slice(d.row.indexOf(':') + 1)}</text>
+          {:else if d.t === 'frame' && d.label && d.labelAt}
+            <text class="lbl d-{d.cls}" class:hot={d.hot} x={d.labelAt.x} y={d.labelAt.y} text-anchor={d.labelAt.anchor}>{d.label}</text>
+          {:else if d.t === 'pin'}
+            <circle class="pin d-{d.cls}" class:hot={d.hot} cx={d.at.x} cy={d.at.y} r="60" />
+          {/if}
+        {/each}
+      </g>
     {/if}
     {#each sheet.symbols as s (s.componentId + (s.unit ?? ""))}
       {#if selection.includes(s.refdes)}
@@ -742,6 +769,24 @@
   .ov.add { fill: var(--ok); fill-opacity: .08; stroke: var(--ok); }
   .ov.change { fill: var(--warn); fill-opacity: .1; stroke: var(--warn); }
   .ov.hot { fill-opacity: .25; stroke-width: 26; }
+  /* the rest of the diff marks (diffLayer.ts): removed red, joined pins green, changed amber, as the changeset card */
+  .dmark, .dnet { pointer-events: none; }
+  .d-add { --dc: var(--ok); }
+  .d-remove { --dc: var(--err); }
+  .d-change { --dc: var(--warn); }
+  .dmark .ghost { fill: none; stroke: var(--dc); stroke-width: 14; stroke-dasharray: 60 36; opacity: .85; }
+  .dmark .ghost.hot { stroke-width: 26; opacity: 1; }
+  /* (no text-anchor here: CSS would override a label's own anchor, the side its value runs to) */
+  .dmark text { fill: var(--dc); font-weight: 600; }
+  .dmark text.ref { dominant-baseline: central; opacity: .85; }
+  .dmark text.lbl { font-size: 70px; }
+  .dmark text.lbl.hot { font-weight: 700; }
+  .dmark .pin { fill: none; stroke: var(--dc); stroke-width: 16; }
+  .dmark .pin.hot { stroke-width: 28; }
+  .dnet polyline { fill: none; stroke: var(--dc); stroke-width: 48; stroke-opacity: .35; stroke-linecap: round; stroke-linejoin: round; }
+  .dnet polyline.hot { stroke-width: 80; stroke-opacity: .5; }
+  .dnet circle { fill: var(--dc); fill-opacity: .3; }
+  .dnet circle.hot { fill-opacity: .5; }
   .scope { fill: none; stroke: var(--accent); stroke-width: 24; stroke-dasharray: 120 70; pointer-events: none; }
   .selbox { fill: var(--accent); fill-opacity: .06; stroke: var(--accent); stroke-width: 16; stroke-dasharray: 50 30; pointer-events: none; }
   .focbox { fill: var(--warn); fill-opacity: .12; stroke: var(--warn); stroke-width: 24; pointer-events: none; }

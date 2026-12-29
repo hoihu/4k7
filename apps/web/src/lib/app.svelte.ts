@@ -238,6 +238,7 @@ class AppState {
   hunkOff = $state<Record<string, boolean>>({});
   /** The spec_open text of each proposing chat item (by id), shown on its changeset card while it is pending; not saved. */
   specOpen = $state<Record<number, string>>({});
+  /** The changeset hunk under the pointer (its id, `component:<id>`): its marks on the canvases thicken. */
   hoverHunk = $state<string | null>(null);
   /** Hovered changeset or ledger item's focus hint (gentle highlight, never moves the camera). */
   hoverFocus = $state.raw<FocusHint | null>(null);

@@ -38,7 +38,7 @@
             class:focused={active}
             title={h.details.join('\n')}
             onmouseenter={() => {
-              app.hoverHunk = h.entityId;
+              app.hoverHunk = h.id;
               app.hoverFocus = focus ?? null;
             }}
             onmouseleave={() => {
