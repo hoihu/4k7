@@ -1,5 +1,6 @@
 import type { BoardPart, CopperLayer, Design, DesignDiff, DiffEntry, Point, Rect, SheetView, Track, Via } from '@4k7/schema';
-import { boardList } from './boards.ts';
+import { FIRST_BOARD } from '@4k7/schema';
+import { boardList, boardOf } from './boards.ts';
 import { match, trackKey, viaKey, type Look } from './changes.ts';
 
 /**
@@ -228,6 +229,57 @@ export function diffOverlay(diff: DesignDiff, a: Side, b: Side): DiffOverlay {
     for (const [x] of v.added) brd(row, 'added', board, via(x));
     for (const [x] of v.removed) brd(row, 'removed', board, via(x));
     for (const x of v.changed) brd(row, 'changed', board, via(x.to));
+  }
+  return out;
+}
+
+/**
+ * For a pending changeset: the hunk (computeHunks' id) that carries each overlay row, so that a hunk
+ * switched off on the changeset card hides its marks. Rows and hunks do not share keys (a row is keyed
+ * by refdes or net name, a hunk by entity id), so they are paired through the two designs:
+ *
+ * - `parts:<refdes>`: the part's `component:<id>` hunk (added, removed, a value, another board); a part
+ *   with none (a stored pose only) goes with its board's settings hunk (`board:board` for the first
+ *   board, `board:<id>` for another), where the placement is kept.
+ * - `nets:<name>`: the net's `net:<id>` hunk (a name or its attributes). A net whose pins alone
+ *   changed has none: its pins come and go with the parts' hunks.
+ * - `boards:<id>`: that board's settings hunk, else its entry (`board:<id>`, its name).
+ * - `copper:<board>`: the board's settings hunk (drawn copper is kept there).
+ * - `mates:<id>`, `constraints:<id>`: `mate:<id>`, `constraint:<id>`.
+ *
+ * A row with no hunk in `hunks` is left out: no switch on the card hides it (a part the placer moved
+ * because of another change, routed copper, which is a cache and not a change).
+ * See docs/design/diff-overlay.md §3 ("The list, linked to the canvas").
+ */
+export function rowHunks(a: Design, b: Design, rows: Iterable<string>, hunks: Iterable<string>): Record<string, string> {
+  const has = new Set(hunks);
+  const settings = (board: string) => (board === FIRST_BOARD ? 'board:board' : `board:${board}`);
+  const comp = (ref: string) => {
+    for (const d of [b, a]) for (const c of Object.values(d.components)) if ((c.refdes || c.id) === ref) return { d, c };
+    return undefined;
+  };
+  const net = (name: string) => {
+    for (const d of [b, a]) for (const n of Object.values(d.nets)) if ((n.name || n.id) === name) return n.id;
+    return undefined;
+  };
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    const at = row.indexOf(':');
+    const section = row.slice(0, at);
+    const key = row.slice(at + 1);
+    let candidates: string[] = [];
+    if (section === 'parts') {
+      const f = comp(key);
+      if (f) candidates = [`component:${f.c.id}`, settings(boardOf(f.d, f.c))];
+    } else if (section === 'nets') {
+      const id = net(key);
+      if (id) candidates = [`net:${id}`];
+    } else if (section === 'boards') candidates = [settings(key), `board:${key}`];
+    else if (section === 'copper') candidates = [settings(key)];
+    else if (section === 'mates') candidates = [`mate:${key}`];
+    else if (section === 'constraints') candidates = [`constraint:${key}`];
+    const h = candidates.find((x) => has.has(x));
+    if (h) out[row] = h;
   }
   return out;
 }

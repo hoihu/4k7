@@ -285,6 +285,11 @@ class AppState {
    */
   currentOverlay = $state<boolean | null>(null);
   overlayForce = $state<'current' | 'none' | null>(null);
+  /**
+   * The board's Changes layer (a pending changeset's marks, diffLayer.ts): the user's switch this
+   * session, null while not switched (on whenever a changeset is pending). See docs/design/diff-overlay.md §3.
+   */
+  changesLayer = $state<boolean | null>(null);
   private boards = new BoardClient();
   /** The production files' netlist check of the routed board, FAB.* (fabFindings.ts): beside the board's own checks, not in them. */
   fabDiagnostics = $state.raw<Diagnostic[]>([]);

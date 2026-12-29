@@ -53,6 +53,8 @@ async function renderSvgPng(live: SVGSVGElement, width: number, frame: Rect): Pr
     target.removeAttribute('class');
     target.setAttribute('style', PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';'));
   });
+  // layers for the user only (the board's Changes layer: no diff picture for the agent, diff-overlay.md §4)
+  for (const el of clone.querySelectorAll('[data-nosnap]')) el.remove();
   clone.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
   clone.setAttribute('width', String(width));
   clone.setAttribute('height', String(height));
