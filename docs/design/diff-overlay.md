@@ -1,6 +1,6 @@
 # Diff overlay
 
-> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a and 2b built (the overlay items and `Kernel.compare`, no UI yet). Step 1
+> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a, 2b and 2c built (the overlay items, `Kernel.compare`, and the board's Changes layer for a pending changeset). Step 1
 > is built: `diffDesigns` and `formatDesignDiff` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`
 > (`tools/server/src/diff.ts`, `cli.ts`). This doc covers what is left of X7: the same comparison in the app,
 > drawn over the schematic and the board, with a list of the changes linked to the canvas, and the same words
@@ -213,7 +213,14 @@ for the session, as the heat map's does ([ui](ui.md) §4). On the schematic the 
 
 For a changeset the list stays the changeset card. Its hunks are what Accept works on. Its hover and click now
 also reach the board marks, because the overlay's rows map to hunks: a component hunk's `entityId` gives the
-refdes in the draft, and from it the row `parts:<refdes>`. A hunk switched off hides its items.
+refdes in the draft, and from it the row `parts:<refdes>`. A hunk switched off hides its items. As built
+(2c): `compare('pending')` also returns `hunks`, row → hunk id, from `rowHunks` in `diffoverlay.ts`, which
+pairs them through both designs (a removed part's id is only in the committed one): a part's row goes with
+its `component:` hunk, else its board's settings hunk (a stored pose); a net's with its `net:` hunk (a net
+whose pins alone changed has none: its parts' hunks carry that); copper with its board's settings hunk
+(drawn copper); boards, mates, constraints by id. A row with no hunk (a part the placer moved, routed
+copper) stays whatever is switched off. On the board, a changed part's label shows beside its frame while
+its row is hovered, not in the hover card, which is the net's.
 
 For a comparison, a **Compare** panel: one section per `DesignDiff` section, and one row per entry, split as
 `formatDesignDiff` writes it (mark, name, `[board]`, details). A new `diffRows(diff)` in `diff.ts` gives the
@@ -289,7 +296,7 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes ([ui](
 |---|---|---|---|---|
 | 2a | `DiffEntry.key`; `diffOverlay(diff, a, b)` as a pure function; `match` exported from `changes.ts` | `schema` `diff.ts`; `kernel` `diffoverlay.ts`, `changes.ts`, `index.ts` | schema: every entry has a key, unique in its section; the CLI text unchanged. kernel (`diffoverlay.test.ts`, designs built in the test, views from `viewOf`/`placedOf`/`lookAt`): a part added, removed (ghost from `a`), moved, turned and flipped (frame, ghost, arrow), value changed (label); a net that gained and lost a pin (pin marks at `b`'s pin positions); drawn tracks and vias added and removed; copper unknown on one side lands in `copperUnknown`; two boards with a part moved between them (ghost on one, frame on the other, labels); a changed mate frames both connectors; an empty diff gives no items; a board with every track changed collapses | Given two designs, the items the canvas will draw come out of a unit test, without a browser |
 | 2b | `Kernel.compare(against)` for pending, a history step, as opened, a design as text; the worker posts `{ diff, rows, overlay }`; `diffRows` | `kernel` `kernel.ts`; `schema` `diff.ts`; `apps/web` `kernel.worker.ts`, `app.svelte.ts` | kernel: `compare('pending')` equals `diffOverlay(diffDesigns(committed, draft), …)`; a history step; a file of format 2 against a design of format 3; text that is not a design, or an old format, refused with `migrate`'s message; the time for the largest golden design noted in the test. schema: `formatDesignDiff` is `diffRows` joined | The app can ask the worker for a comparison against each source |
-| 2c | Board: the **Changes** layer, fed by the pending changeset (respecting switched-off hunks) | `BoardCanvas.svelte`, `LayoutView.svelte`, `diffLayer.ts` (new, `apps/web/src/lib`); ui.md §4 | `diffLayer.test.ts`: items to the shown board's shapes, a switched-off hunk hides its items, the hover row thickens, other boards' items left out | A changeset's moved, added and removed parts and its copper show on the board before Accept |
+| 2c | Board: the **Changes** layer, fed by the pending changeset (respecting switched-off hunks) | `BoardCanvas.svelte`, `LayoutView.svelte`, `diffLayer.ts` (new, `apps/web/src/lib`); ui.md §4 | `diffLayer.test.ts` (`apps/web/test`): items to the shown board's shapes, a switched-off hunk hides its items, the hover row thickens, other boards' items left out | A changeset's moved, added and removed parts and its copper show on the board before Accept |
 | 2d | Schematic: removed ghosts, net and pin marks and value labels, replacing `overlays` in `App.svelte` | `SchematicCanvas.svelte`, `App.svelte`, `diffLayer.ts`; ui.md §3 | `diffLayer.test.ts`: items to the shown sheet's shapes, ghosts only on their sheet, hunk off and hover as on the board | A removed part and a net that lost a pin are visible on the schematic in a changeset |
 | 2e | The Compare panel: History → **Compare**, **Compare with…** a project or a file; rows linked to the canvas; the bar with Close; paused while a changeset is pending | `Inspector.svelte`, `ComparePanel.svelte`, `compare.ts` (new, `apps/web/src/lib`), `app.svelte.ts`, `disk.svelte.ts`; ui.md | `compare.test.ts`: rows to focus hints (an entity in `b` gives refs or net or board, a removed one gives its ghosts' box, a spec row gives none); a project read through a fake server; a file refused with its reason; no server leaves only history and file; the pause and resume around a changeset | "Compare to rev A" works with a saved copy: list, marks, click to zoom, on both boards of a two-board design |
 | 2f | The agent: `design_query get_diff`; a guide line | `schema` `ops.ts`, `guide.ts`; `kernel` `kernel.ts`; ops-api.md, ai-loop.md | kernel: `get_diff` against committed, opened, a history step and a project in `sources` gives `formatDesignDiff`'s text, and `json` the `DesignDiff`; an unknown project refused with candidates | The agent states in words what it changed since the design was opened |

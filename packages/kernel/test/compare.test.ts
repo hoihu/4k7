@@ -26,6 +26,8 @@ const compared = (r: Comparison | { error: string }): Comparison => {
   return r;
 };
 const rowIds = (c: Comparison) => c.rows.map((r) => r.row);
+/** A pending comparison without its row → hunk map (only pending has one; checked on its own below). */
+const noHunks = ({ hunks: _, ...c }: Comparison): Comparison => c;
 
 describe('Kernel.compare', () => {
   it('pending: the committed design against the draft, as diffOverlay gives it by hand', () => {
@@ -35,7 +37,7 @@ describe('Kernel.compare', () => {
       { op: 'remove', ref: 'D1' },
     ]);
     const c = compared(k.compare('pending'));
-    expect(c).toEqual(byHand(k, committed(k), draft(k)));
+    expect(noHunks(c)).toEqual(byHand(k, committed(k), draft(k)));
     expect(rowIds(c)).toEqual(expect.arrayContaining(['parts:R1', 'parts:D1']));
     // every overlay item belongs to a row of the list, except the moves of parts the placer laid out again
     const rows = new Set(rowIds(c));
@@ -122,9 +124,34 @@ describe('Kernel.compare', () => {
     const k = twoBoards();
     ok(k, [{ op: 'assign_board', board: 'Main', refs: ['R4'] }]);
     const c = compared(k.compare('pending'));
-    expect(c).toEqual(byHand(k, committed(k), draft(k)));
+    expect(noHunks(c)).toEqual(byHand(k, committed(k), draft(k)));
     expect(c.rows.find((r) => r.row === 'parts:R4')).toMatchObject({ change: 'changed', board: 'Main', text: expect.stringContaining('board LED board → Main') });
     expect(new Set(c.overlay.items.filter((i) => i.row === 'parts:R4').map((i) => i.view === 'board' && i.board)).size).toBe(2);
+  });
+
+  it('pending: each row with the changeset hunk that carries it, paired through the designs (rowHunks)', () => {
+    const k = twoBoards();
+    ok(k, [
+      { op: 'set_param', ref: 'R1', params: { resistance: '33k' } },
+      { op: 'remove', ref: 'D1' },
+      { op: 'add_part', part: 'generic:R', refdes: 'R9', params: { resistance: '1k' } },
+      { op: 'assign_board', board: 'Main', refs: ['R4'] },
+      { op: 'set_net', net: 'LED_A', max_current: 0.5 },
+    ]);
+    const c = compared(k.compare('pending'));
+    const hunks = new Set(k.state().proposal!.hunks.map((h) => h.id));
+    const idOf = (d: Design, ref: string) => Object.values(d.components).find((x) => x.refdes === ref)!.id;
+    // a part's row: its component hunk, by its id in the draft, or in the committed design for one removed
+    expect(c.hunks!['parts:R1']).toBe(`component:${idOf(draft(k), 'R1')}`);
+    expect(c.hunks!['parts:R9']).toBe(`component:${idOf(draft(k), 'R9')}`);
+    expect(c.hunks!['parts:R4']).toBe(`component:${idOf(draft(k), 'R4')}`);
+    expect(c.hunks!['parts:D1']).toBe(`component:${idOf(committed(k), 'D1')}`);
+    // a net's row (keyed by name): its net hunk, by id
+    const ledA = Object.values(draft(k).nets).find((n) => n.name === 'LED_A')!.id;
+    expect(c.hunks!['nets:LED_A']).toBe(`net:${ledA}`);
+    // every hunk named is one of the proposal's; the other compares carry no map
+    for (const h of Object.values(c.hunks!)) expect(hunks.has(h)).toBe(true);
+    expect(compared(k.compare('opened')).hunks).toBeUndefined();
   });
 
   it('refuses text that is not a design, and a format too old, with the reason (migrate\'s own for the format)', () => {

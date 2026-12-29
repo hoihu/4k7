@@ -5,6 +5,7 @@
   import { boardNet, listParts, padCount, pinLabel } from '../boardNet.ts';
   import { currentLayer } from '../currentMap.ts';
   import { glowShape, trackShape } from '../trackShape.ts';
+  import { arrowHead, type DiffLayer } from '../diffLayer.ts';
   import type { BoardFocus } from '../focus.ts';
   import type { TopView } from '../three-body.ts';
 
@@ -25,6 +26,8 @@
     hover?: BoardFocus | null;
     /** The functional block the agent is working on (LayoutView stageFrame): a dashed frame with its title. */
     frame?: { title: string; x: number; y: number; w: number; h: number } | null;
+    /** The Changes layer (diffLayer.ts): a pending changeset's marks on this board, or none. */
+    changes?: DiffLayer | null;
     onselect?: (refdes: string, additive: boolean) => void;
     onclear?: () => void;
     onhovernet?: (netId: string | null) => void;
@@ -39,7 +42,7 @@
     /** A silkscreen graphic dragged by dx, dy (mm). Says whether the edit went through. */
     ongraphic?: (id: string, dx: number, dy: number) => Promise<boolean>;
   }
-  let { board, show, selection = [], hotNet = null, selectedNet = null, pinNames, marker = null, focus = null, hover = null, frame = null, onselect, onclear, onhovernet, onselectnet, onplace, onlock, onflip, ongraphic }: Props = $props();
+  let { board, show, selection = [], hotNet = null, selectedNet = null, pinNames, marker = null, focus = null, hover = null, frame = null, changes = null, onselect, onclear, onhovernet, onselectnet, onplace, onlock, onflip, ongraphic }: Props = $props();
 
   /* dragging a silkscreen graphic: like a part, it stays where it was dropped until the board shows it there */
   let gfxDrag = $state<{ id: string; at: { x: number; y: number }; sx: number; sy: number; dx: number; dy: number; moved: boolean } | null>(null);
@@ -386,6 +389,8 @@
     }
     return out;
   });
+  /** The Changes layer's nets (a changed or added net): their tracks glow in the mark's colour, under the copper. */
+  const changedTracks = $derived(changes?.nets.size && board ? board.tracks.filter((t) => changes!.nets.has(t.netId) && show[t.layer]) : []);
   const focusSpot = $derived(focus?.spot ?? hover?.spot ?? null);
   const focusArea = $derived(focus?.area ?? hover?.area ?? null);
 </script>
@@ -425,6 +430,18 @@
           {#each sh.polys as c, j (j)}<path class="area" d={polyPath(c.pts)} stroke-width={c.w} />{/each}
         {/each}
         {#each selVias as v, i (i)}<circle cx={v.x} cy={v.y} r={v.pad / 2 + px * 3.5} />{/each}
+      </g>
+    {/if}
+
+    {#if changedTracks.length}
+      <!-- the Changes layer's nets: their tracks glow in the mark's colour, under the copper (not in pictures for the agent) -->
+      <g class="dnet" data-nosnap>
+        {#each changedTracks as t, i (i)}
+          {@const m = changes!.nets.get(t.netId)!}
+          {@const sh = glowShape(t, px * (m.hot ? 9 : 5))}
+          {#each sh.lines as l, j (j)}<path class="d-{m.cls}" d={path(l.pts)} stroke-width={l.w} />{/each}
+          {#each sh.polys as c, j (j)}<path class="area d-{m.cls}" d={polyPath(c.pts)} stroke-width={c.w} />{/each}
+        {/each}
       </g>
     {/if}
 
@@ -636,6 +653,33 @@
         {#each dimensions.notes as t, i (i)}<text class="note" x={t.x} y={t.y} style:text-anchor={t.anchor}>{t.text}</text>{/each}
       </g>
     {/if}
+    {#if changes?.shapes.length}
+      <!-- the Changes layer: frames where parts are, ghosts where they were, arrows for moves, the copper that changed; under the selection and the focus (not in pictures for the agent) -->
+      <g class="changes" data-nosnap>
+        {#each changes.shapes as d, i (i)}
+          {@const w = px * (d.hot ? 3 : 1.5)}
+          {#if d.t === 'frame' || d.t === 'ghost'}
+            <rect class="d-{d.cls} {d.t}" x={d.rect.x} y={d.rect.y} width={d.rect.w} height={d.rect.h} stroke-width={w} stroke-dasharray={d.t === 'ghost' ? `${px * 5} ${px * 3}` : undefined} />
+            {#if d.t === 'ghost' && d.cls === 'remove'}
+              <text class="d-{d.cls}" x={d.rect.x + d.rect.w / 2} y={d.rect.y + d.rect.h / 2} font-size={Math.min(px * 11, d.rect.h * 0.6)}>{d.row.slice(d.row.indexOf(':') + 1)}</text>
+            {/if}
+            {#if d.hot && d.label}<text class="d-{d.cls} lbl" x={d.rect.x} y={d.rect.y - px * 5} font-size={px * 11}>{d.label}</text>{/if}
+          {:else if d.t === 'arrow'}
+            <path class="d-{d.cls} arrow" d="M{d.from.x} {d.from.y}L{d.to.x} {d.to.y}{arrowHead(d.from, d.to, px * 8)}" stroke-width={w} />
+          {:else if d.t === 'pin'}
+            <circle class="d-{d.cls} pin" cx={d.at.x} cy={d.at.y} r={px * 6} stroke-width={w} />
+          {:else if d.t === 'track' && show[d.layer]}
+            {#if d.ghost}
+              <path class="d-{d.cls} track" d={path(d.pts)} stroke-width={w} stroke-dasharray="{px * 5} {px * 3}" />
+            {:else}
+              <path class="d-{d.cls} track" d={path(d.pts)} stroke-width={Math.max(d.width, w)} opacity={d.hot ? 0.95 : 0.75} />
+            {/if}
+          {:else if d.t === 'via' && anyCopper}
+            <circle class="d-{d.cls} via-d" class:ghost={d.ghost} cx={d.x} cy={d.y} r={d.d / 2} stroke-width={w} stroke-dasharray={d.ghost ? `${px * 4} ${px * 3}` : undefined} />
+          {/if}
+        {/each}
+      </g>
+    {/if}
     {#if focusArea}
       <rect class="foc-area" x={focusArea.x} y={focusArea.y} width={focusArea.w} height={focusArea.h} stroke-width={px * 2} stroke-dasharray="{px * 6} {px * 4}" />
     {/if}
@@ -716,6 +760,25 @@
   .selnet path.area { fill: #fff27a; fill-opacity: 0.38; }
   .selnet circle { fill: #fff27a; fill-opacity: 0.38; }
   .pad.selnet { stroke: #fff27a; stroke-opacity: 0.45; stroke-width: 0.22; }
+  /* the Changes layer (diffLayer.ts): added green, removed red, changed and moved amber, as the changeset card */
+  .changes, .dnet { pointer-events: none; }
+  .changes .d-add { --dc: var(--ok); }
+  .changes .d-remove { --dc: var(--err); }
+  .changes .d-change { --dc: var(--warn); }
+  .changes rect.frame { stroke: var(--dc); fill: var(--dc); fill-opacity: 0.14; }
+  .changes rect.ghost { stroke: var(--dc); fill: none; opacity: 0.85; }
+  .changes text { fill: var(--dc); text-anchor: middle; dominant-baseline: central; font-family: var(--mono, monospace); }
+  .changes text.lbl { text-anchor: start; dominant-baseline: auto; }
+  .changes .arrow { stroke: var(--dc); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .changes .pin { stroke: var(--dc); fill: none; }
+  .changes .track { stroke: var(--dc); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .changes .via-d { stroke: var(--dc); fill: var(--dc); fill-opacity: 0.6; }
+  .changes .via-d.ghost { fill: none; }
+  .dnet path { fill: none; stroke-opacity: 0.45; stroke-linecap: round; stroke-linejoin: round; }
+  .dnet path.area { stroke: none; fill-opacity: 0.45; }
+  .dnet .d-add { stroke: var(--ok); fill: var(--ok); }
+  .dnet .d-remove { stroke: var(--err); fill: var(--err); }
+  .dnet .d-change { stroke: var(--warn); fill: var(--warn); }
   /* the current heat map: the layers' own copper faint under it */
   .board.heaton .layer > path:not(.zone) { opacity: 0.22; }
   .board.heaton .via { opacity: 0.5; }

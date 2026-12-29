@@ -113,6 +113,18 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   It comes on by itself while a current finding is open; the user's switch holds for the session.
   The agent's board picture shows what the view shows (`get_board_image overlay` overrides it for
   one picture). See [layout](layout.md) §14.
+- **Changes** (2026-12-29), in the same list while a changeset is pending: the changeset on the board
+  before Accept ([diff-overlay](diff-overlay.md) §3). Added parts' courtyards outlined green, removed
+  ones dashed red at their old place with their refdes, moved or turned ones amber where they are, a
+  faint dashed ghost where they were and an arrow between; a changed value outlined amber; a changed
+  or added net's tracks glowing in its colour under the copper; pins that joined or left ringed;
+  added tracks and vias green over the copper, removed ones dashed red. Colours are the theme's
+  `--ok`, `--warn`, `--err`, as on the changeset card. A hunk switched off on the card hides its
+  marks; the hunk under the pointer thickens them and shows its label ("10k → 33k") above the frame.
+  It comes on by itself and the user's switch holds for the session (`App.changesLayer`). The
+  overlay comes from `Kernel.compare('pending')` in the worker, asked again when the kernel's state
+  changes, not on redraws; `diffLayer.ts` picks the shown board's items. The agent's board picture
+  leaves it out (`data-nosnap`).
 - **One selected net for both views** (2026-12-08). `App.selectedNet` (a net id; the schematic and
   the board carry the same ids) is the selection of the schematic and of the layout: a net picked in
   one is lit in the other. In the schematic a click on a wire, label or supply symbol selects it

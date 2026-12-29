@@ -18,6 +18,8 @@
   import PanelCanvas from './PanelCanvas.svelte';
   import PanelSetup from './PanelSetup.svelte';
   import { HEAT, UNKNOWN_COLOUR, currentOverlayOn } from '../currentMap.ts';
+  import { diffLayer } from '../diffLayer.ts';
+  import type { Comparison } from '@4k7/kernel';
 
   /** Layout workspace: agent chat, the board, and a panel with checks, layers and outputs. */
   $effect(() => {
@@ -117,6 +119,29 @@
   // the current heat map: on while a current finding is open, unless the user switched it this session (or a picture forces it)
   const currentOn = $derived(currentOverlayOn(openChecks, app.currentOverlay, app.overlayForce));
   const canvasShow = $derived({ ...show, current: currentOn && !!shown?.current });
+  /*
+   * The Changes layer: the pending changeset's marks (Kernel.compare('pending'), worked out in the
+   * worker), while one is pending and the layer is on (by itself, unless the user switched it this
+   * session). Asked again when the kernel's state, and so the proposal, changes: not on every redraw.
+   * A hunk switched off on the changeset card hides its marks; the one under the pointer thickens them.
+   */
+  const pending = $derived(app.k?.proposal ?? null);
+  const changesOn = $derived(app.changesLayer ?? true);
+  let pendingDiff = $state.raw<Comparison | null>(null);
+  $effect(() => {
+    if (!pending || !changesOn) {
+      pendingDiff = null;
+      return;
+    }
+    let gone = false;
+    void app.compare('pending').then((c) => {
+      if (!gone) pendingDiff = 'error' in c ? null : c;
+    }).catch(() => {
+      if (!gone) pendingDiff = null;
+    });
+    return () => (gone = true);
+  });
+  const changes = $derived(pendingDiff && pending && changesOn ? diffLayer(pendingDiff.overlay.items, { board: app.shownBoard, hunks: pendingDiff.hunks, off: app.hunkOff, hot: app.hoverHunk }) : null);
   const layerNames: [string, string][] = $derived([
     ['board', 'Board · substrate / solder mask'],
     ...(b?.layers ?? ['F.Cu', 'B.Cu']).map((l: CopperLayer): [string, string] => {
@@ -399,6 +424,7 @@
       bind:this={canvas2d}
       board={shown}
       frame={stageFrame}
+      {changes}
       show={canvasShow}
       {hotNet}
       selectedNet={app.selectedNet}
@@ -586,6 +612,10 @@
           {/each}
           <!-- on by itself while a current finding is open; the user's switch holds for the session -->
           <li><label title="Power copper coloured by its heating at the net's max_current, against the allowed rise (on while a current finding is open)"><input type="checkbox" checked={currentOn} onchange={(e) => (app.currentOverlay = e.currentTarget.checked)} /><span class="sw current"></span>Current · heat map</label></li>
+          {#if pending}
+            <!-- on by itself while a changeset is pending; the user's switch holds for the session -->
+            <li><label title="The pending changeset on the board, before Accept: added parts and copper green, removed red (dashed, where they were), moved and changed amber, with an arrow from the old place"><input type="checkbox" checked={changesOn} onchange={(e) => (app.changesLayer = e.currentTarget.checked)} /><span class="sw changes"></span>Changes · pending</label></li>
+          {/if}
         </ul>
         {/if}
         <FabRules rules={b.rules} fab={b.fab} layers={b.layers.length as 2 | 4} />
@@ -693,6 +723,7 @@
   .sw.courtyard { background: #d65db1; }
   .sw.ratsnest { background: #9aa3ad; }
   .sw.dims { background: #7fdcb4; }
+  .sw.changes { background: linear-gradient(90deg, var(--ok) 33%, var(--warn) 33% 67%, var(--err) 67%); }
   .sw.current { background: linear-gradient(90deg, #3987e5, #3fb39a, #e8d04a, #f5902a, #e0303c); }
   .heatkey { position: absolute; left: 10px; bottom: 30px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; max-width: 60%; padding: 5px 8px; border-radius: 6px; background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line-2); font-size: 11px; color: var(--txt-2); pointer-events: none; }
   .heatkey b { color: var(--txt); font-weight: 600; }

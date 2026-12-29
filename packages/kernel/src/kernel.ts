@@ -105,7 +105,7 @@ import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
 import { blocksOfProject, boardOfProject, designFromText } from './reuse.ts';
 import { diffDesigns, diffRows, FIRST_BOARD, type DesignDiff, type DiffRow } from '@4k7/schema';
-import { diffOverlay, type DiffOverlay, type Side } from './diffoverlay.ts';
+import { diffOverlay, rowHunks, type DiffOverlay, type Side } from './diffoverlay.ts';
 import { opBoard } from './apply.ts';
 
 /**
@@ -121,6 +121,8 @@ export interface Comparison {
   diff: DesignDiff;
   rows: DiffRow[];
   overlay: DiffOverlay;
+  /** Pending only: the changeset hunk that carries each row (rowHunks), so a hunk switched off hides its marks. */
+  hunks?: Record<string, string>;
 }
 
 interface Analysis {
@@ -811,7 +813,10 @@ export class Kernel {
     const [a, b] = pair;
     const diff = diffDesigns(a, b);
     const overlay = diff.empty ? { items: [], copperUnknown: [], collapsed: [] } : diffOverlay(diff, this.side(a), this.side(b));
-    return { diff, rows: diffRows(diff), overlay };
+    const rows = diffRows(diff);
+    if (against !== 'pending') return { diff, rows, overlay };
+    const ids = new Set([...rows.map((r) => r.row), ...overlay.items.map((i) => i.row)]);
+    return { diff, rows, overlay, hunks: rowHunks(a, b, ids, this.hunks().map((h) => h.id)) };
   }
 
   /** The two designs of a comparison: older, newer. */
