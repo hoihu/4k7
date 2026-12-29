@@ -7,7 +7,7 @@ import { match, trackKey, viaKey, type Look } from './changes.ts';
  * `a`, worked out from a DesignDiff (diffDesigns) and the two designs' own views. Frames where things
  * are, ghosts where they were, arrows for moves, pin marks for nets that gained or lost a pin, and the
  * copper that changed. Pure: no routing, no layout, nothing read but its arguments.
- * See docs/ROADMAP.md (X7, step 2: the diff overlay).
+ * See docs/design/diff-overlay.md.
  */
 
 /** How an item is drawn: added green, removed red, changed and moved amber. */

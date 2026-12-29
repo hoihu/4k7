@@ -4,7 +4,7 @@ import { boardList, diffOverlay, Kernel, type DiffOverlay, type OverlayItem, typ
 import { viewOf } from '../src/drawing.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
-/** The diff overlay: the items the canvases draw over b, from a DesignDiff and the two sides' views (docs/ROADMAP.md X7). */
+/** The diff overlay: the items the canvases draw over b, from a DesignDiff and the two sides' views (docs/design/diff-overlay.md). */
 
 const ok = (k: Kernel, ops: unknown[]) => {
   const r = k.transact({ summary: 'test', ops: ops as never });
