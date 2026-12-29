@@ -1,6 +1,6 @@
 # Diff overlay
 
-> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a to 2d built (the overlay items, `Kernel.compare`, the board's Changes layer and the schematic's marks for a pending changeset). Step 1
+> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a to 2e built (the overlay items, `Kernel.compare`, the board's Changes layer and the schematic's marks for a pending changeset, the Compare panel). Step 1
 > is built: `diffDesigns` and `formatDesignDiff` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`
 > (`tools/server/src/diff.ts`, `cli.ts`). This doc covers what is left of X7: the same comparison in the app,
 > drawn over the schematic and the board, with a list of the changes linked to the canvas, and the same words
@@ -239,6 +239,15 @@ counts) does nothing on the canvas. Where it opens: the History tab gets **Compa
 and, at the top, **Compare with…** (the projects in the folder, or a file). The panel takes the Inspector
 column on the schematic and the drawer on the board. A slim bar on the canvas, like the pending bar, says what
 is compared with what and has **Close**.
+
+As built (2e): the panel (`ComparePanel.svelte`) sits at the top of the History tab and of the Layout
+drawer; its pure parts are in `apps/web/src/lib/compare.ts`. **Compare with…** also offers the design
+as opened. The open comparison and its result live in `AppState` (`comparing`, `compared`), worked out
+again on each refresh of the kernel's state while no changeset is pending; the canvases take the
+changeset's comparison while one is pending and this one otherwise, through the same `diffLayer` and
+`schematicLayer`. A removed part's click zooms through a new `FocusHint.sheetRect` on the schematic (the
+hint had no schematic rectangle) and `boardRect` on the board. The row under the pointer goes through
+`hoverHunk`, as a hunk does. A file is picked with the file picker; dropping one is not built.
 
 ### Where it runs, and big boards
 

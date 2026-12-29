@@ -262,6 +262,8 @@ export interface FocusHint {
   boardRect?: Rect;
   /** Board point in mm (e.g. a `position` constraint). */
   boardAt?: Point;
+  /** Schematic rectangle in mils on `sheet` (e.g. where a part removed since a compared version stood). */
+  sheetRect?: Rect;
 }
 
 export interface Hunk {

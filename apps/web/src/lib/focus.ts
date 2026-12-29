@@ -238,6 +238,8 @@ export function resolveSchematicFocus(hint: FocusHint, sheets: SheetView[], curr
       box = addRect(box, sym.bbox);
     }
 
+    if (hint.sheetRect && (!hint.sheet || hint.sheet === s.id)) box = addRect(box, hint.sheetRect);
+
     if (hint.block) {
       const blk = s.blocks?.find((b) => b.title === hint.block);
       if (blk) {
