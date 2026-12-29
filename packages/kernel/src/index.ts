@@ -8,6 +8,8 @@ export { crossChecks } from './xcheck.ts';
 export { schematicChecks } from './schcheck.ts';
 export { layoutSchematic } from './layout.ts';
 export { computeHunks, mergeHunks } from './diff.ts';
+export { diffOverlay, COLLAPSE_AT, type BoardShape, type DiffOverlay, type Mark, type OverlayItem, type SchematicShape, type Side } from './diffoverlay.ts';
+export type { Look } from './changes.ts';
 export { canonicalJson } from './canonical.ts';
 export { registerArtwork, unregisterArtwork, listArtwork, findArtwork } from './artwork.ts';
 export { pathFigures } from './outline.ts';

@@ -23,11 +23,12 @@ export interface Look {
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const pose = (p: BoardView['parts'][number]) => ({ x_mm: r3(p.x), y_mm: r3(p.y), rot: p.rot, side: p.side, ...(p.parked ? { parked: true } : {}) });
-const trackKey = (t: Track) => `${t.netId}|${t.layer}|${r3(t.width)}|${t.pts.map(r3).join(',')}`;
-const viaKey = (v: Via) => `${v.netId}|${r3(v.x)},${r3(v.y)}|${r3(v.drill)}/${r3(v.pad)}`;
+/** The geometric keys tracks and vias are matched on before their ids (match). */
+export const trackKey = (t: Track) => `${t.netId}|${t.layer}|${r3(t.width)}|${t.pts.map(r3).join(',')}`;
+export const viaKey = (v: Via) => `${v.netId}|${r3(v.x)},${r3(v.y)}|${r3(v.drill)}/${r3(v.pad)}`;
 
-/** Pairs equal entries of two lists by key; what is left on each side, with the same id on both: changed. */
-function match<T>(before: [T, string | undefined][], after: [T, string | undefined][], key: (x: T) => string) {
+/** Pairs equal entries of two lists by key; what is left on each side, with the same id on both: changed. The diff overlay draws from it too (diffoverlay.ts). */
+export function match<T>(before: [T, string | undefined][], after: [T, string | undefined][], key: (x: T) => string) {
   const left = new Map<string, [T, string | undefined][]>();
   for (const e of before) left.set(key(e[0]), [...(left.get(key(e[0])) ?? []), e]);
   const added: [T, string | undefined][] = [];
