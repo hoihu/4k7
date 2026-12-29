@@ -82,6 +82,15 @@ export function listBlocks(project: string, file: Design): ListBlocksAnswer {
   };
 }
 
+/** A saved project's design from its file's text, migrated. Throws: not JSON, not a design, or a format `migrate` refuses (its message). */
+export function designFromText(text: string): Design {
+  const data = JSON.parse(text) as unknown;
+  const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isRecord(data) || !isRecord(data.components) || !isRecord(data.nets)) throw new Error('not a design');
+  const { conversation: _c, planStep: _p, ...design } = data as unknown as Design & { conversation?: unknown; planStep?: unknown };
+  return migrate(design);
+}
+
 /**
  * Project `id`'s design, migrated: `text` is its file as the server gave it, `known` the projects the
  * projects folder lists. An id it does not list is never read; an unreadable file is an error.
@@ -89,9 +98,7 @@ export function listBlocks(project: string, file: Design): ListBlocksAnswer {
 export function readProject(id: string, text: string | undefined, known: string[]): Design | { error: string; projects?: string[] } {
   if (!known.includes(id) || text === undefined) return { error: `No project "${id}" in the projects folder.`, projects: [...known].sort(natCmp) };
   try {
-    const { conversation: _c, planStep: _p, ...design } = JSON.parse(text) as Design & { conversation?: unknown; planStep?: unknown };
-    if (!design.components || !design.nets) throw new Error('not a design');
-    return migrate(design);
+    return designFromText(text);
   } catch (e) {
     return { error: `${id} could not be read: ${(e as Error).message}.` };
   }

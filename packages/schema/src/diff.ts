@@ -3,7 +3,7 @@
  * constraints, the spec and a per-board summary of the copper. Pure and deterministic, so a git diff
  * of a project or two saved projects read as the same list of changes every time (`4k7pcb diff a b`).
  * Parts match by refdes, nets by name, boards, mates, constraints and spec items by id.
- * See docs/ROADMAP.md (X7).
+ * See docs/ROADMAP.md (X7) and docs/design/diff-overlay.md.
  */
 import { FIRST_BOARD, type BoardSettings } from './board.ts';
 import type { Component, Constraint, Design, Mate, Net, NetAttrs, SpecItem, SpecVerifier } from './model.ts';
@@ -21,7 +21,7 @@ export interface DiffEntry {
   /**
    * What it was matched on, unique within its section: a part's refdes, a net's name (its id when
    * unnamed), a board's, mate's, constraint's or spec item's id; for copper the board's id. A list row
-   * and its marks on the canvas find each other by it (the diff overlay, docs/ROADMAP.md X7).
+   * and its marks on the canvas find each other by it (the diff overlay, docs/design/diff-overlay.md).
    */
   key: string;
   /** What it is, in words: "R1", "+3V3", "near C3 – U1", "q_1a", a board's name. */
@@ -476,7 +476,7 @@ export function diffDesigns(a: Design, b: Design): DesignDiff {
   return diff;
 }
 
-const SECTIONS: [Exclude<keyof DesignDiff, 'empty' | 'multiBoard' | 'name'>, string][] = [
+const SECTIONS = [
   ['boards', 'Boards'],
   ['mates', 'Mates'],
   ['parts', 'Parts'],
@@ -484,7 +484,7 @@ const SECTIONS: [Exclude<keyof DesignDiff, 'empty' | 'multiBoard' | 'name'>, str
   ['constraints', 'Constraints'],
   ['spec', 'Spec'],
   ['copper', 'Copper'],
-];
+] as const satisfies readonly [Exclude<keyof DesignDiff, 'empty' | 'multiBoard' | 'name'>, string][];
 
 const MARK = { added: '+', removed: '-', changed: '~' } as const;
 
@@ -494,26 +494,59 @@ function fieldText(f: DiffField, change: DiffEntry['change']): string {
   return `${f.field} ${f.from ?? '(none)'} → ${f.to ?? '(none)'}`;
 }
 
-/** The diff as text, one line per entity, grouped by what it is; "No changes." when there are none. */
+/** A section of the diff (`boards`, `parts`, `nets` …). */
+export type DiffSection = (typeof SECTIONS)[number][0];
+
+/** One entry of the diff as a line of the list: what the Compare panel shows and `formatDesignDiff` writes. */
+export interface DiffRow {
+  /** "<section>:<DiffEntry.key>": the overlay items of this entry carry the same (OverlayItem.row in the kernel). */
+  row: string;
+  section: DiffSection;
+  change: DiffEntry['change'];
+  name: string;
+  /** The board's name, where the line names it (several boards; not on board and copper rows). */
+  board?: string;
+  /** What changed, in words ("resistance 10k → 4k7; position (1, 2) mm → (3, 2) mm"), if anything is said. */
+  details?: string;
+  /** The whole line: mark, name, [board], details ("~ R1: resistance 10k → 4k7"). */
+  text: string;
+}
+
+/** The diff's entries as rows, section by section in the order `formatDesignDiff` writes them. See docs/design/diff-overlay.md §3. */
+export function diffRows(diff: DesignDiff): DiffRow[] {
+  const rows: DiffRow[] = [];
+  for (const [section] of SECTIONS) {
+    for (const e of diff[section]) {
+      const parts = e.fields.map((f) => fieldText(f, e.change));
+      if (e.pinsAdded?.length) parts.push(`${e.change === 'changed' ? 'joined: ' : 'pins '}${e.pinsAdded.join(', ')}`);
+      if (e.pinsRemoved?.length) parts.push(`${e.change === 'changed' ? 'left: ' : 'pins '}${e.pinsRemoved.join(', ')}`);
+      const board = e.board !== undefined && section !== 'boards' && section !== 'copper' ? e.board : undefined;
+      const details = parts.length ? parts.join('; ') : undefined;
+      rows.push({
+        row: `${section}:${e.key}`,
+        section,
+        change: e.change,
+        name: e.name,
+        ...(board !== undefined ? { board } : {}),
+        ...(details !== undefined ? { details } : {}),
+        text: `${MARK[e.change]} ${e.name}${board !== undefined ? ` [${board}]` : ''}${details !== undefined ? `: ${details}` : ''}`,
+      });
+    }
+  }
+  return rows;
+}
+
+/** The diff as text, one line per entity (`diffRows`), grouped by what it is; "No changes." when there are none. */
 export function formatDesignDiff(diff: DesignDiff): string {
   if (diff.empty) return 'No changes.\n';
   const lines: string[] = [];
   if (diff.name) lines.push(`Design renamed: ${diff.name.from} → ${diff.name.to}`, '');
-  let count = 0;
+  const rows = diffRows(diff);
   for (const [key, title] of SECTIONS) {
-    const list = diff[key];
+    const list = rows.filter((r) => r.section === key);
     if (!list.length) continue;
-    lines.push(`${title} (${list.length})`);
-    for (const e of list) {
-      count++;
-      const parts = e.fields.map((f) => fieldText(f, e.change));
-      if (e.pinsAdded?.length) parts.push(`${e.change === 'changed' ? 'joined: ' : 'pins '}${e.pinsAdded.join(', ')}`);
-      if (e.pinsRemoved?.length) parts.push(`${e.change === 'changed' ? 'left: ' : 'pins '}${e.pinsRemoved.join(', ')}`);
-      const where = e.board !== undefined && key !== 'boards' && key !== 'copper' ? ` [${e.board}]` : '';
-      lines.push(`  ${MARK[e.change]} ${e.name}${where}${parts.length ? `: ${parts.join('; ')}` : ''}`);
-    }
-    lines.push('');
+    lines.push(`${title} (${list.length})`, ...list.map((r) => `  ${r.text}`), '');
   }
-  lines.push(`${count} change${count === 1 ? '' : 's'}${diff.name ? ' (and the name)' : ''}.`);
+  lines.push(`${rows.length} change${rows.length === 1 ? '' : 's'}${diff.name ? ' (and the name)' : ''}.`);
   return lines.join('\n') + '\n';
 }

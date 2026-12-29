@@ -4,7 +4,7 @@
  * structured-cloneable arguments.
  */
 import { Kernel, registerArtwork, unregisterArtwork } from '@4k7/kernel';
-import type { ImportSources, QueryContext } from '@4k7/kernel';
+import type { CompareAgainst, ImportSources, QueryContext } from '@4k7/kernel';
 import { registerUserParts, unregisterUserPart } from '@4k7/parts';
 import type { Artwork, CheckSettings, Design, OptimizeScope, PartCard, RouteHelperResult, StoredCopper } from '@4k7/schema';
 
@@ -38,6 +38,8 @@ const methods = {
   load: (d: Design) => kernel.load(d),
   exportDesign: () => kernel.exportDesign(),
   rename: (name: string) => kernel.rename(name),
+  /** A comparison of the working copy with an older version: { diff, rows, overlay }, or { error } for a file it cannot read. See docs/design/diff-overlay.md §3. */
+  compare: (against: CompareAgainst) => kernel.compare(against),
   /** The working copy, for the board worker. */
   draftDesign: () => kernel.draftDesign(),
   /** The working copy's board placed, not routed (fast): its parts, pads and sides, for what assembly costs. `board`: which (several boards). */

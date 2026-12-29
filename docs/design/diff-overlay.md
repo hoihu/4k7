@@ -1,6 +1,6 @@
 # Diff overlay
 
-> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28, nothing of it built. Step 1
+> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a and 2b built (the overlay items and `Kernel.compare`, no UI yet). Step 1
 > is built: `diffDesigns` and `formatDesignDiff` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`
 > (`tools/server/src/diff.ts`, `cli.ts`). This doc covers what is left of X7: the same comparison in the app,
 > drawn over the schematic and the board, with a list of the changes linked to the canvas, and the same words
@@ -229,13 +229,17 @@ is compared with what and has **Close**.
 
 All of it runs in the kernel worker: `Kernel.compare(against)` builds both `Side`s, runs `diffDesigns` and
 `diffOverlay`, and posts back `{ diff, rows, overlay }`. That is a few kilobytes of rectangles and points, not
-two views. The cost is in the views of `a`:
+two views. `against` is `'pending'`, `'opened'`, `{ history: id, step? }` (a `HistoryEntry` id; `step`: the
+design after that commit instead of now) or `{ file: text }` (a saved project's text, read as `list_blocks`
+reads a project and migrated). A file it cannot read gives `{ error }` with the reason, `migrate`'s own for a
+format it does not read; the last file read is kept, so asking again lays nothing out. The cost is in the views
+of `a`:
 
 - `a` = the committed design: its sheet views and placement are usually still in the memos (`viewOf`,
   `placedOf`, `Memo` in `derive.ts`), as it was on screen before the agent started.
 - A history step or a file: one schematic layout and one placement per board, as opening that project costs,
-  plus `routedFor`'s layout of the stored copper. It runs once per comparison and is kept. Step 2 measures it on
-  the largest golden design.
+  plus `routedFor`'s layout of the stored copper. It runs once per comparison and is kept. On the largest golden
+  design (mixed-board, 29 parts) a comparison with a saved copy takes about 27 ms (`compare.test.ts`).
 - The overlay is computed only while it is shown (Changes layer on, or ◧). For a changeset it is recomputed
   when the proposal changes, not on every refresh of the canvas.
 - `diffDesigns` is linear in the design and `match` works through maps. The segment's boards (about 300 parts)

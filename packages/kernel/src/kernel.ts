@@ -103,9 +103,25 @@ import { ruleText } from './userrules.ts';
 import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, exportNets, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
-import { blocksOfProject, boardOfProject } from './reuse.ts';
-import { FIRST_BOARD } from '@4k7/schema';
+import { blocksOfProject, boardOfProject, designFromText } from './reuse.ts';
+import { diffDesigns, diffRows, FIRST_BOARD, type DesignDiff, type DiffRow } from '@4k7/schema';
+import { diffOverlay, type DiffOverlay, type Side } from './diffoverlay.ts';
 import { opBoard } from './apply.ts';
+
+/**
+ * What Kernel.compare holds the working copy against (the older side, `a`): the pending changeset
+ * (committed against the draft), the design as opened, a history step by its HistoryEntry id (`step`:
+ * the design after that commit instead of now, "what did this step do"), or a saved design given as
+ * its file's text. See docs/design/diff-overlay.md §3.
+ */
+export type CompareAgainst = 'pending' | 'opened' | { history: number; step?: boolean } | { file: string };
+
+/** A comparison as the app draws and lists it: the word diff, its rows, and the canvas items. */
+export interface Comparison {
+  diff: DesignDiff;
+  rows: DiffRow[];
+  overlay: DiffOverlay;
+}
 
 interface Analysis {
   view: SchematicView;
@@ -775,6 +791,53 @@ export class Kernel {
     const out: Commit[] = this.undoStack.map((u, i) => ({ entry: u.entry, summary: u.entry.summary, before: u.design, after: this.undoStack[i + 1]?.design ?? this.committed }));
     if (this.draft !== this.committed) out.push({ entry: null, summary: this.pendingSummaries.join('; ') || 'Edit', before: this.committed, after: this.draft });
     return out;
+  }
+
+  /* ------------------------------- comparison ----------------------------- */
+
+  /** The last file compared with, parsed: a second look at the same file lays nothing out again. */
+  private compared: { text: string; design: Design } | null = null;
+
+  /**
+   * The working copy (or, for `step`, the design after that commit) compared with an older version:
+   * its DesignDiff, the rows of the list and the overlay the canvases draw. Each side's views are
+   * the kernel's own (schematic, placement, stored copper: nothing is routed). A file that cannot be
+   * read is refused with the reason, migrate's own for a format it does not read.
+   * See docs/design/diff-overlay.md §3 ("Where it runs, and big boards").
+   */
+  compare(against: CompareAgainst): Comparison | { error: string } {
+    const pair = this.comparePair(against);
+    if ('error' in pair) return pair;
+    const [a, b] = pair;
+    const diff = diffDesigns(a, b);
+    const overlay = diff.empty ? { items: [], copperUnknown: [], collapsed: [] } : diffOverlay(diff, this.side(a), this.side(b));
+    return { diff, rows: diffRows(diff), overlay };
+  }
+
+  /** The two designs of a comparison: older, newer. */
+  private comparePair(against: CompareAgainst): [Design, Design] | { error: string } {
+    if (against === 'pending') return [this.committed, this.draft];
+    if (against === 'opened') return [this.opened, this.draft];
+    if ('history' in against) {
+      const i = this.undoStack.findIndex((u) => u.entry.id === against.history);
+      if (i < 0) return { error: `No history step ${against.history}. Steps: ${this.undoStack.map((u) => u.entry.id).join(', ') || 'none'}.` };
+      return [this.undoStack[i]!.design, against.step ? (this.undoStack[i + 1]?.design ?? this.committed) : this.draft];
+    }
+    if (this.compared?.text !== against.file) {
+      try {
+        const design = designFromText(against.file);
+        syncDrawing(design);
+        this.compared = { text: against.file, design };
+      } catch (e) {
+        return { error: `The file could not be read: ${(e as Error).message}.` };
+      }
+    }
+    return [this.compared!.design, this.draft];
+  }
+
+  /** One side of a comparison: its sheets as drawn (the analysis's where it has run) and a Look of each board. */
+  private side(d: Design): Side {
+    return { design: d, sheets: (this.cache.get(d)?.view ?? viewOf(d)).sheets, boards: new Map(boardList(d).map(({ id }) => [id, this.lookAt(d, id)])) };
   }
 
   /* -------------------------------- queries ------------------------------- */
@@ -1489,6 +1552,7 @@ export class Kernel {
     this.scoped = null;
     this.opened = this.committed;
     this.looks.clear();
+    this.compared = null;
   }
 
   rename(name: string): void {

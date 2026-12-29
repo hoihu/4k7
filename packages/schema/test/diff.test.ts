@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffDesigns, emptyDesign, formatDesignDiff, type Component, type Design, type DesignDiff } from '../src/index.ts';
+import { diffDesigns, diffRows, emptyDesign, formatDesignDiff, type Component, type Design, type DesignDiff } from '../src/index.ts';
 
 const comp = (id: string, refdes: string, part: string, params: Record<string, string>, pins: Record<string, string> = {}, extra: Partial<Component> = {}): Component => ({
   id,
@@ -333,5 +333,71 @@ describe('diffDesigns', () => {
     expect(JSON.stringify(two)).toBe(JSON.stringify(one));
     expect(formatDesignDiff(two)).toBe(formatDesignDiff(one));
     expect(one.parts.map((e) => e.name)).toEqual(['R3', 'R10']);
+  });
+});
+
+describe('diffRows', () => {
+  /** Every section changed on two boards, and the design renamed. */
+  function everySection(): [Design, Design] {
+    const a = multi();
+    a.mates = { m_1: { id: 'm_1', a: 'c_4', b: 'c_5', kind: 'cable' } };
+    const b = clone(a);
+    b.name = 'divider rev B';
+    b.ledger.k_2 = { id: 'k_2', kind: 'near', a: 'c_1', b: 'c_3', maxMm: 3, domain: 'placement', strength: 'soft', source: { type: 'user' } };
+    delete b.components.c_2;
+    b.components.c_1!.params.resistance = '4k7';
+    b.components.c_6 = comp('c_6', 'C1', 'generic:C', { capacitance: '100nF' }, { '1': 'n_1', '2': 'n_2' }, { board: 'b_2' });
+    b.nets.n_1!.name = 'VDD';
+    b.nets.n_9 = { id: 'n_9', name: '', attrs: { voltage: 5 } };
+    b.mates!.m_1!.kind = 'stack';
+    b.boards!.b_2!.settings!.layers = 4;
+    b.boards!.b_2!.settings!.holes = [{ id: 'h1', d: 3, plated: false, corner: 'top_left' }];
+    b.spec!.q_1!.text = 'Runs from 3.0 V to 3.6 V';
+    return [a, b];
+  }
+
+  it('gives one row per entry with its section:key id, and formatDesignDiff joins them as before, byte for byte', () => {
+    const diff = diffDesigns(...everySection());
+    const rows = diffRows(diff);
+    expect(rows.map((r) => r.row)).toEqual(['boards:b_2', 'mates:m_1', 'parts:R1', 'parts:R2', 'parts:C1', 'nets:ADC', 'nets:GND', 'nets:n_9', 'nets:VDD', 'constraints:k_2', 'spec:q_1', 'copper:b_2']);
+    expect(rows.find((r) => r.row === 'parts:C1')).toEqual({ row: 'parts:C1', section: 'parts', change: 'added', name: 'C1', board: 'Sensor', details: 'part generic:C; capacitance 100nF', text: '+ C1 [Sensor]: part generic:C; capacitance 100nF' });
+    // the board's own rows do not repeat its name in brackets
+    expect(rows.find((r) => r.row === 'copper:b_2')).toEqual({ row: 'copper:b_2', section: 'copper', change: 'changed', name: 'Sensor', details: 'mounting holes 0 → 1', text: '~ Sensor: mounting holes 0 → 1' });
+    // the text the CLI wrote before diffRows existed
+    expect(formatDesignDiff(diff)).toBe(`Design renamed: divider → divider rev B
+
+Boards (1)
+  ~ Sensor: layers 2 → 4
+
+Mates (1)
+  ~ J1 ↔ J2: kind cable → stack
+
+Parts (3)
+  ~ R1 [Main]: resistance 10k → 4k7
+  - R2 [Main]: part generic:R; package 0603; resistance 10k
+  + C1 [Sensor]: part generic:C; capacitance 100nF
+
+Nets (4)
+  ~ ADC: left: R2.1
+  ~ GND: joined: C1.2; left: R2.2
+  + n_9: voltage 5 V
+  ~ VDD: name +3V3 → VDD; joined: C1.1
+
+Constraints (1)
+  + near R1 – U1 [Main]: a R1; b U1; by user; domain placement; kind near; maxMm 3; strength soft
+
+Spec (1)
+  ~ q_1: statement Runs from 3.3 V → Runs from 3.0 V to 3.6 V; verified net.voltage of +3V3 3.2…3.4 → net.voltage of VDD 3.2…3.4
+
+Copper (1)
+  ~ Sensor: mounting holes 0 → 1
+
+12 changes (and the name).
+`);
+    for (const r of rows) expect(formatDesignDiff(diff)).toContain(`\n  ${r.text}\n`);
+  });
+
+  it('gives no rows for an empty diff', () => {
+    expect(diffRows(diffDesigns(multi(), multi()))).toEqual([]);
   });
 });

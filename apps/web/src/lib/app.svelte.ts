@@ -45,7 +45,7 @@ import { server } from './server.svelte.ts';
 import { currentChoice, effortLevels } from './models.ts';
 import { createKernel } from './kernelClient.ts';
 import { reviewBlocked, reviewEach, scopeTitle } from './reviewlines.ts';
-import { FIRST_BOARD_NAME, type ImportSources, type QueryContext } from '@4k7/kernel';
+import { FIRST_BOARD_NAME, type CompareAgainst, type Comparison, type ImportSources, type QueryContext } from '@4k7/kernel';
 import { BoardClient, type BoardStage, type RouteProgress } from './boardClient.ts';
 import { IngestState } from './ingest.svelte.ts';
 import { PartImports } from './importPart.ts';
@@ -900,6 +900,15 @@ class AppState {
     if (e) this.flash(`Redid #${e.id} ${e.summary}`);
     await this.persist();
     await this.refresh();
+  }
+
+  /**
+   * The working copy compared with the pending changeset's base, the design as opened, a history
+   * step or a saved file's text: the diff, its list rows and the overlay items, or why it could not
+   * be compared. Worked out in the kernel worker. See docs/design/diff-overlay.md §3.
+   */
+  compare(against: CompareAgainst): Promise<Comparison | { error: string }> {
+    return this.kernel.compare(against);
   }
 
   /** The paper size of the schematic pages (A4, A3…). */
