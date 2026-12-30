@@ -448,6 +448,32 @@ export function setPinDescriptions(d: Design, op: Extract<EditOp, { op: 'set_pin
   };
 }
 
+/**
+ * The voltage a pin holds, with its spread (set_regulation): a feedback pin's reference or a fixed
+ * regulator's output, on the design's copy of its card, which goes back to the library part once
+ * committed (adoptParts). See docs/design/tolerances.md.
+ */
+export function setRegulation(d: Design, op: Extract<EditOp, { op: 'set_regulation' }>): OpResult {
+  const comp = resolveUnitRef(d, op.ref).comp;
+  const card = cardOf(d, comp.part)!;
+  const users = Object.values(d.components).filter((c) => c.part === card.id).map((c) => c.refdes).sort(natCmp);
+  if (card.id.startsWith('generic:')) {
+    reject({ code: 'PARAM_INVALID', message: `${card.id} is a generic part, one card for ${users.join(', ')} alike: it regulates nothing. Give ${comp.refdes} a part of its own (import_part, sourcing).` });
+  }
+  const key = op.pin.trim().toUpperCase();
+  const pin = card.pins.find((p) => p.number.toUpperCase() === key) ?? card.pins.find((p) => p.name.toUpperCase() === key);
+  if (!pin) reject({ code: 'PIN_UNKNOWN', message: `${comp.refdes} (${card.id}) has no pin "${op.pin}".`, candidates: card.pins.map((p) => `${p.number} ${p.name}`) });
+  const { v, min, max } = op;
+  if (min !== undefined && max !== undefined && min > max) reject({ code: 'PARAM_INVALID', message: `${comp.refdes}.${pin.name}: min ${min} V is above max ${max} V. Give the table's minimum as min and its maximum as max.` });
+  if ((min !== undefined && min > v) || (max !== undefined && max < v)) reject({ code: 'PARAM_INVALID', message: `${comp.refdes}.${pin.name}: ${v} V is outside its own min/max (${min ?? '–'} to ${max ?? '–'} V). Give the typical value as v.` });
+  const copy: PartCard = structuredClone(card);
+  const p = copy.pins.find((q) => q.number === pin.number)!;
+  p.regulates = { v, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(op.page !== undefined ? { page: op.page } : {}) };
+  d.parts[card.id] = copy;
+  const spread = min !== undefined || max !== undefined ? ` (${min ?? '?'}–${max ?? '?'} V)` : ', no spread given: it is taken as exact';
+  return { op: 'set_regulation', effect: `${users.join(', ')}: pin ${pin.number} ${pin.name} holds ${v} V${spread}`, ids: [card.id] };
+}
+
 /** Packages for generic parts without their own: per kind, and automatic sizing. */
 export function setPackageDefaults(d: Design, op: Extract<EditOp, { op: 'set_package_defaults' }>): OpResult {
   const next = { ...(d.packageDefaults ?? {}) };

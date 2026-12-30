@@ -33,6 +33,11 @@ export interface PartPin {
   description?: string;
   /** Datasheet page this pin was read from (imported parts). */
   page?: number;
+  /**
+   * The voltage this pin holds: a feedback pin's reference, a fixed regulator's output, with its
+   * min/max from the datasheet's electrical characteristics (set_regulation). See docs/design/tolerances.md.
+   */
+  regulates?: { v: number; min?: number; max?: number; page?: number };
 }
 
 export type PartCategory =
@@ -67,6 +72,16 @@ export interface ParamSpec {
 export const UNIVERSAL_PARAMS: Record<string, ParamSpec> = {
   lcsc: { description: 'LCSC / JLCPCB part number of the exact part to assemble, e.g. "C25804" (the sourcing tool finds one)' },
   eurocircuits: { description: 'Eurocircuits part to assemble: its generic number, e.g. "GPR06034K7", or a manufacturer part number (the sourcing tool finds one; without it Eurocircuits orders the MPN)' },
+};
+
+/**
+ * Parameters a component has by its card's category, unless the card declares its own: a capacitor's,
+ * an inductor's tolerance, an LED's spread of Vf. Resistor cards declare theirs. See docs/design/tolerances.md.
+ */
+export const CATEGORY_PARAMS: Partial<Record<PartCategory, Record<string, ParamSpec>>> = {
+  capacitor: { tolerance: { description: 'e.g. 10%, 5% for C0G' } },
+  inductor: { tolerance: { description: 'e.g. 20%' } },
+  led: { tolerance: { description: 'Spread of the forward voltage (vf), e.g. 10%' } },
 };
 
 /** The parameters a component of this card may carry: the card's own plus the universal ones. */

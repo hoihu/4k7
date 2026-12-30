@@ -1,7 +1,8 @@
 # Tolerances
 
 > Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30. Built: step 1 (`band` and the
-> circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances). It depends on A1
+> circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances) and step 2 (`tolerance` on
+> capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -161,8 +162,13 @@ It is set by a new library op `set_regulation { ref, pin, v, min?, max?, page? }
 applies to every component of the part, goes back to the library part through `adoptParts` like
 `set_pin_descriptions`, and is listed in [ops-api](ops-api.md) §2, Library. The guide tells the agent to read
 it off the datasheet's electrical characteristics table (`read_datasheet`) before it designs a divider. The
-built-in TPS54331, AMS1117-3.3 and MCP1700-3302 get it in `library.ts`, with the numbers read from their
-datasheets when the step is built (not from memory). The datasheet import extracting it is later (question 3).
+built-in TPS54331, AMS1117-3.3 and MCP1700-3302 have it in `library.ts`, read from their datasheets'
+tables: TPS54331 VSNS 0.772/0.8/0.828 V (SLVS839H §6.5, p. 5; the table's only limits are over TJ −40 to
+150 °C, wider than the ±2 % initial accuracy its §7.3.2 states in prose), AMS1117-3.3 VOUT 3.251/3.3/3.349 V
+(p. 2, TJ = 25 °C), MCP1700 VOUT 3.3 V ± 2 % = 3.234–3.366 V (p. 3, TA = 25 °C). The op refuses an unknown
+pin, min above max, a v outside its own min/max and a generic part. The tolerance params by category are
+`CATEGORY_PARAMS` (`packages/schema/src/part.ts`), which `paramsOf` adds under a card's own params. The
+datasheet import extracting it is later (question 3).
 
 ### Worst case and RSS
 
