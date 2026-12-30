@@ -153,7 +153,7 @@ State: `open`, `in flight (#n)`, `done`. "Needs" names packages that must be mer
 
 | Id | What | Done when | Size | Needs | State |
 |---|---|---|---|---|---|
-| P1 | **Tolerances.** Worst case and RSS for dividers, RC times, LED currents and regulator outputs from the parts' tolerances; a finding when a spec item's band is left | A feedback divider of 5 % resistors against a ±2 % spec item is flagged | M | A1 | open |
+| P1 | **Tolerances.** Worst case and RSS for dividers, RC times, LED currents and regulator outputs from the parts' tolerances; a finding when a spec item's band is left | A feedback divider of 5 % resistors against a ±2 % spec item is flagged | M | A1 | design ([tolerances](design/tolerances.md)) |
 | P2 | **Netlist and models.** A SPICE netlist of a block; a model slot on the part card with where the model came from; generic parts modelled from their parameters (ESR, DCR, tolerance) | A block of generic parts exports a netlist ngspice accepts | M | | open |
 | P3 | **Simulator.** ngspice in a worker; a `simulate` tool (operating point, transient, AC, measurements) that returns numbers and a plot the agent and the user see | The agent answers "what is the ripple?" with a number | M | P2 | open |
 | P4 | **Benches as checks.** A stored bench bound to a spec item, run again when its block changes; `SIM.FAIL`, and `SIM.UNMODELLED` where a part has no model | A changed inductor value turns a spec item red without anyone asking | M | P3, A1 | open |
