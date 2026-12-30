@@ -162,6 +162,27 @@ describe('calc', () => {
     expect(Math.abs(Number(five.vout_actual) - 5)).toBeLessThan(0.01);
   });
 
+  it('divider, led_resistor and rc with tolerances give the band; without them the old answer', () => {
+    const plain = runCalc({ fn: 'divider', args: { vout: 5, vref: 0.8, r_bottom: '10k' } });
+    expect(plain).toEqual({ r_top: '52.3k', r_bottom: '10k', vout_actual: 4.984, error_pct: 0.32, series: 'E96', note: 'Vout = Vref × (1 + Rtop/Rbottom); Rtop between Vout and FB, Rbottom between FB and GND.' });
+    const five = runCalc({ fn: 'divider', args: { vout: 5, vref: 0.8, r_bottom: '10k', tol: 5 } });
+    expect(five).toMatchObject({ r_top: '52.3k', r_bottom: '10k', vout_actual: 4.984, vout_min: 4.5855, vout_max: 5.4244 });
+    expect(Number(five.vout_rss_min)).toBeCloseTo(4.69, 2);
+    expect(Number(five.vout_rss_max)).toBeCloseTo(5.28, 2);
+    const ref = runCalc({ fn: 'divider', args: { vout: 5, vref: 0.8, r_bottom: '10k', tol: '1%', vref_min: 0.788, vref_max: 0.812 } });
+    expect([ref.vout_min, ref.vout_max]).toEqual([4.8276, 5.1446]);
+    expect(() => runCalc({ fn: 'divider', args: { vout: 5, vref: 0.8, r_bottom: '10k', tol: 'lots' } })).toThrow(/tolerance/);
+    expect(() => runCalc({ fn: 'divider', args: { vout: 5, vref: 0.8, r_bottom: '10k', vref_min: 0.9 } })).toThrow(/vref_min/);
+
+    expect(runCalc({ fn: 'led_resistor', args: { vsupply: 5, vf: 2, i: '10mA' } })).toEqual({ r: '300Ω', i_actual: '10mA', power: '30mW' });
+    const led = runCalc({ fn: 'led_resistor', args: { vsupply: 5, vf: 2, i: '10mA', tol: 5, vf_min: 1.8, vf_max: 2.2 } });
+    expect([led.i_min, led.i_max]).toEqual(['8.89mA', '11.2mA']);
+
+    expect(runCalc({ fn: 'rc', args: { r: '10k', c: '100nF' } })).toEqual({ f: '159Hz' });
+    const rc = runCalc({ fn: 'rc', args: { r: '10k', c: '100nF', tol: 1, tol_c: 10 } });
+    expect(rc).toMatchObject({ f: '159Hz', tau: '1ms', tau_min: '891µs', tau_max: '1.11ms', f_min: '143Hz', f_max: '179Hz' });
+  });
+
   it('buck inductor rounds up to a standard value', () => {
     const r = runCalc({ fn: 'buck', args: { vin: 12, vout: 3.3, iout: 2, fsw: '570kHz' } });
     expect(r.l_suggested).toBe('10µH');

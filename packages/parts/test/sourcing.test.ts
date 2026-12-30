@@ -186,6 +186,14 @@ describe('stock check', () => {
     expect(r.lines[0]!.replacements.map((p) => p.sku).sort()).toEqual(['C01PCT', 'C1PCT']);
   });
 
+  it('reads the grade from supplier tolerance text that carries other words', async () => {
+    const r1 = (sku: string, tol: string, o: Partial<SupplierPart> = {}) => part(sku, { attributes: { Resistance: '4.7kΩ', Tolerance: tol }, ...o });
+    const { src } = catalogue({ C404: r1('C404', 'Tolerance: ±1%', { stock: 0 }) }, () => [r1('C5PCT', '±5% 100ppm'), r1('C1PCT', '1% (thin film)'), r1('C01PCT', '±0.1% 25ppm'), r1('CNONE', 'thin film')]);
+    const r = await checkStock([res('R1', 'C404', { resistance: '4k7' })], src, { house: H, boards: 1 });
+    expect(r.lines[0]!.state).toBe('out');
+    expect(r.lines[0]!.replacements.map((p) => p.sku).sort()).toEqual(['C01PCT', 'C1PCT']);
+  });
+
   it('offers an IC only the same part number in the same package, and a fee-free listing for one that only costs a fee', async () => {
     const ams = (sku: string, o: Partial<SupplierPart> = {}) => part(sku, { mpn: 'AMS1117-3.3', package: 'SOT-223', ...o });
     const { src, searched } = catalogue({ C347222: ams('C347222', ext) }, () => [ams('C347222', ext), ams('C6186'), ams('C1', { mpn: 'LM1117-3.3' }), ams('C2', { package: 'SOT-89' }), ams('C3', ext)]);

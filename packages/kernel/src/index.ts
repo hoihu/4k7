@@ -21,3 +21,4 @@ export type { HelperHooks } from './copperops.ts';
 export type { ImportSources } from './importops.ts';
 export { analyse as analyseLine, widthFor as widthForLine, gapFor as gapForLine, sideGapFor as sideGapForLine, microstripHJ, type Section as LineSection, type LineResult } from './impedance.ts';
 export { checkKicadFootprint, kicadFootprintVerdict, type KicadFootprintCheck } from './partops.ts';
+export { band, dividerBand, ledBand, parseTolerance, pctBand, rcBand, type Band, type BandInput } from './tolerance.ts';
