@@ -80,6 +80,7 @@ import { PLAN_STEP_OFF, PlanReview, changesetState } from './plan.ts';
 import { addRecent, renameRecent } from './recentProjects.ts';
 import { onShownBoard } from './shownBoard.ts';
 import { chooseFocusView } from './focus.ts';
+import { sameAgainst, shownCompare, type OpenCompare } from './compare.ts';
 import { sheetOfNet } from './boardNet.ts';
 
 /** The agent's guides (get_guide), each its design doc as it is: the kernel answers from them. */
@@ -291,6 +292,14 @@ class AppState {
    * session, null while not switched (on whenever a changeset is pending). See docs/design/diff-overlay.md §3.
    */
   changesLayer = $state<boolean | null>(null);
+  /**
+   * The comparison open in the Compare panel (History → Compare, Compare with…), and its result for
+   * the design as it is now (null while it is worked out). While a changeset is pending the canvases
+   * show that instead and the comparison pauses (compare.ts shownCompare). See docs/design/diff-overlay.md §3.
+   */
+  comparing = $state.raw<OpenCompare | null>(null);
+  compared = $state.raw<Comparison | null>(null);
+  private compareSeq = 0;
   private boards = new BoardClient();
   /** The production files' netlist check of the routed board, FAB.* (fabFindings.ts): beside the board's own checks, not in them. */
   fabDiagnostics = $state.raw<Diagnostic[]>([]);
@@ -492,6 +501,7 @@ class AppState {
     this.hunkOff = {};
     this.specOpen = {};
     this.clearFocus();
+    this.closeCompare();
     this.rememberProject(id);
     await this.ingest.adoptParts(design).catch(() => {});
     await this.refresh();
@@ -602,6 +612,7 @@ class AppState {
     // the sheet on screen stays when a sheet before it comes or goes; one that went leaves its place to its neighbour
     const at = this.k.view.sheets.findIndex((s) => s.id === shown);
     this.sheet = at >= 0 ? at : Math.max(0, Math.min(this.sheet, this.k.view.sheets.length - 1));
+    void this.recompare();
     if (this.view === 'lay') void this.refreshBoard();
     if (this.view === 'enc') void this.refreshEnclosure();
     // the Gerber viewer shows this board's files: made again from the board as it is now
@@ -915,6 +926,47 @@ class AppState {
    */
   compare(against: CompareAgainst): Promise<Comparison | { error: string }> {
     return this.kernel.compare(against);
+  }
+
+  /** Open a comparison in the Compare panel; one that cannot be made (a file the kernel does not read) is refused with its reason. */
+  async openCompare(o: OpenCompare | { error: string }): Promise<boolean> {
+    if ('error' in o) {
+      this.flash(o.error);
+      return false;
+    }
+    // the same pair again: nothing to work out
+    if (this.compared && sameAgainst(this.comparing?.against ?? null, o.against)) return true;
+    const seq = ++this.compareSeq;
+    const c = await this.compare(o.against);
+    if (seq !== this.compareSeq) return false;
+    if ('error' in c) {
+      this.flash(c.error);
+      return false;
+    }
+    this.comparing = o;
+    this.compared = c;
+    return true;
+  }
+
+  closeCompare() {
+    this.compareSeq++;
+    this.comparing = null;
+    this.compared = null;
+    this.hoverHunk = null;
+  }
+
+  /** The open comparison, worked out again for the design as it is now; not while a changeset is pending (it pauses). */
+  private async recompare() {
+    const o = this.comparing;
+    if (!o || shownCompare(!!this.k?.proposal, o)?.paused) return;
+    const seq = ++this.compareSeq;
+    const c = await this.compare(o.against).catch((e: Error) => ({ error: e.message }));
+    if (seq !== this.compareSeq) return;
+    if ('error' in c) {
+      // (a history step undone since)
+      this.flash(`The comparison with ${o.label} was closed: ${c.error}`);
+      this.closeCompare();
+    } else this.compared = c;
   }
 
   /** The paper size of the schematic pages (A4, A3…). */
@@ -2018,6 +2070,7 @@ class AppState {
     this.chat = [];
     this.hunkOff = {};
     this.clearFocus();
+    this.closeCompare();
     await this.persist();
     await this.refresh();
   }

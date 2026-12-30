@@ -19,6 +19,7 @@
   import PanelSetup from './PanelSetup.svelte';
   import { HEAT, UNKNOWN_COLOUR, currentOverlayOn } from '../currentMap.ts';
   import { diffLayer } from '../diffLayer.ts';
+  import ComparePanel from './ComparePanel.svelte';
   import type { Comparison } from '@4k7/kernel';
 
   /** Layout workspace: agent chat, the board, and a panel with checks, layers and outputs. */
@@ -141,7 +142,9 @@
     });
     return () => (gone = true);
   });
-  const changes = $derived(pendingDiff && pending && changesOn ? diffLayer(pendingDiff.overlay.items, { board: app.shownBoard, hunks: pendingDiff.hunks, off: app.hunkOff, hot: app.hoverHunk }) : null);
+  // (with none pending, the comparison open in the Compare panel: the same layer; paused while one is)
+  const shownDiff = $derived(pending ? pendingDiff : app.compared);
+  const changes = $derived(shownDiff && changesOn ? diffLayer(shownDiff.overlay.items, { board: app.shownBoard, hunks: shownDiff.hunks, off: app.hunkOff, hot: app.hoverHunk }) : null);
   const layerNames: [string, string][] = $derived([
     ['board', 'Board · substrate / solder mask'],
     ...(b?.layers ?? ['F.Cu', 'B.Cu']).map((l: CopperLayer): [string, string] => {
@@ -504,6 +507,7 @@
         <button class="btn" disabled={app.running} onclick={() => app.reject()}>Reject</button>
       </div>
     {/if}
+    <ComparePanel bar />
     </div>
     {#if b && !b.parts.length}
       <div class="blank"><p><b>No parts yet.</b> Draw the circuit in the schematic (or ask the agent); the board is placed from it automatically.</p></div>
@@ -524,6 +528,7 @@
   <aside class="col side">
     <Splitter pane="side" />
     <div class="scroll">
+      {#if app.comparing}<ComparePanel />{/if}
       {#if b}
         {#if mode === 'panel' && b.parts.length}<PanelSetup panel={b.panel} size={b.outline} onexport={() => exportFab(true)} />{/if}
         {#if selectedPart && mode !== 'panel'}
@@ -612,9 +617,9 @@
           {/each}
           <!-- on by itself while a current finding is open; the user's switch holds for the session -->
           <li><label title="Power copper coloured by its heating at the net's max_current, against the allowed rise (on while a current finding is open)"><input type="checkbox" checked={currentOn} onchange={(e) => (app.currentOverlay = e.currentTarget.checked)} /><span class="sw current"></span>Current · heat map</label></li>
-          {#if pending}
-            <!-- on by itself while a changeset is pending; the user's switch holds for the session -->
-            <li><label title="The pending changeset on the board, before Accept: added parts and copper green, removed red (dashed, where they were), moved and changed amber, with an arrow from the old place"><input type="checkbox" checked={changesOn} onchange={(e) => (app.changesLayer = e.currentTarget.checked)} /><span class="sw changes"></span>Changes · pending</label></li>
+          {#if pending || app.comparing}
+            <!-- on by itself while a changeset is pending or a comparison is open; the user's switch holds for the session -->
+            <li><label title="{pending ? 'The pending changeset on the board, before Accept' : `The board as it is now against ${app.comparing?.label}`}: added parts and copper green, removed red (dashed, where they were), moved and changed amber, with an arrow from the old place"><input type="checkbox" checked={changesOn} onchange={(e) => (app.changesLayer = e.currentTarget.checked)} /><span class="sw changes"></span>Changes · {pending ? 'pending' : 'compared'}</label></li>
           {/if}
         </ul>
         {/if}

@@ -96,6 +96,19 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   kernel's state changes, not on redraws; `schematicLayer` (`diffLayer.ts`) picks the shown sheet's.
   The frames are in the agent's schematic pictures (they were before); ghosts, labels, pins and the
   net glow are not (`data-nosnap`).
+- **Compare** (2026-12-29, [diff-overlay](diff-overlay.md) §3): the design as it is now against an
+  older version, drawn with the same marks (the schematic's above, the board's Changes layer). History
+  has **Compare** on each commit (the design before it against now) and, on top, **Compare with…**: the
+  design as opened, another project of the folder (read through the server; not listed without it) or a
+  file picked in the tab (refused with the reason when it is not a design 4k7 reads). The History tab
+  then lists the differences, one row per entry of the word diff (`diffRows`), by section; on the
+  board the same list heads the drawer. Hover thickens a row's marks; a click zooms to it: a part by
+  its refdes on the board it is on now (switching board), a net by id, a board by id, and a removed
+  part, a mate or a constraint to the box round its marks (`rowFocus` in `apps/web/src/lib/compare.ts`;
+  `FocusHint.sheetRect` for a box on a sheet). A slim bar on the canvas names what is compared and has
+  **Close**. While a changeset is pending the canvases show it instead, and the bar and list say the
+  comparison is paused; it is worked out again after Accept or Reject, and after every edit
+  (`AppState.comparing`, `compared`).
 
 - **Hand editing** (2026-10-29), kept small and agent-first: no tools, no buttons. Drag a symbol to
   move it (its wires are drawn again), drag a part's name or value to move that text (with Shift both),
@@ -135,7 +148,8 @@ Screen space belongs to the design. Chrome has to earn its pixels.
   It comes on by itself and the user's switch holds for the session (`App.changesLayer`). The
   overlay comes from `Kernel.compare('pending')` in the worker, asked again when the kernel's state
   changes, not on redraws; `diffLayer.ts` picks the shown board's items. The agent's board picture
-  leaves it out (`data-nosnap`).
+  leaves it out (`data-nosnap`). With no changeset pending, the layer shows the comparison open in the
+  Compare panel (§3), as **Changes · compared**.
 - **One selected net for both views** (2026-12-08). `App.selectedNet` (a net id; the schematic and
   the board carry the same ids) is the selection of the schematic and of the layout: a net picked in
   one is lit in the other. In the schematic a click on a wire, label or supply symbol selects it

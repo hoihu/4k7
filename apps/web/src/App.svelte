@@ -18,6 +18,7 @@
   import { PAPER_IDS, type PaperId } from '@4k7/schema';
   import type { Comparison } from '@4k7/kernel';
   import { schematicLayer } from './lib/diffLayer.ts';
+  import ComparePanel from './lib/components/ComparePanel.svelte';
 
   let canvas: SchematicCanvas | undefined = $state();
   // the agent is told which area of the sheet the user is looking at
@@ -151,7 +152,8 @@
    * its marks; the one under the pointer thickens them. See docs/design/diff-overlay.md §3.
    */
   const pending = $derived(app.k?.proposal ?? null);
-  const diffOn = $derived(!!pending && app.showDiff && app.view === 'sch');
+  // (or the comparison open in the Compare panel, the same marks; paused while a changeset is pending)
+  const diffOn = $derived((!!pending || !!app.compared) && app.showDiff && app.view === 'sch');
   let pendingDiff = $state.raw<Comparison | null>(null);
   $effect(() => {
     if (!diffOn || !pending) {
@@ -167,9 +169,11 @@
     return () => (gone = true);
   });
   const changes = $derived(
-    diffOn && sheet && pending
-      ? schematicLayer(pendingDiff?.overlay.items ?? [], sheet, { hunks: pendingDiff?.hunks, off: app.hunkOff, hot: app.hoverHunk, parts: pending.hunks.filter((h) => h.kind === 'component') })
-      : null,
+    !diffOn || !sheet
+      ? null
+      : pending
+        ? schematicLayer(pendingDiff?.overlay.items ?? [], sheet, { hunks: pendingDiff?.hunks, off: app.hunkOff, hot: app.hoverHunk, parts: pending.hunks.filter((h) => h.kind === 'component') })
+        : schematicLayer(app.compared?.overlay.items ?? [], sheet, { hot: app.hoverHunk }),
   );
   // (the board's checks too, once it is laid for the design as it is now)
   const counts = $derived.by(() => {
@@ -305,6 +309,7 @@
               <button class="ib" aria-pressed={app.showDiff} onclick={() => (app.showDiff = !app.showDiff)} title="Show the changes on the schematic: added parts green, changed amber with the new value, removed ones as red ghosts where they stood, the nets that gained or lost a pin lit, those pins ringed">◧</button>
             </div>
           {/if}
+          <ComparePanel bar diffToggle />
           </div>
           {#if sheet && sheet.symbols.length === 0}
             <div class="blank">
