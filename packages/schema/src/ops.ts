@@ -438,6 +438,16 @@ export const SetPinDescriptionsOp = z.object({
     .describe('Only the pins to change; the others keep their text'),
 }).describe('What a part\'s pins do, as the pin table in Parts and unconnected-pin errors show it. Goes back to the library part once accepted, so a part already in the library needs no new import. From the datasheet\'s pin table (read_datasheet); where it has none, from the standard the part follows, and say so. On a switch, a text saying which pins are joined inside ("internally connected to B") also decides how its symbol is drawn.');
 
+export const SetRegulationOp = z.object({
+  op: z.literal('set_regulation'),
+  ref: componentRef.describe('A component using the part, e.g. "U1"; applies to every component of that part, on every board'),
+  pin: z.string().min(1).describe('The pin, by number or name: a feedback pin (FB, VSNS, ADJ) for its reference, a fixed regulator\'s output (VOUT)'),
+  v: z.number().positive().describe('Typical voltage, V, e.g. 0.8'),
+  min: z.number().positive().optional().describe('Minimum, V, from the same row of the table, e.g. 0.772'),
+  max: z.number().positive().optional().describe('Maximum, V, e.g. 0.828'),
+  page: z.number().int().positive().optional().describe('Datasheet page of the electrical characteristics row'),
+}).describe('The voltage a regulator\'s pin holds, with its spread: a feedback pin\'s reference or a fixed output, read off the datasheet\'s electrical characteristics table (read_datasheet). Replaces what the pin said. Goes back to the library part once accepted.');
+
 export const SetMatingOp = z.object({
   op: z.literal('set_mating'),
   ref: componentRef.describe('A component using the part, e.g. "J1"; applies to every component of that part'),
@@ -1311,6 +1321,7 @@ export const EditOp = z.discriminatedUnion('op', [
   UseKicadFootprintOp,
   SetPolarityOp,
   SetPinDescriptionsOp,
+  SetRegulationOp,
   SetEnclosureBriefOp,
   SetEnclosureScriptOp,
   SetEnclosureGraphicOp,

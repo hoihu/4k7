@@ -222,7 +222,8 @@ export const IC_PARTS: PartCard[] = [
       { number: '2', name: 'VIN', type: 'pwr_in', side: 'left', maxVoltage: 28 },
       { number: '3', name: 'EN', type: 'in', side: 'left', maxVoltage: 6, description: 'Float to enable (internal pull-up); UVLO divider optional' },
       { number: '4', name: 'SS', type: 'passive', side: 'left', description: 'Soft-start capacitor to GND' },
-      { number: '5', name: 'VSNS', type: 'in', side: 'right', description: 'Feedback, Vref = 0.8 V' },
+      // datasheet SLVS839H §6.5, p. 5: TJ −40 to 150 °C (the only limits the table gives)
+      { number: '5', name: 'VSNS', type: 'in', side: 'right', description: 'Feedback, Vref = 0.8 V', regulates: { v: 0.8, min: 0.772, max: 0.828, page: 5 } },
       { number: '6', name: 'COMP', type: 'passive', side: 'right', description: 'Compensation network to GND' },
       { number: '7', name: 'GND', type: 'pwr_in', side: 'bottom' },
       { number: '8', name: 'PH', type: 'pwr_out', side: 'right', description: 'Switch node' },
@@ -250,7 +251,8 @@ export const IC_PARTS: PartCard[] = [
     package: 'SOT-223',
     pins: [
       { number: '1', name: 'GND', type: 'pwr_in', side: 'bottom' },
-      { number: '2', name: 'VOUT', type: 'pwr_out', side: 'right' },
+      // http://www.advanced-monolithic.com/pdf/ds1117.pdf, electrical characteristics, p. 2: AMS1117-3.3, VIN = 4.8 V, TJ = 25 °C
+      { number: '2', name: 'VOUT', type: 'pwr_out', side: 'right', regulates: { v: 3.3, min: 3.251, max: 3.349, page: 2 } },
       { number: '3', name: 'VIN', type: 'pwr_in', side: 'left', maxVoltage: 15 },
     ],
     params: {},
@@ -271,7 +273,8 @@ export const IC_PARTS: PartCard[] = [
     package: 'SOT-23-3',
     pins: [
       { number: '1', name: 'GND', type: 'pwr_in', side: 'bottom' },
-      { number: '2', name: 'VOUT', type: 'pwr_out', side: 'right' },
+      // https://ww1.microchip.com/downloads/en/DeviceDoc/MCP1700-Low-Quiescent-Current-LDO-20001826E.pdf, DC characteristics, p. 3: VR ± 2.0 % at TA = 25 °C (± 3.0 % over TJ −40 to 125 °C)
+      { number: '2', name: 'VOUT', type: 'pwr_out', side: 'right', regulates: { v: 3.3, min: 3.234, max: 3.366, page: 3 } },
       { number: '3', name: 'VIN', type: 'pwr_in', side: 'left', maxVoltage: 6 },
     ],
     params: {},

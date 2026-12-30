@@ -357,18 +357,21 @@ export function mergeDrafts(a: PartDraft, b: PartDraft, takeB: Set<string>): Par
 }
 
 /**
- * The part with the pin texts its copy in a design was given (set_pin_descriptions), or the part
- * itself when that adds nothing. A copy not given any stays out of it: it may be older than the part.
+ * The part with the pin texts its copy in a design was given (set_pin_descriptions) and the voltages
+ * its pins were said to hold (set_regulation), or the part itself when that adds nothing. A copy not
+ * given any texts keeps them out of it: it may be older than the part.
  */
 export function withGivenPinText(part: PartCard, own: PartCard | undefined): PartCard {
-  if (!own?.customPinText) return part;
-  const given = new Map(own.pins.map((p) => [p.number, p.description]));
+  if (!own) return part;
+  const given = new Map(own.pins.map((p) => [p.number, p]));
   let changed = false;
   const pins = part.pins.map((p) => {
-    const text = given.get(p.number);
-    if (!text || text === p.description) return p;
+    const o = given.get(p.number);
+    const text = own.customPinText ? o?.description : undefined;
+    const regulates = o?.regulates && JSON.stringify(o.regulates) !== JSON.stringify(p.regulates) ? o.regulates : undefined;
+    if ((!text || text === p.description) && !regulates) return p;
     changed = true;
-    return { ...p, description: text };
+    return { ...p, ...(text ? { description: text } : {}), ...(regulates ? { regulates } : {}) };
   });
   return changed ? { ...part, pins } : part;
 }

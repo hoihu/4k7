@@ -1,7 +1,7 @@
 /**
  * Low-level design document helpers: ids, lookups, reference resolution.
  */
-import { DEFAULT_BOARD, paramSpecs, type BoardSettings, type Component, type Constraint, type Design, type Net, type ParamSpec, type PartCard, type PartPin, type QueryError, type Rejection, type RejectionCode } from '@4k7/schema';
+import { CATEGORY_PARAMS, DEFAULT_BOARD, paramSpecs, type BoardSettings, type Component, type Constraint, type Design, type Net, type ParamSpec, type PartCard, type PartPin, type QueryError, type Rejection, type RejectionCode } from '@4k7/schema';
 import { SYMBOL_PARAMS, getBuiltinPart, readsParams, seriesPaths } from '@4k7/parts';
 import { sharedData } from './derive.ts';
 
@@ -55,11 +55,11 @@ export function cardOf(d: Design, partId: string): PartCard | undefined {
 
 /**
  * The parameters a component of this card may carry: the card's own, the universal ones, and
- * those that change how it is drawn (any inductor's core, any diode's type: also on an imported
- * part, or a generic card a design copied before they existed).
+ * those that change how it is drawn (any inductor's core, any diode's type) and those of its category
+ * (a capacitor's tolerance): also on an imported part, or a generic card a design copied before they existed.
  */
 export function paramsOf(card: PartCard): Record<string, ParamSpec> {
-  return { ...(readsParams(card) ? SYMBOL_PARAMS[card.category] : {}), ...paramSpecs(card) };
+  return { ...CATEGORY_PARAMS[card.category], ...(readsParams(card) ? SYMBOL_PARAMS[card.category] : {}), ...paramSpecs(card) };
 }
 
 export function requireCard(d: Design, c: Component): PartCard {
