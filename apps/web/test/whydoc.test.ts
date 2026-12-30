@@ -163,7 +163,7 @@ describe('whyNetSection', () => {
   it('shows the spec items that name or measure it with their status', () => {
     const k = buck();
     ok(k, 'spec', [
-      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3, max: 3.6 }] },
       { op: 'specify', text: '+3V3 carries 2 A' },
     ], 'user');
     expect(whyNetSection(explainNet(k, '+3V3')).spec).toEqual([

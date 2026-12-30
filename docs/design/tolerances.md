@@ -3,7 +3,8 @@
 > Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30. Built: step 1 (`band` and the
 > circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances), step 2 (`tolerance` on
 > capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in) and step 3 (`recognise` in
-> `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails). It depends on A1
+> `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails) and step 4 (the spec's band verifiers: `net.voltage` with the band,
+> `led.current`, `net.rc_time`, `basis`, in `packages/kernel/src/spec.ts`). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -249,6 +250,18 @@ The fix is found by running the band again with the resistors (or capacitors) at
 says what dominates ("U1's reference alone spreads it ±1.5 %: use a regulator with a tighter reference")
 or, when the nominal value is off by more than a third of the band, to choose a closer pair (`calc
 divider`). The fix hints are the `set_param tolerance` ops.
+
+As built (step 4): the bands are worked out in `specFacts` (`bands`, by `rail:`/`rc:<net id>` and
+`led:<part id>`) with the finer grades already run (`gradeFixes` in `tolerance.ts`), so `evaluateSpec`
+reads facts only and `specInputs` remembers them. A `net.voltage` whose declared voltage is outside fails on
+that, as before; with no declared voltage the band can still fail it. When no finer grade holds, the message
+names the nominal value as off the middle (more than a sixth of the range from its centre, or outside it:
+"choose closer values (calc divider)") or else the widest input that is not a resistor or capacitor
+("U1.VSNS alone spreads it ±3.5 %"). The SPEC.VIOLATED finding names the net, then the circuit's parts.
+`basis` is refused on a measure without a band. The 12 V buck brief's script sets R1 and R2 to **0.5 %**,
+not 1 % (§4, question 2): with the TPS54331's card reference (0.772–0.828 V, over temperature) 1 %
+resistors give 4.73–5.25 V, out of the brief's 4.75–5.25 V item, and 0.5 % give 4.77–5.20 V. Story 1's
+numbers (5 % naming 1 %) hold with the reference taken as exact, as the story's message says.
 
 **A rail that disagrees with its parts.** One new warning, `SEM.SETPOINT`, independent of any spec item: a
 net whose declared voltage is outside the worst-case band its divider or fixed regulator gives ("+5V is

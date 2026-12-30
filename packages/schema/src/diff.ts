@@ -384,7 +384,7 @@ function verifierText(d: Design, v: SpecVerifier): string {
     case 'part':
       return `part ${v.category ?? 'any'}${v.pins ? ` pins ${v.pins.join('/')}` : ''}${v.text ? ` "${v.text.join('" or "')}"` : ''} ${range(v.min, v.max)}${board(v.board)}`.replace(/\s+/g, ' ').trim();
     case 'measure':
-      return `${v.of}${v.net ? ` of ${d.nets[v.net]?.name ?? v.net}` : ''}${board(v.board)} ${range(v.min, v.max)}`.trim();
+      return `${v.of}${v.net ? ` of ${d.nets[v.net]?.name ?? v.net}` : ''}${v.part ? ` of ${refOf(d, v.part)}` : ''}${board(v.board)} ${range(v.min, v.max)}${v.basis === 'rss' ? ' (RSS)' : ''}`.trim();
     case 'check':
       return `no open ${v.code}${v.entities?.length ? ` on ${v.entities.map((e) => (e.startsWith('net:') ? `net:${d.nets[e.slice(4)]?.name ?? e.slice(4)}` : (refOf(d, e.split('.')[0]) ?? e) + (e.includes('.') ? e.slice(e.indexOf('.')) : ''))).join(', ')}` : ''}`;
     case 'manual':

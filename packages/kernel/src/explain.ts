@@ -184,6 +184,7 @@ export function explainPart(d: Design, c: Component, commits: Commit[], spec: { 
       const v = stored.verify[i]!;
       if (v.kind === 'check') return (v.entities ?? []).some((e) => entityTarget(e).comp === c.id);
       if (v.kind === 'part') return partsCounted(v, spec!.facts).some((p) => p.refdes === ref);
+      if (v.kind === 'measure') return v.part === c.id;
       return false;
     });
     const inText = word.test(it.text);

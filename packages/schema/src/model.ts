@@ -485,13 +485,18 @@ export interface SpecItem {
  */
 export type SpecVerifier =
   | { kind: 'part'; category?: PartCategory; pins?: string[]; text?: string[]; min?: number; max?: number; board?: string }
-  | { kind: 'measure'; of: SpecMeasure; net?: string; board?: string; min?: number; max?: number }
+  | { kind: 'measure'; of: SpecMeasure; net?: string; board?: string; part?: string; min?: number; max?: number; basis?: SpecBasis }
   | { kind: 'check'; code: string; entities?: string[] }
   | { kind: 'manual'; done?: true; note?: string };
 
 /** What a measure verifier reads (docs/design/spec.md §2). */
-export const SPEC_MEASURES = ['board.width_mm', 'board.height_mm', 'board.layers', 'board.open_connections', 'parts.fitted', 'net.voltage', 'net.max_current'] as const;
+export const SPEC_MEASURES = ['board.width_mm', 'board.height_mm', 'board.layers', 'board.open_connections', 'parts.fitted', 'net.voltage', 'net.max_current', 'led.current', 'net.rc_time'] as const;
 export type SpecMeasure = (typeof SPEC_MEASURES)[number];
+/** The measures that read a tolerance band (docs/design/tolerances.md §3, "The spec and the finding"). */
+export const BAND_MEASURES: readonly SpecMeasure[] = ['net.voltage', 'led.current', 'net.rc_time'];
+/** Which end of a band gates a measure: the worst case (default) or RSS. */
+export const SPEC_BASES = ['worst_case', 'rss'] as const;
+export type SpecBasis = (typeof SPEC_BASES)[number];
 
 export function emptyDesign(name = 'untitled'): Design {
   return {
