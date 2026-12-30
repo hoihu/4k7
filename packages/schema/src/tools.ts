@@ -39,6 +39,7 @@ const QUERY_HINTS: Partial<Record<QueryOp['op'], string>> = {
   get_power_tree: 'what feeds what: sources, regulators, loads, current budget, LDO heat',
   get_review_scopes: 'the blocks, loose parts and mates a reviewer reviews, with fingerprints',
   get_pinmap: 'which MCU pin does what, traced through mates: for firmware',
+  get_tolerances: 'the band of every divider, regulator, LED current and RC, and where each tolerance came from',
   try_placements: 'compare board arrangements',
   get_part: 'one part card: the part id in id, as search_parts returns it',
   list_blocks: 'the blocks of another project, to reuse one',

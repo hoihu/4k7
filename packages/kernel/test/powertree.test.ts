@@ -119,6 +119,8 @@ describe('get_power_tree', () => {
         {
           net: '+3V3',
           voltage: 3.3,
+          // its feedback divider's band, worst case (docs/design/tolerances.md)
+          band: { typ: 3.278, min: 3.093, max: 3.471 },
           source: { kind: 'regulator', ref: 'U1', regulator: 'switching', from: '+12V' },
           through: [{ ref: 'L1', category: 'inductor', from: 'SW' }],
           current: { max_a: 2, basis: 'max_current', budget: 'unknown' },

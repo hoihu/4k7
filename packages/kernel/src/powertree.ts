@@ -14,6 +14,7 @@ import { matePairs } from './mates.ts';
 import { powerWalk, seriesEdges, switchNodes, type SeriesEdge } from './power.ts';
 import { loadsDraw, statedLoads } from './current.ts';
 import { r3 } from './geom.ts';
+import { recognise } from './tolerance.ts';
 
 type Unknown = 'unknown';
 interface Source {
@@ -37,6 +38,8 @@ export function powerTreeAnswer(d: Design): unknown {
   const rail = (id: string | undefined) => !!id && !!d.nets[id] && !isGroundNet(d.nets[id]!) && isPowerNet(d.nets[id]!);
   const name = (id: string) => d.nets[id]?.name ?? id;
   const linear = new Map(linearRegulators(d).map((r) => [r.component.id, r]));
+  // the band of a rail a recognised divider or fixed regulator makes (docs/design/tolerances.md)
+  const bands = recognise(d).rails;
 
   // where current comes in on a net: a pwr_out pin, a connector on an external net, a battery's pins
   const direct = new Map<string, Source[]>();
@@ -185,9 +188,11 @@ export function powerTreeAnswer(d: Design): unknown {
     const on = multi ? [...new Set((members!.get(n.id) ?? []).map((m) => boardOf(d, m.comp)))].sort((x, y) => (order.get(x) ?? 0) - (order.get(y) ?? 0)).map((id) => boardNameOf(d, id)) : [];
     const crosses = multi ? crossing(n) : [];
     const ldo = !through.length && source.regulator === 'linear' ? [...linear.values()].find((r) => r.outNet.id === n.id && r.component.refdes === source.ref) : undefined;
+    const b = bands.get(n.id)?.band;
     return {
       net: n.name,
       voltage: n.attrs.voltage ?? 'unknown',
+      ...(b ? { band: { typ: Number(b.typ.toPrecision(4)), min: Number(b.worst[0].toPrecision(4)), max: Number(b.worst[1].toPrecision(4)) } } : {}),
       source,
       ...(through.length ? { through } : {}),
       ...(switched.has(n.id) ? { also_through: switched.get(n.id) } : {}),
