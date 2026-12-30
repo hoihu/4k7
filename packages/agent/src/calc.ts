@@ -3,7 +3,7 @@
  * The model decides *what* to compute; arithmetic and standard-value snapping happen here.
  */
 import { COPPER_ORDER, E_SERIES, eSeriesValues, formatQuantity, nearestInSeries, parseQuantity, trackCurrentFor, trackRiseFor, trackWidthFor, viaCurrentFor, type CalcCall, type DesignSummary, type ESeries, type ValueSeries } from '@4k7/schema';
-import { analyseLine, gapForLine, widthForLine, type LineSection } from '@4k7/kernel';
+import { analyseLine, band, dividerBand, gapForLine, ledBand, parseTolerance, pctBand, rcBand, widthForLine, type Band, type BandInput, type LineSection } from '@4k7/kernel';
 
 export function seriesValues(name: string): number[] {
   const s = eSeriesValues(name);
@@ -33,6 +33,32 @@ function num(args: CalcCall['args'], key: string, unit?: string, fallback?: numb
   if (!q || (unit && q.unit !== '' && q.unit !== unit)) throw new CalcError(`argument "${key}" = "${raw}" is not a number${unit ? ` in ${unit}` : ''}`);
   return q.value;
 }
+
+/** A tolerance argument in percent: a number, or text such as "1%" or "±0.5 %". */
+function tolArg(args: CalcCall['args'], key: string): number | undefined {
+  const raw = args[key];
+  if (raw === undefined) return undefined;
+  const v = typeof raw === 'number' ? raw : (parseTolerance(raw) ?? (/^\s*\d*\.?\d+\s*$/.test(raw) ? Number(raw) : NaN));
+  if (!(v >= 0 && v < 100)) throw new CalcError(`argument "${key}" = "${raw}" is not a tolerance in % (e.g. 1 or "1%")`);
+  return v;
+}
+
+/** An input's band from `key`_min / `key`_max round its typical value (absent: exact on that side). */
+function rangeArg(args: CalcCall['args'], key: string, typ: number, unit: string): BandInput {
+  const lo = args[`${key}_min`] !== undefined ? num(args, `${key}_min`, unit) : typ;
+  const hi = args[`${key}_max`] !== undefined ? num(args, `${key}_max`, unit) : typ;
+  if (!(lo <= typ && typ <= hi)) throw new CalcError(`${key}_min ≤ ${key} ≤ ${key}_max does not hold`);
+  return { typ, lo, hi };
+}
+
+const hasAny = (args: CalcCall['args'], keys: string[]) => keys.some((k) => args[k] !== undefined);
+
+/** `name`_min, _max, _rss_min, _rss_max of a band, each through `fmt`. See docs/design/tolerances.md. */
+function bandOut(name: string, b: Band, fmt: (v: number) => string | number): Record<string, string | number> {
+  return { [`${name}_min`]: fmt(b.worst[0]), [`${name}_max`]: fmt(b.worst[1]), [`${name}_rss_min`]: fmt(b.rss[0]), [`${name}_rss_max`]: fmt(b.rss[1]) };
+}
+
+const TOL_NOTE = 'min/max: worst case with every part at either end of its band; rss: root-sum-square of the parts\' spreads.';
 
 /** The board's stack-up as the design summary gives it (calc impedance works on it by default). */
 export type CalcStackup = NonNullable<DesignSummary['stackup']>;
@@ -87,7 +113,7 @@ export function runCalc(call: CalcCall, design: ValueSeries = {}, stackup?: Calc
         }
       }
       const actual = vref * (1 + best.rt / best.rb);
-      return {
+      const out: Record<string, string | number> = {
         r_top: formatQuantity(best.rt),
         r_bottom: formatQuantity(best.rb),
         vout_actual: Number(actual.toFixed(4)),
@@ -95,6 +121,10 @@ export function runCalc(call: CalcCall, design: ValueSeries = {}, stackup?: Calc
         series,
         note: 'Vout = Vref × (1 + Rtop/Rbottom); Rtop between Vout and FB, Rbottom between FB and GND.',
       };
+      if (!hasAny(a, ['tol', 'vref_min', 'vref_max'])) return out;
+      const tol = tolArg(a, 'tol');
+      const b = dividerBand(rangeArg(a, 'vref', vref, 'V'), pctBand(best.rt, tol), pctBand(best.rb, tol));
+      return { ...out, ...bandOut('vout', b, (v) => Number(v.toFixed(4))), note: `${out.note} ${TOL_NOTE}` };
     }
     case 'buck': {
       const vin = num(a, 'vin', 'V');
@@ -124,27 +154,40 @@ export function runCalc(call: CalcCall, design: ValueSeries = {}, stackup?: Calc
       if (!(vs > vf)) throw new CalcError('vsupply must exceed vf');
       const r = nearestE((vs - vf) / i, pick('resistor', 'E24'), 'up');
       const iActual = (vs - vf) / r;
-      return {
+      const out = {
         r: formatQuantity(r, 'Ω'),
         i_actual: formatQuantity(iActual, 'A'),
         power: formatQuantity(iActual * iActual * r, 'W'),
       };
+      if (!hasAny(a, ['tol', 'vf_min', 'vf_max', 'vsupply_min', 'vsupply_max'])) return out;
+      const vfBand = rangeArg(a, 'vf', vf, 'V');
+      const vsBand = rangeArg(a, 'vsupply', vs, 'V');
+      if (!(vsBand.lo > vfBand.hi)) throw new CalcError('vsupply_min must exceed vf_max');
+      const b = ledBand(vsBand, vfBand, pctBand(r, tolArg(a, 'tol')));
+      return { ...out, ...bandOut('i', b, (v) => formatQuantity(v, 'A')), note: TOL_NOTE };
     }
     case 'rc': {
       const has = (k: string) => a[k] !== undefined;
+      let out: Record<string, string | number>;
+      let rc: [number, number];
       if (has('r') && has('c')) {
-        const f = 1 / (2 * Math.PI * num(a, 'r', 'Ω') * num(a, 'c', 'F'));
-        return { f: formatQuantity(f, 'Hz') };
-      }
-      if (has('r') && has('f')) {
+        rc = [num(a, 'r', 'Ω'), num(a, 'c', 'F')];
+        out = { f: formatQuantity(1 / (2 * Math.PI * rc[0] * rc[1]), 'Hz') };
+      } else if (has('r') && has('f')) {
         const c = 1 / (2 * Math.PI * num(a, 'r', 'Ω') * num(a, 'f', 'Hz'));
-        return { c: formatQuantity(nearestE(c, pick('capacitor', 'E12')), 'F'), c_exact: formatQuantity(c, 'F') };
-      }
-      if (has('c') && has('f')) {
+        rc = [num(a, 'r', 'Ω'), nearestE(c, pick('capacitor', 'E12'))];
+        out = { c: formatQuantity(rc[1], 'F'), c_exact: formatQuantity(c, 'F') };
+      } else if (has('c') && has('f')) {
         const r = 1 / (2 * Math.PI * num(a, 'c', 'F') * num(a, 'f', 'Hz'));
-        return { r: formatQuantity(nearestE(r, pick('resistor', 'E96')), 'Ω'), r_exact: formatQuantity(r, 'Ω') };
-      }
-      throw new CalcError('rc needs two of r, c, f');
+        rc = [nearestE(r, pick('resistor', 'E96')), num(a, 'c', 'F')];
+        out = { r: formatQuantity(rc[0], 'Ω'), r_exact: formatQuantity(r, 'Ω') };
+      } else throw new CalcError('rc needs two of r, c, f');
+      if (!hasAny(a, ['tol', 'tol_c'])) return out;
+      // with the chosen standard value, not the exact one
+      const inputs = [pctBand(rc[0], tolArg(a, 'tol')), pctBand(rc[1], tolArg(a, 'tol_c'))] as const;
+      const tau = rcBand(...inputs);
+      const f = band((r, c) => 1 / (2 * Math.PI * r * c), [...inputs]);
+      return { ...out, tau: formatQuantity(tau.typ, 's'), ...bandOut('tau', tau, (v) => formatQuantity(v, 's')), ...bandOut('f', f, (v) => formatQuantity(v, 'Hz')), note: `τ = R × C, f = 1/(2πRC). ${TOL_NOTE}` };
     }
     case 'nearest_e': {
       const v = num(a, 'value');

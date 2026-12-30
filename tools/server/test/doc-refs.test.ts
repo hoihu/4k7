@@ -9,6 +9,7 @@ const repo = join(import.meta.dirname, '../../..');
 // Files a doc names before they are built, each with the roadmap id or doc section that plans it.
 const PLANNED: Record<string, string> = {
   'docs/boards.md': 'docs/ROADMAP.md Q5, the board log',
+  'docs/design/tolerances.md': 'docs/ROADMAP.md P1, in PR #542 (remove this line when it is merged)',
 };
 
 const PREFIXES = ['packages/', 'tools/', 'apps/', 'scripts/', 'docs/', 'site/', '.github/'];
