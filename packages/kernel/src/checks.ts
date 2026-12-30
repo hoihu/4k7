@@ -193,7 +193,7 @@ function powerChecks(ctx: Ctx) {
 
 /* ----------------------------- datasheet rules ----------------------------- */
 
-function twoPinNets(d: Design, c: Component, card: PartCard): [string | undefined, string | undefined] {
+export function twoPinNets(d: Design, c: Component, card: PartCard): [string | undefined, string | undefined] {
   return [c.pins[card.pins[0]!.number], c.pins[card.pins[1]!.number]];
 }
 
@@ -206,7 +206,7 @@ function capsBetween(d: Design, a: string, b: string): Component[] {
   });
 }
 
-function capToGround(d: Design, net: string): { caps: Component[]; total: number } {
+export function capToGround(d: Design, net: string): { caps: Component[]; total: number } {
   const grounds = Object.values(d.nets).filter(isGroundNet).map((n) => n.id);
   const caps = grounds.flatMap((g) => capsBetween(d, net, g));
   const total = caps.reduce((s, c) => s + (parseAs(c.params.capacitance, 'F') ?? 0), 0);
@@ -532,7 +532,7 @@ export interface LinearRegulator {
 }
 
 /** The ICs that are regulators: a power input, a power output and a ground pin, one rail each (as flow.ts tells one). */
-function regulatorNets(d: Design, c: Component, card: PartCard): { ins: string[]; outs: string[]; grounded: boolean } {
+export function regulatorNets(d: Design, c: Component, card: PartCard): { ins: string[]; outs: string[]; grounded: boolean } {
   const pinNets = (type: PartPin['type']) => [...new Set(card.pins.filter((p) => p.type === type).map((p) => c.pins[p.number]).filter((n): n is string => !!n && !isGroundNet(d.nets[n]!)))];
   const grounded = card.pins.some((p) => c.pins[p.number] && isGroundNet(d.nets[c.pins[p.number]!]!));
   return { ins: pinNets('pwr_in'), outs: pinNets('pwr_out'), grounded };

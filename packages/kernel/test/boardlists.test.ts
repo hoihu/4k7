@@ -40,6 +40,9 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 /** The query ops Kernel.query reads on one board (its `onBoard` test). */
 const BOARD_QUERIES = ['get_block', 'get_board', 'get_changes', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'get_region_svg', 'suggest_moves', 'try_placements'];
 
+/** Query ops that answer for the whole design and only filter it by a board: their own `board` field, not boardRef. */
+const DESIGN_WIDE_QUERIES_NAMING_A_BOARD = ['get_tolerances'];
+
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather
  * than inferring one. The others infer their board as edits do (boardFor): from the parts they
@@ -106,7 +109,7 @@ describe('the per-board op lists agree', () => {
 
   it('the board queries are exactly the query ops whose board field is boardRef', () => {
     expect(withBoardRef(QueryOp)).toEqual(BOARD_QUERIES);
-    expect(withOtherBoard(QueryOp)).toEqual([]);
+    expect(withOtherBoard(QueryOp)).toEqual(DESIGN_WIDE_QUERIES_NAMING_A_BOARD);
   });
 
   it('Kernel.query\'s onBoard test names exactly the board queries', () => {

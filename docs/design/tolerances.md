@@ -1,8 +1,9 @@
 # Tolerances
 
 > Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30. Built: step 1 (`band` and the
-> circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances) and step 2 (`tolerance` on
-> capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in). It depends on A1
+> circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances), step 2 (`tolerance` on
+> capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in) and step 3 (`recognise` in
+> `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -150,6 +151,14 @@ Two resistors in series for Rt or Rb, a divider with a third resistor (a trim, a
 string of several LEDs are not recognised in P1 (question 6). A feed-forward capacitor across Rt is allowed:
 it does not change the DC point.
 
+As built (step 3, `recognise` in `tolerance.ts`): an RC node is a signal net only (not a power net, no
+`pwr_out` pin on it), so a rail with a pull-up and its decoupling is not one; a compensation network
+(COMP with R3 and C6) is, by the rule above. A divider with no reference is listed as not analysed only
+where its IC is a regulator (a non-ground `pwr_out` pin) and its top is a power net, so an ADC's sense
+divider is not named. A resistor whose value is in no E series is taken at 5 % (`default`). Past three
+capacitors on an RC node their sum is one input, so a band stays at 16 corners. A supply rail's band
+carries `exact` on to the LED it feeds when an input of that band was taken as exact.
+
 `regulates` is a new optional field on `PartPin`:
 
 ```ts
@@ -257,7 +266,11 @@ step and can be dropped (question 4).
   `rss`, unit), its inputs (ref, value, tolerance, from), the spec items that read it and whether they hold,
   and a list of what was not analysed and why (a feedback pin with no `regulates` and no recorded calc; a
   divider of three resistors). The same function the verifier uses, so the answer is what the check says.
-- **`get_power_tree`**: each rail with a recognised source gains `band: { typ, min, max }`.
+  As built in step 3 it has no spec items yet (they come with the verifiers, step 4); each circuit is
+  `{ kind, at, parts, boards?, voltage|current|tau: { typ, worst, rss, unit }, inputs: [{ name, ref, value,
+  min, max, unit, from, why }], exact?, notes? }`, beside `not_analysed: [{ kind, at, parts, boards?, why }]`.
+- **`get_power_tree`**: each rail with a recognised source gains `band: { typ, min, max }`. As built: the rail
+  the divider or fixed regulator makes directly (its output net), the worst case; not the rails behind it.
 - **Guide** (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`): when you design a divider, read the reference's
   min/max from the datasheet and `set_regulation`; write a rail's spec item with the user's band; set
   `tolerance` on the resistors of a divider and an LED; on a tolerance `SPEC.VIOLATED`, set the grade the

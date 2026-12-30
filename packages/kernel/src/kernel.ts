@@ -100,6 +100,7 @@ import { impedanceText, resolveRule } from './lines.ts';
 import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
 import { ruleText } from './userrules.ts';
+import { tolerancesAnswer } from './tolerance.ts';
 import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, exportNets, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
@@ -1115,6 +1116,8 @@ export class Kernel {
         return powerTreeAnswer(d);
       case 'get_review_scopes':
         return reviewScopesAnswer(d);
+      case 'get_tolerances':
+        return tolerancesAnswer(d, q.board);
       case 'get_pinmap':
         return pinMapAnswer(d, q.ref, q.format);
       case 'get_fab_profiles': {
