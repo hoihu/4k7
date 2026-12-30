@@ -1621,7 +1621,7 @@ class AppState {
   }
   private helperQueue: Promise<unknown> = Promise.resolve();
 
-  /** What the kernel needs beyond the design to answer query `q`: the guides for get_guide, the projects list_blocks and get_board { project } read. */
+  /** What the kernel needs beyond the design to answer query `q`: the guides for get_guide, the projects list_blocks, get_board { project } and get_diff { against: { project } } read. */
   private async queryContext(q: unknown): Promise<QueryContext | undefined> {
     if ((q as { op?: string })?.op === 'get_guide') return { guides: GUIDES };
     const sources = await this.readSources(q);
@@ -1637,7 +1637,8 @@ class AppState {
   private async readSources(input: unknown): Promise<ImportSources | undefined> {
     const i = input as { op?: string; project?: unknown; ops?: { op?: string; project?: unknown; footprint?: unknown }[] };
     const ops = Array.isArray(i?.ops) ? i.ops : [];
-    const named = i?.op === 'list_blocks' || (i?.op === 'get_board' && i.project !== undefined) ? [i.project] : ops.filter((o) => o?.op === 'import_block' || o?.op === 'import_board').map((o) => o.project);
+    const diffOf = i?.op === 'get_diff' ? (i as { against?: { project?: unknown } }).against?.project : undefined;
+    const named = i?.op === 'list_blocks' || (i?.op === 'get_board' && i.project !== undefined) ? [i.project] : diffOf !== undefined ? [diffOf] : ops.filter((o) => o?.op === 'import_block' || o?.op === 'import_board').map((o) => o.project);
     const ids = [...new Set(named.map((x) => String(x ?? '')))];
     const libIds = [...new Set(ops.filter((o) => o?.op === 'use_kicad_footprint' && typeof o.footprint === 'string').map((o) => o.footprint as string))];
     if ((!ids.length && !libIds.length) || disk.status !== 'ok') return undefined;

@@ -6,8 +6,8 @@ import { z } from 'zod';
 import { QueryOp } from './ops.ts';
 import { CalcCall, TOOL_NAMES, agentTools, schemaOf, type AgentEngine, type ToolDefinition } from './tools.ts';
 
-/** The query ops a reviewer may not use: they compute a lot or read other projects. */
-export const REVIEW_QUERY_EXCLUDED = ['try_placements', 'suggest_moves', 'list_blocks'] as const satisfies readonly QueryOp['op'][];
+/** The query ops a reviewer may not use: they compute a lot, read other projects or depend on the session (get_diff). */
+export const REVIEW_QUERY_EXCLUDED = ['try_placements', 'suggest_moves', 'list_blocks', 'get_diff'] as const satisfies readonly QueryOp['op'][];
 
 export const Evidence = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('datasheet'), part: z.string().min(1).describe('A component of the design ("U1")'), page: z.number().int().positive() }).describe('A page of a fitted part\'s datasheet, read with read_datasheet'),
