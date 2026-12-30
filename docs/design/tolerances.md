@@ -1,6 +1,7 @@
 # Tolerances
 
-> Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30; nothing built. It depends on A1
+> Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30. Built: step 1 (`band` and the
+> circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -172,6 +173,8 @@ datasheets when the step is built (not from memory). The datasheet import extrac
 - **RSS**: typ × (1 ± √Σ(Sᵢ·tᵢ)²), with Sᵢ the sensitivity ∂ln f/∂ln xᵢ at typ (numerically, from the same
   f) and tᵢ the input's relative half-width. For the divider S = 1 for Vref and ±Rt/(Rt+Rb) for each
   resistor; 5 % resistors at 5 V from 0.8 V spread the rail by −8 %/+9 % worst case, ±6 % RSS.
+  As built, the RSS band is held inside the worst-case band: where the linear estimate reaches past a
+  corner (a wide, strongly non-linear input), its end is the worst-case end.
 
 It returns `{ typ, worst: [lo, hi], rss: [lo, hi], inputs }`, each input with where its tolerance came from
 (below). Asymmetric inputs (a Vref of 0.788/0.8/0.812) are taken as given. Pure, no `Design`, unit-tested

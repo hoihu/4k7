@@ -446,23 +446,29 @@ export function partValue(p: SupplierPart, kind: 'resistor' | 'capacitor'): numb
   return q && (q.unit === '' || q.unit === (kind === 'resistor' ? 'Ω' : 'F')) ? q.value : null;
 }
 
-/**
- * A passive replacement is no worse than the part it replaces (or, when that is gone, than the
- * component asks): a resistor's tolerance and power, a capacitor's dielectric and voltage rating.
- * Where the old part states a grade the new one does not, it does not qualify.
- */
+/** The first "n %" in a text, as a number; undefined when there is none. */
+function firstPercent(s?: string): number | undefined {
+  const m = s ? /(\d*\.?\d+)\s*%/.exec(s) : null;
+  return m ? Number(m[1]) : undefined;
+}
+
 /**
  * A tolerance in percent from text such as "1%", "±0.5 %" or "5 %"; undefined for anything else
  * (no percent sign, other words, a negative or zero grade). See docs/design/tolerances.md.
  */
 export function parseTolerance(s?: string): number | undefined {
-  const m = s ? /^\s*(?:±|\+\/-)?\s*(\d*\.?\d+)\s*%\s*$/.exec(s) : null;
-  const v = m ? Number(m[1]) : NaN;
-  return v > 0 ? v : undefined;
+  const v = s && /^\s*(?:±|\+\/-)?\s*\d*\.?\d+\s*%\s*$/.test(s) ? firstPercent(s) : undefined;
+  return v !== undefined && v > 0 ? v : undefined;
 }
 
+/**
+ * A passive replacement is no worse than the part it replaces (or, when that is gone, than the
+ * component asks): a resistor's tolerance and power, a capacitor's dielectric and voltage rating.
+ * Where the old part states a grade the new one does not, it does not qualify.
+ */
 function noWorse(p: SupplierPart, was: SupplierPart | null | undefined, c: SourcedComponent): boolean {
-  const pct = parseTolerance;
+  // Supplier text carries other words ("±1% (thin film)", "Tolerance: ±1%"): take its first percentage.
+  const pct = firstPercent;
   const num = (s?: string) => (s ? parseQuantity(s)?.value : undefined);
   const below = (have: number | undefined, want: number | undefined) => want !== undefined && (have === undefined || have < want * 0.999);
   if (c.category === 'resistor') {
