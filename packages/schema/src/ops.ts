@@ -1414,6 +1414,17 @@ export const QueryOp = z.discriminatedUnion('op', [
     since: z.enum(['last', 'opened', 'committed']).optional().describe('get_changes: compared with what. last (default): this board at your previous get_changes (the first time: as the design was opened); opened: as the design was opened; committed: the last accepted design, so only the pending change'),
   }).describe('What changed on the board since you last looked, as numbers instead of comparing pictures: parts moved, turned, flipped, added or removed (ref, from and to, moved_mm), tracks and vias added, removed or changed (id, net, layer, length_mm), planes set or taken away, and board findings introduced and resolved by code. Empty lists left out: an answer with nothing but the board means nothing changed. At most 30 per list. Each call is the next one\'s "last" (per board); without board on a design of several boards, every board\'s'),
   z.object({
+    op: z.literal('get_diff'),
+    against: z
+      .union([
+        z.enum(['opened', 'committed']),
+        z.object({ history: z.number().int().positive().describe('A history step by its id'), step: z.boolean().optional().describe('true: only what that step did (the design after it, not now)') }).strict(),
+        z.object({ project: z.string().min(1).describe('Another project in the projects folder, by its id (as for list_blocks), e.g. a saved copy "board-revA"') }).strict(),
+      ])
+      .describe('get_diff: compared with what. opened: the design as it was opened; committed: the last accepted design, so only the pending change; {history: id}: the design before that history step; {project: id}: a stored project'),
+    json: z.boolean().optional().describe('get_diff, true: the DesignDiff itself (per section boards, mates, parts, nets, constraints, spec, copper: entries with change, name, board and fields from → to) instead of the text'),
+  }).describe('What differs between the design now and an earlier version, in words, one line per part, net, constraint, spec item, mate or board ("~ R1: resistance 10k → 4k7", "+ C9 [display]: …"), with the board copper as counts; the same text as 4k7pcb diff. Parts match by refdes, nets by name. For the geometry of a board change (poses, tracks by id), get_changes'),
+  z.object({
     op: z.literal('get_board'),
     board: boardRef,
     project: z.string().min(1).optional().describe('Another project in the projects folder, by its id (as for list_blocks): its board as stored, read-only; board then names one of its boards (default its first). Copper only where its stored copper is current'),

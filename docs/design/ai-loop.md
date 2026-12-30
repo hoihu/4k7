@@ -59,6 +59,12 @@ what it assumed, and read `get_spec` before `propose`. `propose` (in the app and
 through `specRefusal`) refuses while an item is violated and not waived, unless the agent names it and why in
 `spec_open` (spec.md §5); the app keeps that text with the proposal in the conversation.
 
+What the agent changed, in words ([diff-overlay](diff-overlay.md) §3): `design_query get_diff against: opened`
+gives the text `4k7pcb diff` writes, from the design as opened to the working copy (*committed*: only the
+pending change; a history step; a project in the projects folder, which the app reads for the query as for
+`list_blocks`). The guide's line has the agent read it before `propose`, to check the change against the request
+and to summarize it for the user. It is a kernel query, so the in-app agent and MCP get it alike.
+
 ## 2. Guardrails that make errors unlikely
 
 | Guardrail | Effect |

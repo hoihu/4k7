@@ -41,6 +41,7 @@ const QUERY_HINTS: Partial<Record<QueryOp['op'], string>> = {
   try_placements: 'compare board arrangements',
   get_part: 'one part card: the part id in id, as search_parts returns it',
   list_blocks: 'the blocks of another project, to reuse one',
+  get_diff: 'what changed since the design was opened, a history step or a saved project, in words',
 };
 /** The design_query description: every query op of the schema, in its order, so none can go missing. */
 const QUERY_DESCRIPTION =
