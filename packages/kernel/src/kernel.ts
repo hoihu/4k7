@@ -104,7 +104,7 @@ import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, exportN
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
 import { assemblyOf } from './assembly.ts';
 import { blocksOfProject, boardOfProject, designFromText } from './reuse.ts';
-import { diffDesigns, diffRows, FIRST_BOARD, type DesignDiff, type DiffRow } from '@4k7/schema';
+import { diffDesigns, diffRows, FIRST_BOARD, formatDesignDiff, type DesignDiff, type DiffRow } from '@4k7/schema';
 import { diffOverlay, rowHunks, type DiffOverlay, type Side } from './diffoverlay.ts';
 import { opBoard } from './apply.ts';
 
@@ -840,6 +840,35 @@ export class Kernel {
     return [this.compared!.design, this.draft];
   }
 
+  /**
+   * get_diff: the word diff of the working copy against an earlier version, through comparePair as
+   * Kernel.compare takes it (no overlay); formatDesignDiff's text, or the DesignDiff with `json`.
+   * A project is read from `sources` like a file. See docs/design/diff-overlay.md §3 ("Agent").
+   */
+  private diffAnswer(against: Extract<QueryOp, { op: 'get_diff' }>['against'], json: boolean, sources?: ImportSources): unknown {
+    let pair: ReturnType<Kernel['comparePair']>;
+    if (against === 'opened' || against === 'committed') pair = this.comparePair(against === 'committed' ? 'pending' : 'opened');
+    else if ('history' in against) {
+      if (!this.undoStack.some((u) => u.entry.id === against.history)) {
+        const steps = this.undoStack.map(({ entry: h }) => `${h.id}: ${h.summary}`);
+        return queryError(`No history step ${against.history}: ${steps.length ? 'the steps of this session, oldest first, are listed in candidates' : 'nothing has been accepted since the design was opened'}.`, 'INVALID_OP', steps);
+      }
+      pair = this.comparePair(against);
+    } else {
+      if (!sources) return { error: 'No projects folder: the app is not connected to the 4k7 server.' };
+      const text = sources.files[against.project];
+      if (!sources.projects.includes(against.project) || text === undefined) {
+        const projects = [...sources.projects].sort(natCmp);
+        return queryError(`No project "${against.project}" in the projects folder.`, 'PROJECT_UNKNOWN', closest(against.project, projects), { projects });
+      }
+      pair = this.comparePair({ file: text });
+      if ('error' in pair) return { error: pair.error.replace('The file', against.project) };
+    }
+    if ('error' in pair) return pair;
+    const diff = diffDesigns(...pair);
+    return json ? diff : diff.empty ? 'No differences: the design is the same as then.' : formatDesignDiff(diff);
+  }
+
   /** One side of a comparison: its sheets as drawn (the analysis's where it has run) and a Look of each board. */
   private side(d: Design): Side {
     return { design: d, sheets: (this.cache.get(d)?.view ?? viewOf(d)).sheets, boards: new Map(boardList(d).map(({ id }) => [id, this.lookAt(d, id)])) };
@@ -863,6 +892,7 @@ export class Kernel {
       if (!ctx.sources) return { error: 'No projects folder: the app is not connected to the 4k7 server.' };
       return boardOfProject(q.project, ctx.sources.files[q.project], ctx.sources.projects, q.board, q.drc);
     }
+    if (q.op === 'get_diff') return this.diffAnswer(q.against, !!q.json, ctx.sources);
     // a board query reads one board: the design as if it were the only one
     let bid = FIRST_BOARD;
     const onBoard = q.op === 'get_board' || q.op === 'get_block' || q.op === 'get_copper' || q.op === 'get_neighbourhood' || q.op === 'get_region_ascii' || q.op === 'get_region_svg' || q.op === 'get_net_quality' || q.op === 'get_changes' || q.op === 'get_current_map' || q.op === 'try_placements' || q.op === 'suggest_moves' || q.op === 'get_fab_profiles';

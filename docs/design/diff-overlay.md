@@ -1,6 +1,6 @@
 # Diff overlay
 
-> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a to 2d built (the overlay items, `Kernel.compare`, the board's Changes layer and the schematic's marks for a pending changeset). Step 1
+> Package X7 (step 2) of the [roadmap](../ROADMAP.md). Status: design, 2026-12-28; steps 2a to 2d and 2f built (the overlay items, `Kernel.compare`, the board's Changes layer, the schematic's marks for a pending changeset, and the agent's `get_diff`). Step 1
 > is built: `diffDesigns` and `formatDesignDiff` (`packages/schema/src/diff.ts`) and `4k7pcb diff a b [--json]`
 > (`tools/server/src/diff.ts`, `cli.ts`). This doc covers what is left of X7: the same comparison in the app,
 > drawn over the schematic and the board, with a list of the changes linked to the canvas, and the same words
@@ -265,11 +265,20 @@ of `a`:
 
 ### Agent
 
-`design_query get_diff { against: 'opened' | 'committed' | { history: n } | { project: id }, json?: boolean }`
+`design_query get_diff { against: 'opened' | 'committed' | { history: n, step? } | { project: id }, json?: boolean }`
 returns `formatDesignDiff`'s text (or the `DesignDiff`), with the board copper as `get_changes` reports it
 where the agent wants geometry. It is a kernel query, so MCP and the in-app agent get it alike (the tab runs
-`design_query`). The guide gets one line: before `propose`, `get_diff against: committed` checks that the
+`design_query`). The guide gets one line: before `propose`, `get_diff` checks that the
 change is what was asked. No picture: `get_board_image` gets no diff overlay in X7 (open question 6).
+
+As built (2f): the kernel's `diffAnswer` takes the pair of designs from `comparePair`, as `compare` does
+(`committed` is `compare`'s `'pending'`, `{ project }` is read from the query's `sources` and compared like
+`{ file }`), and runs only `diffDesigns`: no overlay is laid out for words. With nothing different it answers
+"No differences: the design is the same as then." (not `formatDesignDiff`'s "No changes."). An unknown history
+step is refused with the session's steps as `id: summary`, since the agent has no list of them otherwise.
+The guide line names `opened` (what the agent changed since the design was opened) rather than `committed`.
+`get_diff` is kept from reviewers (`REVIEW_QUERY_EXCLUDED`): its answer depends on the session, so it cannot be
+evidence another run replays.
 
 ## 4. Open questions for the owner
 
