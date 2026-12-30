@@ -72,6 +72,15 @@ export const ledBand = (vs: BandInput, vf: BandInput, r: BandInput): Band => ban
 /** An RC's time constant τ = R × C. */
 export const rcBand = (r: BandInput, c: BandInput): Band => band((rr, cc) => rr * cc, [r, c]);
 
+/** An RC node's τ = R × ΣC, inputs [R, C…]; the capacitors' sum is one input past three, so a band stays at most 16 corners. */
+function rcNodeBand(inputs: BandInput[]): Band {
+  const [r, ...cs] = inputs as [BandInput, ...BandInput[]];
+  if (cs.length <= 3) return band((rr, ...cc) => rr * cc.reduce((s, x) => s + x, 0), inputs);
+  const sum = { typ: 0, lo: 0, hi: 0 };
+  for (const x of cs) (sum.typ += x.typ), (sum.lo += x.lo), (sum.hi += x.hi);
+  return { ...band((rr, cc) => rr * cc, [r, sum]), inputs };
+}
+
 /* ------------------------------- the recogniser ------------------------------- */
 
 /** Where an input's tolerance came from, in the order it is looked for (docs/design/tolerances.md, "Where a tolerance comes from"). */
@@ -92,6 +101,8 @@ export interface Circuit {
   kind: 'divider' | 'regulator' | 'led' | 'rc';
   /** The net it sets (divider, regulator, rc), or the LED's refdes. */
   at: string;
+  /** The id of the net it sets (divider, regulator, rc). */
+  net?: string;
   parts: Component[];
   quantity: 'voltage' | 'current' | 'tau';
   unit: 'V' | 'A' | 's';
@@ -188,7 +199,7 @@ export function recognise(d: Design): Recognised {
     const rt = resistorInput('Rt', s.rt);
     const rb = resistorInput('Rb', s.rb);
     if (typeof rt === 'string' || typeof rb === 'string') return void skipped.push({ kind: 'divider', at: name(s.out), parts: [...ic, s.rt, s.rb], why: [rt, rb].filter((x) => typeof x === 'string').join('; ') });
-    const c: Circuit = { kind: 'divider', at: name(s.out), parts: [...ic, s.rt, s.rb], quantity: 'voltage', unit: 'V', band: dividerBand(vref, rt, rb), inputs: [vref, rt, rb], notes: [] };
+    const c: Circuit = { kind: 'divider', at: name(s.out), net: s.out, parts: [...ic, s.rt, s.rb], quantity: 'voltage', unit: 'V', band: dividerBand(vref, rt, rb), inputs: [vref, rt, rb], notes: [] };
     circuits.push(c);
     rails.set(s.out, c);
   };
@@ -219,7 +230,7 @@ export function recognise(d: Design): Recognised {
   for (const [c, p, net] of fixed) {
     if (rails.has(net)) continue;
     const vin = pinInput(`${c.refdes}.${p.name}`, p.regulates!);
-    const r: Circuit = { kind: 'regulator', at: name(net), parts: [c], quantity: 'voltage', unit: 'V', band: band((v) => v, [vin]), inputs: [{ ...vin, name: 'Vout' }], notes: [] };
+    const r: Circuit = { kind: 'regulator', at: name(net), net, parts: [c], quantity: 'voltage', unit: 'V', band: band((v) => v, [vin]), inputs: [{ ...vin, name: 'Vout' }], notes: [] };
     circuits.push(r);
     rails.set(net, r);
   }
@@ -295,12 +306,8 @@ export function recognise(d: Design): Recognised {
     const rIn = resistorInput('R', rs[0]!);
     if (typeof rIn === 'string') continue;
     const cIns = caps.map(capacitorInput);
-    // the sum of the capacitors as one input past three, so a band stays at most 16 corners
-    const sum = { typ: 0, lo: 0, hi: 0 };
-    for (const x of cIns) (sum.typ += x.typ), (sum.lo += x.lo), (sum.hi += x.hi);
-    const b = cIns.length <= 3 ? band((rr, ...cs) => rr * cs.reduce((s, x) => s + x, 0), [rIn, ...cIns]) : band((rr, cc) => rr * cc, [rIn, sum]);
     const bias = caps.some((c) => !/c0g|np0/i.test(c.params.dielectric ?? ''));
-    circuits.push({ kind: 'rc', at: name(n), parts: [rs[0]!, ...caps], quantity: 'tau', unit: 's', band: { ...b, inputs: [rIn, ...cIns] }, inputs: [rIn, ...cIns], notes: bias ? ['a ceramic capacitor\'s loss under DC bias is not counted'] : [] });
+    circuits.push({ kind: 'rc', at: name(n), net: n, parts: [rs[0]!, ...caps], quantity: 'tau', unit: 's', band: rcNodeBand([rIn, ...cIns]), inputs: [rIn, ...cIns], notes: bias ? ['a ceramic capacitor\'s loss under DC bias is not counted'] : [] });
   }
   return { circuits, skipped, rails };
 }
@@ -334,4 +341,55 @@ export function tolerancesAnswer(d: Design, board?: string): unknown {
     not_analysed: skipped,
     note: 'Worst case over every corner of the inputs (it gates), RSS beside it. Initial tolerances at 25 °C: temperature, ageing, load and line regulation and a feedback pin\'s bias current are not counted. An input taken as exact (exact) narrows the band: give it its spread (set_param tolerance, set_regulation).',
   };
+}
+
+/* ------------------------------- the fix ------------------------------- */
+
+/** The band of a recognised circuit with other inputs (in the circuit's input order). */
+export function circuitBand(kind: Circuit['kind'], inputs: BandInput[]): Band {
+  switch (kind) {
+    case 'divider':
+      return dividerBand(inputs[0]!, inputs[1]!, inputs[2]!);
+    case 'regulator':
+      return band((v) => v, inputs);
+    case 'led':
+      return ledBand(inputs[0]!, inputs[1]!, inputs[2]!);
+    case 'rc':
+      return rcNodeBand(inputs);
+  }
+}
+
+/** An input's half-width in percent of its typical value. */
+export const halfWidth = (i: BandInput) => (i.typ ? ((i.hi - i.lo) / 2 / Math.abs(i.typ)) * 100 : 0);
+
+/** The next grades a part is bought in, coarse to fine (docs/design/tolerances.md, "The spec and the finding"). */
+const NEXT_GRADES = { resistor: [2, 1, 0.5, 0.1], capacitor: [10, 5] } as const;
+const gradedAs = (i: TolInput): keyof typeof NEXT_GRADES | undefined => (i.unit === 'Ω' ? 'resistor' : i.unit === 'F' ? 'capacitor' : undefined);
+
+export interface GradeFix {
+  /** resistor or capacitor. */
+  parts: keyof typeof NEXT_GRADES;
+  /** The grade, in percent. */
+  pct: number;
+  /** The parts set to it (those coarser than it now). */
+  refs: string[];
+  worst: [number, number];
+  rss: [number, number];
+}
+
+/**
+ * The circuit's band with its resistors (then its capacitors) at each finer grade than they are now:
+ * what a spec item's message names as the fix when the band leaves it.
+ */
+export function gradeFixes(c: Circuit): GradeFix[] {
+  const out: GradeFix[] = [];
+  for (const parts of ['resistor', 'capacitor'] as const) {
+    for (const pct of NEXT_GRADES[parts]) {
+      const refs = c.inputs.filter((i) => gradedAs(i) === parts && halfWidth(i) > pct + 1e-9).map((i) => i.ref);
+      if (!refs.length) continue;
+      const b = circuitBand(c.kind, c.inputs.map((i) => (refs.includes(i.ref) && gradedAs(i) === parts ? pctBand(i.typ, pct) : i)));
+      out.push({ parts, pct, refs, worst: b.worst, rss: b.rss });
+    }
+  }
+  return out;
 }

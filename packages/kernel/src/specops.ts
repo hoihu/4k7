@@ -5,8 +5,8 @@
  * without them may only add verifiers to it. An item the agent wrote without quote is an assumption
  * until the user confirms it.
  */
-import { CHECKS, checkFamily, isCheckCode, type Design, type EditOp, type OpResult, type SpecItem, type SpecVerifier } from '@4k7/schema';
-import { closest, findNet, natCmp, nextId, reject } from './doc.ts';
+import { BAND_MEASURES, CHECKS, checkFamily, isCheckCode, type Design, type EditOp, type OpResult, type SpecItem, type SpecVerifier } from '@4k7/schema';
+import { cardOf, closest, findNet, natCmp, nextId, reject } from './doc.ts';
 import { boardList, findBoard } from './boards.ts';
 import { stableJson } from './canonical.ts';
 
@@ -75,10 +75,21 @@ function storeVerifier(d: Design, v: VerifierArg): SpecVerifier {
       if (v.min === undefined && v.max === undefined) invalid(`A measure of ${v.of} needs a bound: min, max or both.`);
       if (v.min !== undefined && v.max !== undefined && v.min > v.max) invalid(`A measure's min (${v.min}) is above its max (${v.max}).`);
       const ofNet = v.of.startsWith('net.');
+      const ofLed = v.of === 'led.current';
       if (ofNet && v.net === undefined) invalid(`A measure of ${v.of} needs the net (net: its name).`);
-      if (ofNet && v.board !== undefined) invalid(`A measure of ${v.of} reads the net's declared attribute, which has no board: leave board out.`);
-      if (!ofNet && v.net !== undefined) invalid(`A measure of ${v.of} takes no net (only net.voltage and net.max_current do).`);
-      return { kind: 'measure', of: v.of, ...(v.net !== undefined ? { net: netId(d, v.net) } : {}), ...(v.board !== undefined ? { board: boardId(d, v.board) } : {}), ...(v.min !== undefined ? { min: v.min } : {}), ...(v.max !== undefined ? { max: v.max } : {}) };
+      if ((ofNet || ofLed) && v.board !== undefined) invalid(`A measure of ${v.of} reads a ${ofLed ? 'part' : 'net'}, which is the same on every board: leave board out.`);
+      if (!ofNet && v.net !== undefined) invalid(`A measure of ${v.of} takes no net (only net.voltage, net.max_current and net.rc_time do).`);
+      if (ofLed && v.part === undefined) invalid('A measure of led.current needs the LED (part: its refdes).');
+      if (!ofLed && v.part !== undefined) invalid(`A measure of ${v.of} takes no part (only led.current does).`);
+      if (v.basis !== undefined && !BAND_MEASURES.includes(v.of)) invalid(`A measure of ${v.of} has no band: basis is only for ${BAND_MEASURES.join(', ')}.`);
+      let part: string | undefined;
+      if (v.part !== undefined) {
+        const c = exactComponent(d, v.part);
+        if (!c) reject({ code: 'REF_UNKNOWN', message: `No component ${v.part}.`, candidates: closest(v.part, Object.values(d.components).map((x) => x.refdes)) });
+        if (cardOf(d, c.part)?.category !== 'led') invalid(`${c.refdes} is not an LED: led.current reads an LED with its resistor.`);
+        part = c.id;
+      }
+      return { kind: 'measure', of: v.of, ...(v.net !== undefined ? { net: netId(d, v.net) } : {}), ...(v.board !== undefined ? { board: boardId(d, v.board) } : {}), ...(part !== undefined ? { part } : {}), ...(v.min !== undefined ? { min: v.min } : {}), ...(v.max !== undefined ? { max: v.max } : {}), ...(v.basis === 'rss' ? { basis: 'rss' as const } : {}) };
     }
     case 'check': {
       const code = v.code.trim();

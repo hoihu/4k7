@@ -11,7 +11,13 @@ const json = <T>(f: string) => JSON.parse(readFileSync(new URL(f, tasks), 'utf8'
 function brief(file: string): Kernel {
   const task = json<{ design?: string; script?: { type: string; name?: string; input?: Transaction }[][] }>(file);
   const k = new Kernel(task.design ? json<Design>(task.design) : undefined);
-  for (const turn of task.script ?? []) for (const b of turn) if (b.type === 'tool_use' && b.name === 'design_edit') expect(k.transact(b.input!).status).not.toBe('rejected');
+  // the buck brief as it was written before it set R1 and R2 to 0.5 %, so the series rule is what is read
+  const bare = (op: Record<string, unknown>) => {
+    if (op.op !== 'add_part' || !op.params || !/^R[12]$/.test(String(op.refdes))) return op;
+    const { tolerance: _t, ...params } = op.params as Record<string, string>;
+    return { ...op, params };
+  };
+  for (const turn of task.script ?? []) for (const b of turn) if (b.type === 'tool_use' && b.name === 'design_edit') expect(k.transact({ ...b.input!, ops: b.input!.ops.map((op) => bare(op as never)) } as Transaction).status).not.toBe('rejected');
   k.accept();
   return k;
 }

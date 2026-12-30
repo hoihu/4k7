@@ -45,14 +45,15 @@ export interface SpecItem {
 
 export type SpecVerifier =
   | { kind: 'part'; category?: PartCategory; pins?: string[]; text?: string[]; min?: number; max?: number; board?: string }
-  | { kind: 'measure'; of: SpecMeasure; net?: string; board?: string; min?: number; max?: number }
+  | { kind: 'measure'; of: SpecMeasure; net?: string; board?: string; part?: string; min?: number; max?: number; basis?: 'worst_case' | 'rss' }
   | { kind: 'check'; code: string; entities?: string[] }
   | { kind: 'manual'; done?: true; note?: string };
 
 export type SpecMeasure =
   | 'board.width_mm' | 'board.height_mm' | 'board.layers' | 'board.open_connections'
   | 'parts.fitted'
-  | 'net.voltage' | 'net.max_current';
+  | 'net.voltage' | 'net.max_current'
+  | 'led.current' | 'net.rc_time';
 ```
 
 The source is set as `place` sets a position's (`boardops.ts`): an op of the user's is the user's; an op
@@ -84,16 +85,26 @@ and `text` is required.
 | `board.layers` | `BoardSettings.layers` | never |
 | `board.open_connections` | `BoardView.unrouted.length` | the board is not routed for this placement (see below) |
 | `parts.fitted` | Components that are not `dnp` and not `padOnly` | never |
-| `net.voltage` | `NetAttrs.voltage` of `net` | it is not set |
+| `net.voltage` | `NetAttrs.voltage` of `net`, and the band of the divider or fixed regulator that makes it ([tolerances](tolerances.md) §3) | it is not set and the band does not fail; the band is inside but an input of it was taken as exact |
 | `net.max_current` | `NetAttrs.maxCurrent` of `net` | it is not set |
+| `led.current` | The current band of the LED `part` through its resistor, in A | the LED is not recognised in a circuit (no `vf`, a string, a driver), or an input was taken as exact |
+| `net.rc_time` | The time constant band τ = R × ΣC at the RC node `net`, in s | `net` is not an RC node, or an input was taken as exact |
 
 On a design of several boards a board measure without `board` is taken on every board and all must hold.
 Nets and boards are named in the op and stored by id, as the ledger stores components, so a rename does not
 break a verifier; when the net or board is removed the verifier is unknown and says so.
-A `measure` of a net takes `net` and no `board`; the others take no `net`.
+A `measure` of a net takes `net` and no `board`; `led.current` takes `part` (stored by id, so a rename keeps
+it) and no `board`; the others take neither.
 The net measures read what was declared, not what flows; their use is to tie a rail's declared numbers to
 the user's words, so that the checks that work from them (`SEM.ABS_MAX`, the current checks, the power
-tree) work from the right ones.
+tree) work from the right ones. Where a recognised divider or fixed regulator makes the net, `net.voltage`
+also holds its worst-case band ([tolerances](tolerances.md) §3): the declared voltage must be inside and
+the band too. The three band measures (`net.voltage`, `led.current`, `net.rc_time`) gate on the worst case;
+`basis: 'rss'` gates on the RSS band instead, which on a user's item the agent sets only with their words
+(§4). Their `why` gives the band, every input with where its tolerance came from (stated, its card, the
+series or a default, taken as exact), what was wanted and, when the band is left, the first finer grade of
+the resistors (then capacitors) that would hold it, or what dominates. `specFacts` carries the bands of
+the measured nets and LEDs (`bands`), so the status stays a function of the facts.
 
 **`check`**: a named check finds nothing. It holds when no open (not waived) finding with exactly this
 code names one of `entities` (without `entities`: anywhere). A finding names an entity when it lists it,
@@ -378,7 +389,7 @@ without its flash and the stack without its mate; each must fail on that item.
 
 | Later | With |
 |---|---|
-| `calc` verifiers: a divider's output with its tolerances | P1 |
+| `calc` verifiers: a divider's output with its tolerances (built as the band measures, §2, by P1) | P1 |
 | `sim` verifiers: a stored bench | P4 |
 | Order cost and BOM lines as measures: they need the stock check's result, which the kernel does not have | the scorecard's second step |
 | A reviewer that holds the conversation against the spec | A3 |

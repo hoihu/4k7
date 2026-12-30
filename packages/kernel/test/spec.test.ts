@@ -91,7 +91,8 @@ describe('part verifiers', () => {
 describe('measure verifiers', () => {
   it('holds, fails or is unknown on a net\'s declared numbers', () => {
     const k = buck();
-    expect(result(k, { kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 })).toMatchObject({ result: 'holds', why: "+3V3's voltage is 3.3 V" });
+    // +12V has no divider or regulator making it: its declared voltage alone (tolerance-spec.test.ts has the bands)
+    expect(result(k, { kind: 'measure', of: 'net.voltage', net: '+12V', min: 11.4, max: 12.6 })).toMatchObject({ result: 'holds', why: "+12V's voltage is 12 V" });
     expect(result(k, { kind: 'measure', of: 'net.max_current', net: '+3V3', min: 3 })).toMatchObject({ result: 'fails', why: "+3V3's max_current is 2 A, wanted at least 3 A" });
     expect(result(k, { kind: 'measure', of: 'net.voltage', net: 'FB', min: 0 })).toMatchObject({ result: 'unknown', why: 'FB has no voltage set (set_net voltage)' });
   });
@@ -159,14 +160,14 @@ describe('check verifiers', () => {
     const k = buck();
     const id = add(k, 'no floating input on the regulator', [
       { kind: 'check', code: 'SEM.REQUIREMENT', entities: ['U1', 'net:+3V3'] },
-      { kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.3, max: 3.3 },
+      { kind: 'measure', of: 'net.voltage', net: '+12V', min: 12, max: 12 },
     ]);
     expect(item(k, id).status).toBe('verified');
-    ok(k, [{ op: 'rename', ref: 'U1', refdes: 'U9' }, { op: 'set_net', net: '+3V3', rename: 'VCC' }]);
+    ok(k, [{ op: 'rename', ref: 'U1', refdes: 'U9' }, { op: 'set_net', net: '+3V3', rename: 'VCC' }, { op: 'set_net', net: '+12V', rename: 'VIN' }]);
     const it2 = item(k, id);
     expect(it2.status).toBe('verified');
     expect(it2.verify[0]!).toMatchObject({ entities: ['U9', 'net:VCC'], result: 'holds' });
-    expect(it2.verify[1]!).toMatchObject({ net: 'VCC', result: 'holds', why: "VCC's voltage is 3.3 V" });
+    expect(it2.verify[1]!).toMatchObject({ net: 'VIN', result: 'holds', why: "VIN's voltage is 12 V" });
   });
 });
 

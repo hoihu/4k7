@@ -8,10 +8,11 @@
  * boards' outlines and open connections, the findings with the codes they name), and evaluateSpec
  * works on the items, the waivers and those facts alone.
  */
-import { CHECKS, DEFAULT_BOARD, checkFamily, type BoardView, type Design, type Diagnostic, type SpecAnswer, type SpecCounts, type SpecItem, type SpecStatus, type SpecVerifier, type SpecVerifierResult, type Waiver } from '@4k7/schema';
+import { BAND_MEASURES, CHECKS, DEFAULT_BOARD, checkFamily, type BoardView, type Design, type Diagnostic, type SpecAnswer, type SpecCounts, type SpecItem, type SpecStatus, type SpecVerifier, type SpecVerifierResult, type Waiver } from '@4k7/schema';
 import { packageOf } from '@4k7/parts';
 import { cardOf, natCmp } from './doc.ts';
 import { boardList, boardOf, multiBoard, settingsOf } from './boards.ts';
+import { gradeFixes, halfWidth, recognise, type Circuit, type GradeFix, type TolFrom } from './tolerance.ts';
 
 /** The checks of a board, which find something only on its copper: unknown until it is routed for its placement. */
 const BOARD_FAMILIES = new Set(['DRC', 'IMP', 'DRAW', 'PLANE', 'RULE']);
@@ -38,6 +39,27 @@ export interface SpecFacts {
   parts?: { refdes: string; board: string; category: string; pins: string[]; text: string }[];
   /** The design's findings with the codes the check verifiers name (and the codes that say those could not judge), the boards' aside. */
   findings?: FactFinding[];
+  /**
+   * The bands the band measures read, by "rail:<net id>" (a divider or fixed regulator), "rc:<net id>" and
+   * "led:<part id>"; an LED seen but not analysed as { skipped: why }. Absent: no circuit there.
+   */
+  bands?: Record<string, BandFact | { skipped: string }>;
+}
+
+/** A recognised circuit's band as a band verifier reads it (docs/design/tolerances.md §3, "The spec and the finding"). */
+export interface BandFact {
+  /** What it is of: the net's or the LED's name. */
+  at: string;
+  kind: Circuit['kind'];
+  unit: Circuit['unit'];
+  parts: string[];
+  typ: number;
+  worst: [number, number];
+  rss: [number, number];
+  inputs: { name: string; ref: string; typ: number; lo: number; hi: number; unit: string; from: TolFrom; why: string }[];
+  /** The band with the resistors (then capacitors) at each finer grade. */
+  fixes: GradeFix[];
+  notes: string[];
 }
 
 /** How the kernel hands specFacts its results for one design. */
@@ -137,7 +159,43 @@ export function specFacts(d: Design, access: SpecAccess): SpecFacts {
       .sort((a, b) => natCmp(a.refdes, b.refdes));
   }
   if (codes.size) facts.findings = access.findings().filter((x) => codes.has(x.code)).map(fact);
+  const banded = items.flatMap((it) => it.verify.filter((v): v is Extract<SpecVerifier, { kind: 'measure' }> => v.kind === 'measure' && BAND_MEASURES.includes(v.of)));
+  if (banded.length) facts.bands = bandFacts(d, banded);
   return facts;
+}
+
+const bandKey = (v: Extract<SpecVerifier, { kind: 'measure' }>) => (v.of === 'led.current' ? `led:${v.part}` : `${v.of === 'net.rc_time' ? 'rc' : 'rail'}:${v.net}`);
+
+/** The bands of the nets and LEDs the band measures read, from the step-3 recogniser. */
+function bandFacts(d: Design, vs: Extract<SpecVerifier, { kind: 'measure' }>[]): NonNullable<SpecFacts['bands']> {
+  const t = recognise(d);
+  const fact = (c: Circuit): BandFact => ({
+    at: c.at,
+    kind: c.kind,
+    unit: c.unit,
+    parts: c.parts.map((p) => p.refdes),
+    typ: c.band.typ,
+    worst: [...c.band.worst],
+    rss: [...c.band.rss],
+    inputs: c.inputs.map((i) => ({ name: i.name, ref: i.ref, typ: i.typ, lo: i.lo, hi: i.hi, unit: i.unit, from: i.from, why: i.why })),
+    fixes: gradeFixes(c),
+    notes: [...c.notes],
+  });
+  const out: NonNullable<SpecFacts['bands']> = {};
+  for (const v of vs) {
+    const key = bandKey(v);
+    if (key in out) continue;
+    let c: Circuit | undefined;
+    if (v.of === 'net.voltage') c = v.net ? t.rails.get(v.net) : undefined;
+    else if (v.of === 'net.rc_time') c = t.circuits.find((x) => x.kind === 'rc' && x.net === v.net);
+    else {
+      c = t.circuits.find((x) => x.kind === 'led' && x.parts[0]!.id === v.part);
+      const skip = c ? undefined : t.skipped.find((x) => x.kind === 'led' && x.parts[0]!.id === v.part);
+      if (skip) out[key] = { skipped: skip.why };
+    }
+    if (c) out[key] = fact(c);
+  }
+  return out;
 }
 
 /* ------------------------------- evaluation ------------------------------- */
@@ -157,7 +215,7 @@ function shown(v: SpecVerifier, f: SpecFacts): SpecVerifier {
     case 'part':
       return { ...v, ...(v.board !== undefined ? { board: board(v.board) } : {}) };
     case 'measure':
-      return { ...v, ...(v.net !== undefined ? { net: f.nets[v.net]?.name ?? v.net } : {}), ...(v.board !== undefined ? { board: board(v.board) } : {}) };
+      return { ...v, ...(v.net !== undefined ? { net: f.nets[v.net]?.name ?? v.net } : {}), ...(v.board !== undefined ? { board: board(v.board) } : {}), ...(v.part !== undefined ? { part: f.comps[v.part]?.refdes ?? v.part } : {}) };
     case 'check':
       return { ...v, ...(v.entities ? { entities: v.entities.map((e) => entityName(e, f) ?? e) } : {}) };
     case 'manual':
@@ -201,8 +259,92 @@ function partResult(v: Extract<SpecVerifier, { kind: 'part' }>, f: SpecFacts): R
   return { result: 'holds', why: n === 0 ? `no ${desc}` : `${list(refs)}: ${n} ${desc}` };
 }
 
+/** A value with an SI prefix and its unit, 3 significant digits: "4.98 V", "16.2 mA", "52.3 kΩ". */
+const PREFIX: [number, string][] = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
+const scaleOf = (v: number) => PREFIX.find(([m]) => Math.abs(v) >= m * 0.9995) ?? PREFIX.at(-1)!;
+const sig3 = (v: number) => String(Number(v.toPrecision(3)));
+/** Volts stay volts down to 0.1 V ("0.8 V", not "800 mV"). */
+const scaleFor = (v: number, unit: string): [number, string] => (unit === 'V' && Math.abs(v) >= 0.1 && Math.abs(v) < 1000 ? [1, ''] : scaleOf(v));
+const qty = (v: number, unit: string) => {
+  const [m, p] = scaleFor(v, unit);
+  return `${sig3(v / m)} ${p}${unit}`;
+};
+const span = (lo: number, hi: number, unit: string) => {
+  const [m, p] = scaleFor(Math.max(Math.abs(lo), Math.abs(hi)), unit);
+  return `${sig3(lo / m)}–${sig3(hi / m)} ${p}${unit}`;
+};
+const wanted = (min: number | undefined, max: number | undefined, unit: string) =>
+  min !== undefined && max !== undefined ? span(min, max, unit) : min !== undefined ? `at least ${qty(min, unit)}` : `at most ${qty(max!, unit)}`;
+const pctText = (x: number) => `${String(Number(x.toPrecision(2)))} %`;
+
+/** An input in words, with where its spread came from: "R1 52.3 kΩ ±5 % (stated)", "R2 10 kΩ ±5 % (no tolerance set: …)". */
+function inputText(i: BandFact['inputs'][number]): string {
+  const symmetric = Math.abs(i.hi - i.typ - (i.typ - i.lo)) <= Math.abs(i.typ) * 1e-6;
+  const value = i.from === 'exact' ? qty(i.typ, i.unit) : symmetric ? `${qty(i.typ, i.unit)} ±${pctText(halfWidth(i))}` : `${qty(i.typ, i.unit)} (${span(i.lo, i.hi, i.unit)})`;
+  const from = i.from === 'stated' ? 'stated' : i.from === 'card' && (i.name === 'Vref' || i.name === 'Vout') ? 'its card' : i.why;
+  return `${i.ref} ${value} (${from})`;
+}
+
+/** A band measure: the band of the circuit, by the verifier's basis, inside the range; the fix named when it is not. */
+function bandResult(v: Extract<SpecVerifier, { kind: 'measure' }>, b: BandFact, net?: string): Result {
+  const rss = v.basis === 'rss';
+  const [lo, hi] = rss ? b.rss : b.worst;
+  const unit = b.unit;
+  const what = b.kind === 'led' ? `${b.at}'s current` : b.kind === 'rc' ? `${b.at}'s time constant` : b.at;
+  const bandWords = rss ? `${span(b.rss[0], b.rss[1], unit)} RSS (worst case ${span(b.worst[0], b.worst[1], unit)})` : `${span(b.worst[0], b.worst[1], unit)} worst case (RSS ${span(b.rss[0], b.rss[1], unit)})`;
+  const said = `${what} is ${bandWords} from ${list(b.inputs.map(inputText))}`;
+  const exact = b.inputs.filter((i) => i.from === 'exact').map((i) => i.ref);
+  const exactFix = exact.length ? `${list(exact)} taken as exact (${b.inputs.some((i) => i.from === 'exact' && (i.name === 'Vref' || i.name === 'Vout')) ? 'set_regulation from the datasheet' : 'give it its spread'})` : '';
+  const notes = b.notes.length ? `; ${b.notes.join('; ')}` : '';
+  if (inside(lo, v.min, v.max) && inside(hi, v.min, v.max)) {
+    if (exact.length) return { result: 'unknown', why: `${said}: inside ${wanted(v.min, v.max, unit)}, but ${exactFix}${notes}` };
+    return { result: 'holds', why: `${said}, inside ${wanted(v.min, v.max, unit)}${notes}` };
+  }
+  const ok = (x: GradeFix) => {
+    const [a, z] = rss ? x.rss : x.worst;
+    return inside(a, v.min, v.max) && inside(z, v.min, v.max);
+  };
+  const fix = b.fixes.find(ok);
+  let next: string;
+  if (fix) {
+    const [a, z] = rss ? fix.rss : fix.worst;
+    next = `with ${list(fix.refs)} at ${pctText(fix.pct)} (set_param tolerance) it is ${span(a, z, unit)}${exact.length ? `, then still to be confirmed: ${exactFix}` : ''}`;
+  } else {
+    const mid = v.min !== undefined && v.max !== undefined ? (v.min + v.max) / 2 : undefined;
+    const graded = (u: string) => u === 'Ω' || u === 'F';
+    const top = b.inputs.filter((i) => !graded(i.unit)).sort((x, y) => halfWidth(y) - halfWidth(x))[0];
+    const calc = b.kind === 'led' ? 'calc led_resistor' : b.kind === 'rc' ? 'calc rc' : 'calc divider';
+    if (!inside(b.typ, v.min, v.max) || (mid !== undefined && Math.abs(b.typ - mid) > (v.max! - v.min!) / 6)) next = `the nominal ${qty(b.typ, unit)} is off the middle: choose closer values (${calc})`;
+    else if (top && halfWidth(top) > 0) next = `${top.ref} alone spreads it ±${pctText(halfWidth(top))}: no finer grade of the ${b.kind === 'rc' ? 'parts' : 'resistors'} holds it; use a part with a tighter ${top.name === 'Vref' ? 'reference' : top.name === 'Vout' ? 'output' : top.name === 'Vs' ? 'supply' : 'Vf'}`;
+    else next = 'no finer grade of its parts holds it';
+  }
+  return { result: 'fails', why: `${said}, wanted ${wanted(v.min, v.max, unit)}; ${next}${notes}`, names: [...(net ? [`net:${net}`] : []), ...b.parts] };
+}
+
 function measureResult(v: Extract<SpecVerifier, { kind: 'measure' }>, f: SpecFacts): Result {
   const want = range(v.min, v.max);
+  const banded = BAND_MEASURES.includes(v.of) ? f.bands?.[bandKey(v)] : undefined;
+  if (v.of === 'led.current') {
+    const c = v.part !== undefined ? f.comps[v.part] : undefined;
+    if (!c) return { result: 'unknown', why: 'the LED it reads is no longer in the design' };
+    if (!banded) return { result: 'unknown', why: `${c.refdes} is not recognised as an LED with its resistor (see get_tolerances)` };
+    if ('skipped' in banded) return { result: 'unknown', why: banded.skipped };
+    return bandResult(v, banded);
+  }
+  if (v.of === 'net.rc_time') {
+    const net = v.net !== undefined ? f.nets[v.net] : undefined;
+    if (!net) return { result: 'unknown', why: 'the net it reads is no longer in the design' };
+    if (!banded || 'skipped' in banded) return { result: 'unknown', why: `${net.name} is not an RC node (one resistor and capacitors to ground on a signal net; see get_tolerances)` };
+    return bandResult(v, banded, net.name);
+  }
+  if (v.of === 'net.voltage' && banded && !('skipped' in banded)) {
+    // the declared voltage first, as before; then the band of the divider or regulator that makes it
+    const net = f.nets[v.net!]!;
+    if (net.voltage !== undefined && !inside(net.voltage, v.min, v.max)) return { result: 'fails', why: `${net.name}'s voltage is ${num(net.voltage)} V, wanted ${range(v.min, v.max, ' V')}`, names: [`net:${net.name}`] };
+    const r = bandResult(v, banded, net.name);
+    if (net.voltage === undefined && r.result !== 'fails') return { result: 'unknown', why: `${net.name} has no voltage set (set_net voltage); ${r.why}` };
+    return r;
+  }
   if (v.of === 'net.voltage' || v.of === 'net.max_current') {
     const net = v.net !== undefined ? f.nets[v.net] : undefined;
     if (!net) return { result: 'unknown', why: 'the net it reads is no longer in the design' };
@@ -336,7 +478,7 @@ export function describeVerifier(d: Design, v: SpecVerifier): string {
       return `${n} fitted ${v.category ?? 'part'}${what ? ` ${what}` : ''}${board(v.board)}`;
     }
     case 'measure':
-      return `${v.of}${v.net !== undefined ? ` of ${d.nets[v.net]?.name ?? '(gone)'}` : ''}${board(v.board)} ${range(v.min, v.max)}`;
+      return `${v.of}${v.net !== undefined ? ` of ${d.nets[v.net]?.name ?? '(gone)'}` : ''}${v.part !== undefined ? ` of ${d.components[v.part]?.refdes ?? '(gone)'}` : ''}${board(v.board)} ${range(v.min, v.max)}${v.basis === 'rss' ? ' (RSS)' : ''}`;
     case 'check': {
       const names = (v.entities ?? []).map((e) => {
         if (e.startsWith('net:')) return `net:${d.nets[e.slice(4)]?.name ?? '(gone)'}`;

@@ -143,7 +143,7 @@ describe('explain a net', () => {
   it('names the spec items that name or verify it, with their result', () => {
     const k = buck();
     ok(k, 'spec', [
-      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: 'the rail holds 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3, max: 3.6 }] },
       { op: 'specify', text: '+3V3 carries 2 A' },
       { op: 'specify', text: 'a 12 V input', verify: [{ kind: 'measure', of: 'net.voltage', net: '+12V', min: 11, max: 13 }] },
     ], 'user');
@@ -357,7 +357,7 @@ describe('explain a value', () => {
     ok(k, 'fix', [
       { op: 'constrain', kind: 'param', a: 'R1', key: 'resistance', value: '31.6k', quote: 'keep 31.6k for 3.3 V' },
       { op: 'constrain', kind: 'near', a: 'R1', b: 'U1', max_mm: 5 },
-      { op: 'specify', text: 'R1 with R2 sets 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3.2, max: 3.4 }] },
+      { op: 'specify', text: 'R1 with R2 sets 3.3 V', verify: [{ kind: 'measure', of: 'net.voltage', net: '+3V3', min: 3, max: 3.6 }] },
       { op: 'specify', text: 'a 3.3 V rail' },
     ], 'user');
     const a = explainV(k, 'R1');

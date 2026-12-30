@@ -17,6 +17,8 @@ const MEASURE: Record<string, [string, string]> = {
   'parts.fitted': ['fitted parts', ''],
   'net.voltage': ['voltage', ' V'],
   'net.max_current': ['current', ' A'],
+  'led.current': ['LED current', ' A'],
+  'net.rc_time': ['RC time constant', ' s'],
 };
 const range = (min: number | undefined, max: number | undefined, unit: string) =>
   min !== undefined && max !== undefined ? (min === max ? `${min}${unit}` : `${min} to ${max}${unit}`) : min !== undefined ? `at least ${min}${unit}` : `at most ${max}${unit}`;
@@ -35,7 +37,7 @@ function verifierText(v: SpecVerifierResult, plain = false): string {
     }
     case 'measure': {
       const [name, unit] = MEASURE[v.of] ?? [v.of, ''];
-      return `Measure: ${name}${v.net !== undefined ? ` of ${esc(v.net)}` : ''}${on} ${range(v.min, v.max, unit)}`;
+      return `Measure: ${name}${v.net !== undefined ? ` of ${esc(v.net)}` : ''}${v.part !== undefined ? ` of ${esc(v.part)}` : ''}${on} ${range(v.min, v.max, unit)}${v.basis === 'rss' ? ' (RSS)' : ''}`;
     }
     case 'check':
       return `Check: ${plain ? v.code : `<span class="mono">${esc(v.code)}</span>`} finds nothing${v.entities?.length ? ` on ${esc(list(v.entities))}` : ''}`;

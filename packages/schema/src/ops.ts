@@ -8,7 +8,7 @@ import { LandPad, Mating, PadsView } from './ingest.ts';
 import { ENCLOSURE_PARTS, EnclosureBrief } from './enclosure.ts';
 import { PAPER_IDS, type PaperId } from './results.ts';
 import { E_SERIES } from './units.ts';
-import { SPEC_MEASURES, USER_RULE_KINDS } from './model.ts';
+import { SPEC_BASES, SPEC_MEASURES, USER_RULE_KINDS } from './model.ts';
 import type { PartCategory } from './part.ts';
 
 /* ---------------------------------- refs ---------------------------------- */
@@ -267,11 +267,13 @@ export const SpecVerifierArg = z.discriminatedUnion('kind', [
   }).describe('A part that must be fitted (or must not): counts the fitted parts (not DNP, not pad-only) whose card matches everything given; at least one of category, pins and text'),
   z.object({
     kind: z.literal('measure'),
-    of: z.enum(SPEC_MEASURES).describe('board.width_mm, board.height_mm (the outline), board.layers, board.open_connections (unknown until the board is routed), parts.fitted (fitted parts), net.voltage and net.max_current (the declared attribute of net; unknown while it is not set)'),
-    net: netName.optional().describe('net.voltage, net.max_current: the net'),
+    of: z.enum(SPEC_MEASURES).describe('board.width_mm, board.height_mm (the outline), board.layers, board.open_connections (unknown until the board is routed), parts.fitted (fitted parts), net.voltage (the declared voltage of net, and the tolerance band of the divider or fixed regulator that makes it, see get_tolerances), net.max_current (the declared attribute; unknown while it is not set), led.current (the current band of the LED part through its resistor, in A), net.rc_time (the time constant band of the RC node net, in s)'),
+    net: netName.optional().describe('net.voltage, net.max_current, net.rc_time: the net'),
     board: z.string().min(1).optional().describe('board.* and parts.fitted: this board (name or id); without it every board, and all must hold'),
+    part: z.string().min(1).optional().describe('led.current: the LED (refdes)'),
     min: specBound.optional(),
     max: specBound.optional(),
+    basis: z.enum(SPEC_BASES).optional().describe("net.voltage, led.current, net.rc_time: which band must be inside, the worst case over every corner (default) or RSS. rss on a user's item only with their words in quote"),
   }).describe('A value the kernel knows inside a range: at least one of min and max'),
   z.object({
     kind: z.literal('check'),
