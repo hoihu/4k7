@@ -7,6 +7,8 @@
   import { specEdit, type SpecAction } from '../specedit.ts';
   import { whyNetSection, whySection, type WhySection } from '../whydoc.ts';
   import { reviewLines } from '../reviewlines.ts';
+  import { historyCompare } from '../compare.ts';
+  import ComparePanel from './ComparePanel.svelte';
 
   interface ComponentInfo {
     refdes: string;
@@ -512,6 +514,7 @@
         </ul>
       {/if}
     {:else if app.tab === 'history'}
+      <ComparePanel />
       <div class="foot"><button class="btn" disabled={!app.k?.canUndo || !!app.k?.proposal} onclick={() => app.undo()}>Undo last</button></div>
       {#if app.k?.proposal}
         <ul class="rows"><li class="r"><span class="grow trunc">Pending changeset · {app.k.proposal.hunks.length} changes</span><span class="tag warn">pending</span></li></ul>
@@ -522,6 +525,7 @@
             <span class="grow trunc"><b>#{h.id}</b> {h.summary}</span>
             <span class="tag" class:info={h.by === 'user'}>{h.by === 'user' ? 'you' : 'agent'}</span>
             <span class="muted mono">{h.hunks}</span>
+            <button class="btn rev" title="Compare the design as it is now with the design before #{h.id}: the list of what differs, and marks on the schematic and the board" onclick={() => void app.openCompare(historyCompare(h))}>Compare</button>
           </li>
         {/each}
       </ul>
