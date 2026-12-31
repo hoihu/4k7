@@ -178,6 +178,7 @@ export const CHECKS: Readonly<Record<string, CheckInfo>> = {
   'SEM.RATING_MISSING': {},
   'SEM.REQUIREMENT': {},
   'SEM.REQUIREMENT_VALUE': {},
+  'SEM.SETPOINT': { unknownWhen: ['SEM.VOLTAGE_UNKNOWN'] },
   'SEM.USB_DP_DM': {},
   'SEM.VALUE_MISSING': {},
   'SEM.VALUE_SERIES': {},

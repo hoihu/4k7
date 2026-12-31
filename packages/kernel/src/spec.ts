@@ -206,7 +206,7 @@ const num = (v: number) => String(Math.round(v * 1000) / 1000);
 const range = (min?: number, max?: number, unit = '') =>
   min !== undefined && max !== undefined ? (min === max ? `exactly ${num(min)}${unit}` : `between ${num(min)} and ${num(max)}${unit}`) : min !== undefined ? `at least ${num(min)}${unit}` : `at most ${num(max!)}${unit}`;
 const inside = (v: number, min?: number, max?: number) => (min === undefined || v >= min - 1e-9) && (max === undefined || v <= max + 1e-9);
-const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+export const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /** A verifier with names for ids, as get_spec shows it. */
 function shown(v: SpecVerifier, f: SpecFacts): SpecVerifier {
@@ -265,11 +265,11 @@ const scaleOf = (v: number) => PREFIX.find(([m]) => Math.abs(v) >= m * 0.9995) ?
 const sig3 = (v: number) => String(Number(v.toPrecision(3)));
 /** Volts stay volts down to 0.1 V ("0.8 V", not "800 mV"). */
 const scaleFor = (v: number, unit: string): [number, string] => (unit === 'V' && Math.abs(v) >= 0.1 && Math.abs(v) < 1000 ? [1, ''] : scaleOf(v));
-const qty = (v: number, unit: string) => {
+export const qty = (v: number, unit: string) => {
   const [m, p] = scaleFor(v, unit);
   return `${sig3(v / m)} ${p}${unit}`;
 };
-const span = (lo: number, hi: number, unit: string) => {
+export const span = (lo: number, hi: number, unit: string) => {
   const [m, p] = scaleFor(Math.max(Math.abs(lo), Math.abs(hi)), unit);
   return `${sig3(lo / m)}–${sig3(hi / m)} ${p}${unit}`;
 };
@@ -278,7 +278,7 @@ const wanted = (min: number | undefined, max: number | undefined, unit: string) 
 const pctText = (x: number) => `${String(Number(x.toPrecision(2)))} %`;
 
 /** An input in words, with where its spread came from: "R1 52.3 kΩ ±5 % (stated)", "R2 10 kΩ ±5 % (no tolerance set: …)". */
-function inputText(i: BandFact['inputs'][number]): string {
+export function inputText(i: BandFact['inputs'][number]): string {
   const symmetric = Math.abs(i.hi - i.typ - (i.typ - i.lo)) <= Math.abs(i.typ) * 1e-6;
   const value = i.from === 'exact' ? qty(i.typ, i.unit) : symmetric ? `${qty(i.typ, i.unit)} ±${pctText(halfWidth(i))}` : `${qty(i.typ, i.unit)} (${span(i.lo, i.hi, i.unit)})`;
   const from = i.from === 'stated' ? 'stated' : i.from === 'card' && (i.name === 'Vref' || i.name === 'Vout') ? 'its card' : i.why;

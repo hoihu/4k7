@@ -22,6 +22,8 @@ import { packageThermal, seriesPaths, THERMAL_AMBIENT_C, THERMAL_JUNCTION_C, typ
 import { loadsDraw, statedLoads } from './current.ts';
 import { powerWalk } from './power.ts';
 import { mateChecks } from './mates.ts';
+import { recognise } from './tolerance.ts';
+import { inputText, list, qty, span } from './spec.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { allocRefdes, applyWaivers, cardOf, componentsSorted, isGroundNet, isPowerNet, natCmp, netMembers, type NetPin } from './doc.ts';
 
@@ -46,6 +48,7 @@ export function runChecks(d: Design, placement?: SchematicView['constraintStatus
   usbChecks(ctx);
   ratingChecks(ctx);
   ldoChecks(ctx);
+  setpointChecks(ctx);
   pinCurrentChecks(ctx);
   seriesChecks(ctx);
   ledgerChecks(ctx, placement, why);
@@ -615,6 +618,34 @@ function ldoChecks(ctx: Ctx) {
     push(ctx, r.status, 'SEM.LDO_DISSIPATION', entities,
       `${who} drops ${inNet.name} to ${outNet.name} at ${w2(amps!)} A${r.basis === 'max_current' ? ' (max_current)' : ' (the loads stated)'}: ${drop}, over the ${limit.maxW} W a ${limit.name} sheds at ${THERMAL_AMBIENT_C} °C ambient (typical θJA ${limit.thetaJA} °C/W, junction at ${THERMAL_JUNCTION_C} °C); it overheats or shuts down. ` +
         `Use ${bigger.length ? `a linear regulator in a bigger package (${bigger.join(', ')}), ` : ''}a buck converter, a lower input voltage, or less current on ${outNet.name}.`, { source: card.id });
+  }
+}
+
+/**
+ * SEM.SETPOINT: a rail declared at a voltage its own divider or fixed regulator cannot make, the worst-case
+ * band against the declared voltage, no spec item needed. Nets are design-wide, so once per net whatever
+ * boards it spans. See docs/design/tolerances.md §3, "A rail that disagrees with its parts".
+ */
+function setpointChecks(ctx: Ctx) {
+  const { d } = ctx;
+  const multi = multiBoard(d);
+  for (const [id, c] of recognise(d).rails) {
+    const net = d.nets[id];
+    const v = net?.attrs.voltage;
+    const [lo, hi] = c.band.worst;
+    if (!net || v === undefined || (v >= lo - Math.abs(lo) * 1e-9 && v <= hi + Math.abs(hi) * 1e-9)) continue;
+    const ic = c.parts.find((p) => cardOf(d, p.part)?.category !== 'resistor');
+    const on = (ps: Component[]) => (multi ? ` (on ${[...new Set(ps.map((p) => boardNameOf(d, boardOf(d, p))))].join(', ')})` : '');
+    const [ref, rt, rb] = c.inputs;
+    const who = c.kind === 'divider'
+      ? `${rt!.ref}/${rb!.ref} with ${ic ? `${ic.refdes}'s` : 'a'} ${qty(ref!.typ, 'V')} reference${on(c.parts)} make`
+      : `${c.parts[0]!.refdes}${on(c.parts)} makes`;
+    const fix = c.kind === 'divider'
+      ? `Change the divider for ${qty(v, 'V')} (calc divider vout ${v} vref ${ref!.typ})`
+      : `Use a regulator that makes ${qty(v, 'V')}`;
+    push(ctx, 'warning', 'SEM.SETPOINT', [netRef(net), ...c.parts.map((p) => p.refdes)],
+      `${net.name} is declared ${qty(v, 'V')}, but ${who} ${qty(c.band.typ, 'V')} (${span(lo, hi, 'V')} worst case) from ${list(c.inputs.map(inputText))}. ` +
+        `${fix}, or correct the declared voltage (set_net voltage) if ${c.at} really is ${qty(c.band.typ, 'V')}.`);
   }
 }
 
