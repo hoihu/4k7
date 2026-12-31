@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { SpecAnswer } from '@4k7/schema';
-import { SPEC_EMPTY, specHtml, specLine, specTab } from '../src/lib/specdoc.ts';
+import type { Design, DesignSummary, SpecAnswer, Transaction } from '@4k7/schema';
+import { Kernel } from '@4k7/kernel';
+import { SPEC_EMPTY, specHtml, specLine, specTab, type TolerancesAnswer } from '../src/lib/specdoc.ts';
 import { twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
 type Item = SpecAnswer['items'][number];
@@ -165,5 +167,79 @@ describe('inspector: Spec tab', () => {
     expect(tab.rows[0]).toMatchObject({ text: 'The LED board has no LED', status: 'violated', bad: true, boards: ['LED board'] });
     expect(tab.rows[0]!.how[0]!.text).toBe('Part: a fitted led on board LED board, none fitted');
     expect(tab.rows[1]).toMatchObject({ text: 'At most 200 parts', status: 'verified', boards: [] });
+  });
+});
+
+// The band in the Spec tab (docs/design/tolerances.md §5, step 6): the golden briefs with their scripts applied.
+const tasks = new URL('../../../packages/agent/eval/tasks/', import.meta.url);
+const json = <T>(f: string) => JSON.parse(readFileSync(new URL(f, tasks), 'utf8')) as T;
+function brief(file: string): Kernel {
+  const task = json<{ design?: string; script?: { type: string; name?: string; input?: Transaction }[][] }>(file);
+  const k = new Kernel(task.design ? json<Design>(task.design) : undefined);
+  for (const b of (task.script ?? []).flat()) if (b.type === 'tool_use' && b.name === 'design_edit') k.transact(b.input!);
+  k.accept();
+  return k;
+}
+const edit = (k: Kernel, ops: unknown[]) => expect(k.transact({ summary: 'edit', ops } as never).status).toBe('ok');
+const tabOf = (k: Kernel) =>
+  specTab(k.query({ op: 'get_spec' }) as SpecAnswer, k.query({ op: 'get_tolerances' }) as TolerancesAnswer, (k.query({ op: 'get_summary' }) as DesignSummary).components)!;
+const how = (k: Kernel, text: string) => tabOf(k).rows.find((r) => r.text === text)!.how[0]!;
+const grade = (t: string) => ['R1', 'R2'].map((ref) => ({ op: 'set_param', ref, params: { tolerance: t } }));
+
+describe('inspector: Spec tab, a band verifier', () => {
+  it('a violated rail: its band, the reference from U1\'s card and R1/R2 at 5 %, and the grade the message names', () => {
+    const k = brief('buck-12v.json');
+    edit(k, grade('5%'));
+    const h = how(k, 'A 5 V rail');
+    expect(h.result).toBe('fails');
+    expect(h.band).toEqual([
+      '+5V is 4.43–5.61 V worst case (RSS 4.64–5.33 V), nominal 4.98 V',
+      "from reference 0.772–0.828 V from U1's card and R1/R2 at 5 % (stated)",
+    ]);
+    expect(h.why).toBe('wanted 4.75–5.25 V; with R1 and R2 at 0.5 % (set_param tolerance) it is 4.77–5.2 V');
+  });
+
+  it('a verified rail, and a resistor taken by its series named as such', () => {
+    const k = brief('buck-12v.json');
+    expect(how(k, 'A 5 V rail')).toMatchObject({ result: 'holds', why: 'inside 4.75–5.25 V' });
+    expect(how(k, 'A 5 V rail').band![1]).toBe("from reference 0.772–0.828 V from U1's card and R1/R2 at 0.5 % (stated)");
+    edit(k, [{ op: 'set_param', ref: 'R2', params: { tolerance: null } }]);
+    expect(how(k, 'A 5 V rail').band![1]).toContain('R1 52.3 kΩ at 0.5 % (stated) and R2 10 kΩ at 5 % (no tolerance set: by its E series)');
+  });
+
+  it('an RSS basis puts the RSS band first and says it is the item\'s', () => {
+    const k = brief('buck-12v.json');
+    edit(k, [...grade('1%'), { op: 'specify', text: 'Rail by RSS', quote: 'by RSS', verify: [{ kind: 'measure', of: 'net.voltage', net: '+5V', min: 4.75, max: 5.25, basis: 'rss' }] }]);
+    const r = tabOf(k).rows.find((x) => x.text === 'Rail by RSS')!;
+    expect(r.how[0]!.text).toBe('Measure: voltage of +5V 4.75 to 5.25 V (RSS)');
+    expect(r.how[0]!.band![0]).toMatch(/^\+5V is 4\.\d+–5\.\d+ V RSS \(worst case 4\.73–5\.25 V\), nominal 4\.98 V; the item is held to RSS, not the worst case$/);
+  });
+
+  it('an LED\'s current with its supply, Vf and resistor', () => {
+    const k = new Kernel();
+    edit(k, [
+      { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '150', tolerance: '5%' } },
+      { op: 'add_part', part: 'generic:LED', refdes: 'D1', params: { vf: '2V' } },
+      { op: 'connect', pins: ['R1.1'], net: '+5V' },
+      { op: 'connect', pins: ['R1.2', 'D1.A'], net: 'LED_A' },
+      { op: 'connect', pins: ['D1.K'], net: 'GND' },
+      { op: 'set_net', net: '+5V', voltage: 5 },
+      { op: 'specify', text: 'Status LED at 15–25 mA', quote: 'the status LED at 15–25 mA', verify: [{ kind: 'measure', of: 'led.current', part: 'D1', min: 0.015, max: 0.025 }] },
+    ]);
+    const h = how(k, 'Status LED at 15–25 mA');
+    expect(h.result).toBe('unknown');
+    expect(h.band).toEqual([
+      "D1's current is 17.8–22.5 mA worst case (RSS 18.3–21.7 mA), nominal 20 mA",
+      "from supply 5 V (+5V has no regulator band: its declared 5 V taken as exact), D1's Vf 2 V at 10 % (no tolerance set: the default) and R1 150 Ω at 5 % (stated)",
+    ]);
+    expect(h.why).toMatch(/^inside 15–25 mA, but /);
+  });
+
+  it('two boards: the LED on the LED board, its supply from the main board, each part with its board', () => {
+    const k = brief('two-board-stack.json');
+    edit(k, [{ op: 'set_param', ref: 'D1', params: { vf: '2V', tolerance: '5%' } }, { op: 'specify', text: 'LED1 at 2–6 mA', quote: 'LED1 at 2–6 mA', verify: [{ kind: 'measure', of: 'led.current', part: 'D1', min: 0.002, max: 0.006 }] }]);
+    const h = how(k, 'LED1 at 2–6 mA');
+    expect(h.band![1]).toContain("supply 3.23–3.37 V (driven from U2.PB0, on U2's supply: +3V3's band from U1)");
+    expect(h.band![2]).toBe('on the boards: D1 and R4 on LED board, U2 on Main');
   });
 });

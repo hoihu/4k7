@@ -3,7 +3,7 @@
   import { canPackage, describePart, lifecycleWarning, samePackage, sourcingMismatch, stockState } from '@4k7/parts';
   import { app, type InspectorTab } from '../app.svelte.ts';
   import { catalogueOf } from '../sourcing.ts';
-  import { SPEC_EMPTY, specTab } from '../specdoc.ts';
+  import { SPEC_EMPTY, hasBand, specTab, type TolerancesAnswer } from '../specdoc.ts';
   import { specEdit, type SpecAction } from '../specedit.ts';
   import { whyNetSection, whySection, type WhySection } from '../whydoc.ts';
   import { reviewLines } from '../reviewlines.ts';
@@ -59,6 +59,8 @@
       });
   });
 
+  const tolOf = (t: unknown) => (t && typeof t === 'object' && 'circuits' in t ? (t as TolerancesAnswer) : null);
+
   /** The "Why" section: only when exactly one part is selected (docs/design/agent-workflows.md §6). */
   let why = $state<WhySection | null>(null);
   $effect(() => {
@@ -66,11 +68,11 @@
     void app.k; // refresh when the design changes
     why = null;
     if (!ref) return;
-    // the part's answer and its values' (with the calc call behind each), together
-    Promise.all([app.queryExplain(ref), app.queryExplain(ref, 'value').catch(() => null)])
-      .then(([r, v]) => {
+    // the part's answer, its values' (with the calc call behind each) and the design's bands, together
+    Promise.all([app.queryExplain(ref), app.queryExplain(ref, 'value').catch(() => null), app.queryTolerances().catch(() => null)])
+      .then(([r, v, t]) => {
         const ok = (x: unknown) => !!x && typeof x === 'object' && 'not_recorded' in x;
-        if (app.selection.length === 1 && app.selection[0] === ref) why = ok(r) ? whySection(r as ExplainAnswer, ok(v) ? (v as ExplainValueAnswer) : undefined) : null;
+        if (app.selection.length === 1 && app.selection[0] === ref) why = ok(r) ? whySection(r as ExplainAnswer, ok(v) ? (v as ExplainValueAnswer) : undefined, tolOf(t)) : null;
       })
       .catch(() => {}); // no section rather than an error: the part's own section says if it cannot be read
   });
@@ -299,7 +301,14 @@
   const waived = $derived(diags.filter((d) => d.waivedBy));
 
   // the spec of the design as it is (the working copy's get_spec; docs/design/spec.md §7)
-  const spec = $derived(specTab(app.k?.spec));
+  // a band verifier shows its band and inputs from get_tolerances (docs/design/tolerances.md §5, step 6)
+  let tol = $state<TolerancesAnswer | null>(null);
+  $effect(() => {
+    const k = app.k;
+    if (app.tab !== 'spec' || !hasBand(k?.spec)) return void (tol = null);
+    app.queryTolerances().then((t) => { if (app.k === k) tol = tolOf(t); }).catch(() => (tol = null));
+  });
+  const spec = $derived(specTab(app.k?.spec, tol, app.k?.summary.components));
   /** The review scopes' lines with their cost (docs/design/reviewers.md §5). */
   const reviews = $derived(reviewLines(app.k?.reviews ?? []));
   let newSpec = $state('');
@@ -358,6 +367,9 @@
     {/each}
     {#each why.values as x, i (i)}
       <li class="r"><span class="grow"><span class="mono">{x.text}</span>{#if x.calc}<span class="mono" class:muted={!x.bad} class:spec-bad={x.bad}> · {x.calc}</span>{/if}</span><span class="muted">{x.set_by}</span></li>
+    {/each}
+    {#each why.circuits as c, i (i)}
+      <li class="r"><span class="grow">{c}</span></li>
     {/each}
     {#each why.spec as s, i (i)}
       <li class="r"><span class="grow">Spec: {s.text}</span><span class="tag" class:spec-bad={s.bad}>{s.status}</span></li>
@@ -505,7 +517,7 @@
                   {/if}
                   <input class="spec-text" value={r.text} aria-label="Text of {r.id}" disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'edit', id: r.id, text: el.value, was: r.text }))) el.value = r.text; }} />
                   {#if r.assumed}<button class="btn" disabled={!!app.k?.proposal} onclick={() => void specAct({ kind: 'confirm', id: r.id, was: r.text, assumed: r.assumed })}>Confirm</button>{/if}
-                  {#each r.how as v, i (i)}<div>{#if r.kinds[i] === 'manual'}<input type="checkbox" aria-label="Checked by hand: {r.text}" checked={v.result === 'holds'} disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'tick', id: r.id, was: r.text, verifier: 'manual', done: el.checked }))) el.checked = !el.checked; }} /> {/if}{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>: {v.why}</div>{/each}
+                  {#each r.how as v, i (i)}<div>{#if r.kinds[i] === 'manual'}<input type="checkbox" aria-label="Checked by hand: {r.text}" checked={v.result === 'holds'} disabled={!!app.k?.proposal} onchange={async (e) => { const el = e.currentTarget as HTMLInputElement; if (!(await specAct({ kind: 'tick', id: r.id, was: r.text, verifier: 'manual', done: el.checked }))) el.checked = !el.checked; }} /> {/if}{v.text} → <b class:spec-fails={v.result === 'fails'}>{v.result}</b>{#if v.band}{#each v.band as b, j (j)}<div class="spec-band">{b}</div>{/each}<div class="spec-band">{v.why}</div>{:else}: {v.why}{/if}</div>{/each}
                   {#if !r.how.length}<div class="muted">No verifier yet.</div>{/if}
                 </div>
               </details>
@@ -693,6 +705,7 @@
   .insp { height: 100%; }
   .spec-bad, .spec-fails { color: var(--err); }
   .spec-q { margin-bottom: 4px; }
+  .spec-band { padding-left: 12px; }
   .spec-opts { gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
   .spec-text { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; height: 32px; padding: 0 4px; }

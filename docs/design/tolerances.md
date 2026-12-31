@@ -5,7 +5,8 @@
 > capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in) and step 3 (`recognise` in
 > `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails) and step 4 (the spec's band verifiers: `net.voltage` with the band,
 > `led.current`, `net.rc_time`, `basis`, in `packages/kernel/src/spec.ts`) and step 5 (the guide's "Tolerances"
-> bullet, the eval task `tolerance-divider`). It depends on A1
+> bullet, the eval task `tolerance-divider`) and step 6 (the band in the Spec tab, the circuit in the Inspector's Why,
+> `apps/web/src/lib/specdoc.ts`, `whydoc.ts`). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -359,6 +360,16 @@ Each with its CHANGELOG entry where the user sees it, the docs it changes, and `
 | 5 | Guide text and context; an eval task that starts at 5 % and must end inside the band | `schema` `guide.ts`; `agent` eval `tasks/tolerance-divider.json`; schematic.md | eval: the scripted run fails at 5 % and passes after `set_param tolerance`; `headless` refuses propose without `spec_open` | The agent fixes a band it left by choosing the grade |
 | 6 | App: the band in the Spec tab's verifier line and the Inspector's Why for a divider resistor; `get_tolerances` behind nothing new | `apps/web` `specdoc.ts`, Inspector; ui.md | `specdoc` tests: the band and the inputs in words | The user sees why the item is red |
 | 7 | `SEM.SETPOINT` | `kernel` `checks.ts`; `schema` `checks.ts` (`CHECKS`) | kernel: a 3.3 V divider on a net declared 5 V; none inside the band; none without a recognised circuit | A wrong divider is found without a spec item |
+
+As built (step 6): the app reads `get_tolerances` (no new query; the Inspector asks for it while the Spec tab
+shows an item with a band measure, and with the Why of a selected part). A band verifier's line in the Spec tab
+gets the band, its inputs in words and, on several boards, each part's board (from the design summary's
+components, as `get_tolerances` gives a circuit's boards but not each input's); the kernel's message is cut to
+its verdict and fix. The band's numbers are taken from the kernel's message, not from `get_tolerances`, whose
+values are rounded to four digits, so that the two never differ in the last digit; the Why's band, which has no
+message, is rounded from `get_tolerances`. The Why lists every circuit the part is in (a divider, a fixed
+regulator, an LED, an RC node), not the divider only. The design document's spec section keeps the kernel's
+message whole.
 
 Step 1 is useful alone (the agent's arithmetic) and needs no design. Step 4 meets the done-when; steps 5–7
 make it a feature the agent and the user use. Steps 6 and 7 can be dropped without losing the done-when.

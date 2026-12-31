@@ -1198,6 +1198,11 @@ class AppState {
     return this.kernel.query({ op: 'explain', [subject]: ref });
   }
 
+  /** Every band in the design (design_query get_tolerances): the Spec tab's band lines and the Why's circuits. */
+  async queryTolerances(): Promise<unknown> {
+    return this.kernel.query({ op: 'get_tolerances' });
+  }
+
   private markChangeset(state: 'accepted' | 'rejected', note: string) {
     const item = [...this.chat].reverse().find((c) => c.changeset?.state === 'pending');
     if (item) item.changeset = changesetState(item.changeset, state, note);

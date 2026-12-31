@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExplainAnswer, ExplainNetAnswer, ExplainValueAnswer } from '@4k7/schema';
 import type { Kernel } from '@4k7/kernel';
 import { whyNetSection, whySection } from '../src/lib/whydoc.ts';
+import type { TolerancesAnswer } from '../src/lib/specdoc.ts';
 import { buck, twoBoards } from '../../../packages/kernel/test/fixtures.ts';
 
 // The Inspector's "Why" section for one part, from the kernel's explain answer (docs/design/agent-workflows.md §6).
@@ -31,6 +32,17 @@ describe('whySection', () => {
     const k = buck();
     ok(k, 'R1 to 33k', [{ op: 'set_param', ref: 'R1', params: { resistance: '33k' } }]);
     expect(whySection(explain(k, 'R1')).history.at(-1)).toMatchObject({ text: 'pending · R1 to 33k', tag: 'pending' });
+  });
+
+  it('says the feedback divider a resistor is in, the rail it sets and that rail\'s band', () => {
+    const k = buck();
+    ok(k, 'grade', ['R1', 'R2'].map((ref) => ({ op: 'set_param', ref, params: { tolerance: '1%' } })));
+    const tol = k.query({ op: 'get_tolerances' }) as TolerancesAnswer;
+    expect(whySection(explain(k, 'R1'), undefined, tol).circuits).toEqual([
+      'Feedback divider R1/R2 at U1.VSNS sets +3V3, whose band is 3.12–3.44 V worst case (RSS 3.16–3.4 V)',
+    ]);
+    expect(whySection(explain(k, 'R2'), undefined, tol).circuits).toEqual(whySection(explain(k, 'R1'), undefined, tol).circuits);
+    expect(whySection(explain(k, 'C1'), undefined, tol).circuits).toEqual([]);
   });
 
   it('shows the spec items that name it with their status', () => {
