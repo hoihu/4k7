@@ -5,6 +5,7 @@ import { Kernel } from '@4k7/kernel';
 import { answerer, runTask, scriptedFor, type EvalTask } from '../eval/run.ts';
 import type { Block, Provider } from '../src/types.ts';
 import { twoBoards } from '../../kernel/test/fixtures.ts';
+import { headlessCalls } from '../eval/headless.ts';
 
 const dir = new URL('../eval/tasks/', import.meta.url);
 const load = <T>(name: string) => JSON.parse(readFileSync(new URL(name, dir), 'utf8')) as T;
@@ -261,5 +262,47 @@ describe('the spec in the eval (docs/design/spec.md §9)', () => {
     const score = await runTask(load<Design>(task.design!), task, scriptedFor(task));
     expect('spec_failures' in score).toBe(false);
     expect('spec_written' in score).toBe(false);
+  });
+});
+
+describe('a band the agent fixes by choosing the grade (docs/design/tolerances.md §5, step 5)', () => {
+  const task = load<EvalTask>('tolerance-divider.json');
+  const design = () => load<Design>(task.design!);
+  const grade = (tol: string): Block[][] => [
+    [{ type: 'tool_use', id: '', name: 'design_edit', input: { summary: `R1 and R2 at ${tol}`, ops: ['R1', 'R2'].map((ref) => ({ op: 'set_param', ref, params: { tolerance: tol } })) } }],
+    [{ type: 'text', text: 'Done.' }],
+  ];
+  const run = (script: Block[][]) => runTask(design(), { ...task, script }, scriptedFor({ ...task, script }));
+
+  it('fails at 5 %, and at 1 %, on the rail item, with the grade that holds in the message', async () => {
+    const start = await run([[{ type: 'text', text: 'Done.' }]]);
+    // the one open error is the item's own SPEC.VIOLATED: the circuit is otherwise clean
+    expect(start.erc_errors).toBe(1);
+    expect(start.card.findings.SPEC?.errors).toBe(1);
+    expect(start.spec_failures).toHaveLength(1);
+    expect(start.failures).toEqual(['1 ERC error(s)', ...start.spec_failures!]);
+    expect(start.spec_failures![0]).toMatch(/^spec: "5 V rail within ±5 %" violated: .*4\.43–5\.61 V worst case.*with R1 and R2 at 0\.5 % \(set_param tolerance\) it is 4\.77–5\.2 V/);
+    const one = await run(grade('1%'));
+    expect(one.spec_failures![0]).toMatch(/violated: \+5V is 4\.73–5\.25 V worst case/);
+  });
+
+  it('passes after set_param tolerance 0.5 % on R1 and R2, the scripted run', async () => {
+    const score = await runTask(design(), task, scriptedFor(task));
+    expect(score.failures).toEqual([]);
+    expect(score.ok).toBe(true);
+    expect(score.ops_applied).toBe(2);
+    expect(score.spec_written).toEqual({ items: 1, verified: 1, assumed: 0 });
+  });
+
+  it('headless: propose is refused while the band is left, and goes through once the grade holds', async () => {
+    const { call } = headlessCalls(design(), task);
+    const out = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text ?? '').join('');
+    const refused = await call('propose', { summary: 'buck' });
+    expect(refused.isError).toBe(true);
+    expect(out(refused)).toMatch(/^Refused: 1 spec item\(s\) violated[\s\S]*"5 V rail within ±5 %"/);
+    const edit = grade('0.5%')[0]![0]! as Extract<Block, { type: 'tool_use' }>;
+    expect((await call('design_edit', edit.input)).isError).toBe(false);
+    const ok = await call('propose', { summary: 'buck' });
+    expect(ok.isError, out(ok)).toBe(false);
   });
 });
