@@ -1,12 +1,13 @@
 # Tolerances
 
-> Package P1 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-30. Built: step 1 (`band` and the
+> Package P1 of the [roadmap](../ROADMAP.md). Status: built, 2026-12-31. Built: step 1 (`band` and the
 > circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances), step 2 (`tolerance` on
 > capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in) and step 3 (`recognise` in
 > `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails) and step 4 (the spec's band verifiers: `net.voltage` with the band,
 > `led.current`, `net.rc_time`, `basis`, in `packages/kernel/src/spec.ts`) and step 5 (the guide's "Tolerances"
 > bullet, the eval task `tolerance-divider`) and step 6 (the band in the Spec tab, the circuit in the Inspector's Why,
-> `apps/web/src/lib/specdoc.ts`, `whydoc.ts`). It depends on A1
+> `apps/web/src/lib/specdoc.ts`, `whydoc.ts`) and step 7 (`SEM.SETPOINT`, `setpointChecks` in
+> `packages/kernel/src/checks.ts`): all seven. It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -370,6 +371,18 @@ values are rounded to four digits, so that the two never differ in the last digi
 message, is rounded from `get_tolerances`. The Why lists every circuit the part is in (a divider, a fixed
 regulator, an LED, an RC node), not the divider only. The design document's spec section keeps the kernel's
 message whole.
+
+As built (step 7): `setpointChecks` in `packages/kernel/src/checks.ts` reads `recognise`'s `rails` (the nets a
+divider or fixed regulator makes) and warns where the net's declared voltage is outside the worst-case band; a net
+with no voltage, or one no recognised circuit makes, is not judged. The message has the declared voltage, the parts,
+the nominal value and the band, then every input in the words of the band verifiers (`inputText` in `spec.ts`, so an
+exact reference says "taken as exact"), then the fix: "Change the divider for 5 V (calc divider vout 5 vref 0.8)" or,
+for a fixed regulator, "Use a regulator that makes 5 V", or correct the declared voltage. It carries no fix hint, as
+which of the two is wrong is the designer's call. The entities are the net and the circuit's parts. Nets are
+design-wide, so a rail across a mate is one warning; on several boards the message names the parts' boards ("U1 (on
+Main) makes 3.3 V"). `unknownWhen: ['SEM.VOLTAGE_UNKNOWN']` in `CHECKS`, as `SEM.ABS_MAX`. The guide's "Tolerances:" bullet tells the agent to
+recompute the divider, and to correct the declared voltage only where the parts are right. No golden brief, task design
+or seeded fault raises it: every declared rail is inside its own band.
 
 Step 1 is useful alone (the agent's arithmetic) and needs no design. Step 4 meets the done-when; steps 5–7
 make it a feature the agent and the user use. Steps 6 and 7 can be dropped without losing the done-when.
