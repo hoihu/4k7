@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Design, Transaction } from '@4k7/schema';
-import { Kernel, spiceNetlist, spiceNodeName, spiceValue, type SpiceNetlist, type SpiceSelection } from '../src/index.ts';
+import { Kernel, diodeIs, spiceNetlist, spiceNodeName, spiceValue, type SpiceNetlist, type SpiceSelection } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
 
-/** P2 step 1: the SPICE netlist writer (docs/design/simulation-netlist.md §3, §4). */
+/** P2 steps 1 and 2a: the SPICE netlist writer and its generic models (docs/design/simulation-netlist.md §3, §4). */
 
 const tasks = new URL('../../agent/eval/tasks/', import.meta.url);
 /** The op-amp front end brief's design, from its scripted ops. */
@@ -27,7 +27,8 @@ const net = (d: Design, sel: SpiceSelection) => {
 };
 
 const VALUE = /^-?\d+(\.\d+)?(e-?\d+)?(t|g|meg|k|m|u|n|p|f)?$/;
-const TERMINALS: Record<string, number> = { R: 2, C: 2, L: 2, V: 2 };
+const TERMINALS: Record<string, number> = { R: 2, C: 2, L: 2, D: 2, V: 2 };
+const MODEL = /^\.model (dm_[a-z0-9_]+) D \(IS=\d\.\d{4}e-\d+ N=(2|1\.8|1\.05)\)$/;
 
 /** The structural lint of §4: our own reading of the SPICE subset the writer means to write. */
 function lint(a: SpiceNetlist): string[] {
@@ -38,8 +39,12 @@ function lint(a: SpiceNetlist): string[] {
   if (lines[lines.length - 1] !== '.end') bad.push('the last line is not .end');
   const names = new Set<string>();
   const uses = new Map<string, number>();
+  const models = new Set<string>();
+  const used = new Set<string>();
   for (const l of lines.slice(1, -1)) {
     if (l.startsWith('*') || l === '.options rshunt=1e12') continue;
+    const m = MODEL.exec(l);
+    if (m) { if (models.has(m[1]!)) bad.push(`model twice: ${m[1]}`); models.add(m[1]!); continue; }
     const t = l.split(' ');
     const n = TERMINALS[t[0]![0]!];
     if (!n) { bad.push(`unknown line: ${l}`); continue; }
@@ -47,7 +52,10 @@ function lint(a: SpiceNetlist): string[] {
     names.add(t[0]!.toLowerCase());
     const value = t[0]![0] === 'V' ? (t[n + 1] === 'DC' ? t[n + 2] : undefined) : t[n + 1];
     if (t.length !== n + (t[0]![0] === 'V' ? 3 : 2)) bad.push(`not ${n} nodes and a value: ${l}`);
-    if (!value || !VALUE.test(value)) bad.push(`not a SPICE value: ${l}`);
+    if (t[0]![0] === 'D') {
+      if (!models.has(value!)) bad.push(`model not defined before its use: ${l}`);
+      used.add(value!);
+    } else if (!value || !VALUE.test(value)) bad.push(`not a SPICE value: ${l}`);
     for (const node of t.slice(1, n + 1)) {
       if (!/^[a-z0-9_]+$/.test(node)) bad.push(`node ${node} is not [a-z0-9_]`);
       uses.set(node, (uses.get(node) ?? 0) + 1);
@@ -56,6 +64,7 @@ function lint(a: SpiceNetlist): string[] {
   const ports = new Set(a.ports.map((p) => p.node));
   for (const [node, k] of uses) if (k < 2 && node !== '0' && !ports.has(node) && !node.startsWith('nc_')) bad.push(`node ${node} on one terminal`);
   for (const n of a.nodes) if (!uses.has(n.node)) bad.push(`node ${n.node} (${n.net}) reached by no element`);
+  for (const m of models) if (!used.has(m)) bad.push(`model ${m} used by no element`);
   return bad;
 }
 
@@ -196,7 +205,98 @@ describe('spiceNetlist selection and boundary', () => {
     expect(a.elements).toEqual([{ ref: 'R4', part: 'generic:R', board: 'LED board', model: 'params', names: ['R4'], taken: 'ideal resistor 1kΩ' }]);
     expect(a.sources).toEqual([{ node: 'p3v3', net: '+3V3', volts: 3.3, from: 'declared', crosses: { boards: ['Main'], mates: ['J2–J3'] } }]);
     expect(a.ports).toEqual([{ node: 'led_a', net: 'LED_A', outside: ['D2.A'] }]);
-    // with the LED the block is unmodelled (its model from vf comes in step 2)
-    expect(net(d, { refs: ['R4', 'D2'] }).unmodelled.map((u) => u.ref)).toEqual(['D2']);
+    // the LED without vf is unmodelled; with it, R4 and D2 are one deck across the mate
+    expect(net(d, { refs: ['R4', 'D2'] }).unmodelled).toEqual([{ ref: 'D2', part: 'generic:LED', why: 'no vf (forward voltage at current)' }]);
+    edit(k, [{ op: 'set_param', ref: 'D2', params: { vf: '2V', current: '20mA' } }]);
+    const led = net({ ...k.committedDesign(), name: 'two-boards' }, { refs: ['R4', 'D2', 'J3'] });
+    expect(lint(led)).toEqual([]);
+    expect(led.text).toContain('D2 led_a 0 dm_d2\n');
+    expect(led.elements.map((e) => [e.ref, e.board])).toEqual([['D2', 'LED board'], ['R4', 'LED board']]);
+    expect(led.sources[0]!.crosses).toEqual({ boards: ['Main'], mates: ['J2–J3'] });
+  });
+});
+
+describe('spiceNetlist generic models (step 2a)', () => {
+  it('takes set_param esr, dcr and vf on a design saved before the params existed', () => {
+    const saved = JSON.parse(JSON.stringify({ ...buck().committedDesign(), name: 'buck' })) as Design;
+    expect(saved.parts['generic:C']!.params.esr).toBeUndefined();
+    const before = net(saved, { refs: ['C2'] });
+    expect(before.text).toContain('C2 p3v3 0 47u\n');
+    expect(before.notes).toContain('C2: ideal, no esr.');
+    const k = new Kernel();
+    k.load(saved);
+    edit(k, [{ op: 'set_param', ref: 'C2', params: { esr: '10m' } }, { op: 'set_param', ref: 'D1', params: { vf: '0.5V' } }]);
+    const a = net(k.committedDesign(), { refs: ['C2'] });
+    expect(a.text).toContain('C2 p3v3 x_c2_1 47u\nRC2_esr x_c2_1 0 10m\n');
+    expect(a.elements[0]!.taken).toBe('capacitor 47µF with esr 10mΩ');
+    expect(a.notes).not.toContain('C2: ideal, no esr.');
+    expect(lint(a)).toEqual([]);
+  });
+
+  it("the buck's output filter with esr and dcr", async () => {
+    const k = buck();
+    edit(k, [{ op: 'set_param', ref: 'C2', params: { esr: '5mΩ' } }, { op: 'set_param', ref: 'L1', params: { dcr: '0.03' } }]);
+    const a = net({ ...k.committedDesign(), name: 'buck' }, { refs: ['L1', 'C2'] });
+    await expect(a.text).toMatchFileSnapshot('./spice/__snapshots__/buck-output-filter.cir');
+    expect(lint(a)).toEqual([]);
+    expect(a.elements.map((e) => [e.ref, e.names, e.taken])).toEqual([
+      ['C2', ['C2', 'RC2_esr'], 'capacitor 47µF with esr 5mΩ'],
+      ['L1', ['L1', 'RL1_dcr'], 'inductor 10µH with dcr 30mΩ'],
+    ]);
+    expect(a.notes).toContain("Not modelled: a ceramic capacitor's loss under DC bias, an inductor's saturation, temperature coefficients.");
+    expect(net(k.committedDesign(), { refs: ['L1', 'C2'] }).text).toBe(a.text!.replace('buck', k.committedDesign().name));
+  });
+
+  it('an LED with its resistor: IS fitted to vf at current, N = 2', async () => {
+    const k = new Kernel();
+    edit(k, [
+      { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '68' } },
+      { op: 'add_part', part: 'generic:LED', refdes: 'D1', params: { vf: '2V', current: '20mA' } },
+      { op: 'connect', pins: ['R1.1'], net: '+3V3' },
+      { op: 'set_net', net: '+3V3', voltage: 3.3 },
+      { op: 'connect', pins: ['R1.2', 'D1.A'], net: 'LED' },
+      { op: 'connect', pins: ['D1.K'], net: 'GND' },
+    ]);
+    const a = net({ ...k.committedDesign(), name: 'led' }, { refs: ['R1', 'D1'] });
+    await expect(a.text).toMatchFileSnapshot('./spice/__snapshots__/led.cir');
+    expect(lint(a)).toEqual([]);
+    expect(a.text).toContain('D1 led 0 dm_d1\n');
+    expect(a.notes).toContain('D1: LED from vf 2V at 20mA, slope not known (N = 2 taken).');
+    expect(a.notes.some((n) => n.startsWith('Not modelled'))).toBe(false);
+    // IS from the one point, and back: the fitted diode carries 20 mA at 2 V at 25 °C
+    const is = Number(/IS=(\S+)/.exec(a.text!)![1]);
+    const vt = (1.380649e-23 * 298.15) / 1.602176634e-19;
+    expect(is).toBeCloseTo(0.02 / (Math.exp(2 / (2 * vt)) - 1), 22);
+    expect(is * Math.expm1(2 / (2 * vt))).toBeCloseTo(0.02, 5);
+    expect(diodeIs(0.5, 3, 1.05)).toBeCloseTo(3 / Math.expm1(0.5 / (1.05 * vt)), 12);
+  });
+
+  it('a diode by its type: Schottky N = 1.05, standard 1.8; a zener, a TVS, one without vf and a bridge unmodelled', () => {
+    const k = buck();
+    edit(k, [
+      { op: 'set_param', ref: 'D1', params: { vf: '0.5V' } },
+      { op: 'add_part', part: 'generic:D', refdes: 'D2', params: { type: 'standard', vf: '1V', current: '1A' } },
+      { op: 'add_part', part: 'generic:D', refdes: 'D3', params: { mpn: 'BZX84C5V1', vf: '0.9V', current: '10mA' } },
+      { op: 'add_part', part: 'generic:D', refdes: 'D4', params: { type: 'tvs', vf: '0.9V', current: '10mA' } },
+      { op: 'add_part', part: 'generic:D', refdes: 'D5', params: { current: '1A' } },
+      { op: 'add_part', part: 'generic:BRIDGE', refdes: 'D6' },
+      { op: 'connect', pins: ['D2.A', 'D3.A', 'D4.A', 'D5.A'], net: 'SW' },
+      { op: 'connect', pins: ['D2.K', 'D3.K', 'D4.K', 'D5.K'], net: 'GND' },
+    ]);
+    const d = k.committedDesign();
+    const ok = net(d, { refs: ['D1', 'D2'] });
+    expect(lint(ok)).toEqual([]);
+    expect(ok.text).toContain('D1 0 sw dm_d1\n');
+    expect(ok.text).toMatch(/^\.model dm_d1 D \(IS=\S+ N=1\.05\)$/m);
+    expect(ok.text).toMatch(/^\.model dm_d2 D \(IS=\S+ N=1\.8\)$/m);
+    expect(ok.elements.map((e) => e.taken)).toEqual(['Schottky diode from vf 500mV at 3A, slope not known (N = 1.05 taken)', 'standard diode from vf 1V at 1A, slope not known (N = 1.8 taken)']);
+    const no = net(d, { refs: ['D3', 'D4', 'D5', 'D6'] });
+    expect(no.text).toBeUndefined();
+    expect(no.unmodelled.map((u) => `${u.ref}: ${u.why}`)).toEqual([
+      'D3: a zener diode: its breakdown is not modelled',
+      'D4: a tvs diode: its breakdown is not modelled',
+      'D5: no vf (forward voltage at current)',
+      'D6: a diode with 4 pins (a bridge)',
+    ]);
   });
 });

@@ -1,12 +1,14 @@
 /**
  * The SPICE netlist of a selection of parts: a block or a list of refdes, written as a flat deck
- * that ngspice reads. Pure: the same design gives the same text. Step 1 models generic resistors,
- * capacitors, inductors and resistor arrays from their values; anything else is unmodelled, and then
- * there is no text. See docs/design/simulation-netlist.md.
+ * that ngspice reads. Pure: the same design gives the same text. Generic resistors, resistor arrays,
+ * capacitors (with esr), inductors (with dcr), LEDs and diodes (from vf at current) are modelled from
+ * their params; anything else is unmodelled, and then there is no text. See docs/design/simulation-netlist.md.
  */
+import { diodeKind } from '@4k7/parts';
 import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type QueryError } from '@4k7/schema';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { findBlock } from './blocklayout.ts';
+import { polarityOf } from './marks.ts';
 import { cardOf, closest, findComponent, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, type NetPin } from './doc.ts';
 import { reviewScopes } from './review.ts';
 
@@ -49,12 +51,22 @@ export function spiceNodeName(name: string): string {
   return s === '0' || s === 'gnd' || /^(nc|x)_/.test(s) ? `n_${s}` : s;
 }
 
-/** A generic element's letter, value param, unit and what it is called. */
-const GENERIC: Partial<Record<PartCard['category'], { letter: string; param: string; unit: string; what: string; ideal: string }>> = {
-  resistor: { letter: 'R', param: 'resistance', unit: 'Ω', what: 'resistor', ideal: '' },
-  capacitor: { letter: 'C', param: 'capacitance', unit: 'F', what: 'capacitor', ideal: ' (no esr)' },
-  inductor: { letter: 'L', param: 'inductance', unit: 'H', what: 'inductor', ideal: ' (no dcr)' },
+/** A generic element's letter, value param, unit, what it is called and its series loss param. */
+const GENERIC: Partial<Record<PartCard['category'], { letter: string; param: string; unit: string; what: string; loss?: string }>> = {
+  resistor: { letter: 'R', param: 'resistance', unit: 'Ω', what: 'resistor' },
+  capacitor: { letter: 'C', param: 'capacitance', unit: 'F', what: 'capacitor', loss: 'esr' },
+  inductor: { letter: 'L', param: 'inductance', unit: 'H', what: 'inductor', loss: 'dcr' },
 };
+
+/** A diode's emission coefficient by kind, as no second point gives its slope (§5 question 7). */
+const SLOPE: Record<string, number> = { led: 2, standard: 1.8, schottky: 1.05 };
+/** The thermal voltage kT/q at 25 °C. */
+const VT = (1.380649e-23 * 298.15) / 1.602176634e-19;
+
+/** A diode's saturation current from one point of its forward curve: IS = I / (exp(Vf / (N·Vt)) − 1) at 25 °C. */
+export function diodeIs(vf: number, current: number, n: number): number {
+  return current / Math.expm1(vf / (n * VT));
+}
 
 /** The selected component ids, or the query's error. */
 function select(d: Design, sel: SpiceSelection): string[] | QueryError {
@@ -89,14 +101,46 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
   // Elements: [name, terminals as net ids or nc nodes, value] per component; connectors and pad-only parts have none.
   const unmodelled: SpiceNetlist['unmodelled'] = [];
   const elements: SpiceNetlist['elements'] = [];
+  // A pin is a net id, or a node of its own ({ nc }: an unconnected pin, or a node inside a model).
   const lines: { name: string; pins: (string | { nc: string })[]; value: string }[] = [];
+  const models: string[] = [];
+  const partNotes: string[] = [];
   const nets = new Set<string>();
   for (const c of comps) {
     const card = cardOf(d, c.part);
-    const term = (p: string) => c.pins[p] ?? { nc: `nc_${c.refdes.toLowerCase().replace(/[^a-z0-9_]/g, '_')}_${p.toLowerCase().replace(/[^a-z0-9_]/g, '_')}` };
+    const slug = (x: string) => x.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const term = (p: string) => c.pins[p] ?? { nc: `nc_${slug(c.refdes)}_${slug(p)}` };
+    const num = (param: string, unit: string) => parseAs(c.params[param], paramsOf(card!)[param]?.unit ?? unit);
+    const named = (letter: string) => (c.refdes.toUpperCase().startsWith(letter) ? c.refdes : `${letter}${c.refdes}`);
+    const board = multi ? { board: boardNameOf(d, boardOf(d, c)) } : {};
     for (const n of Object.values(c.pins)) nets.add(n);
     if (!card) { unmodelled.push({ ref: c.refdes, part: c.part, why: 'its part card is missing' }); continue; }
     if (card.category === 'connector' || card.padOnly) continue;
+    if (card.category === 'led' || card.category === 'diode') {
+      const kind = card.category === 'led' ? 'led' : diodeKind(card, c.params);
+      const what = kind === 'led' ? 'LED' : kind === 'schottky' ? 'Schottky diode' : `${kind.replace('_', ' ')} diode`;
+      const pol = polarityOf(card);
+      const vf = num('vf', 'V');
+      const i = num('current', 'A');
+      const why =
+        card.pins.length !== 2 ? `a diode with ${card.pins.length} pins (a bridge)`
+        : !SLOPE[kind] ? `a ${what}: its breakdown is not modelled`
+        : !pol || pol === 'unknown' || pol.kind !== 'cathode' ? 'its pins do not say which is the cathode (set_polarity)'
+        : !(vf !== null && vf > 0) ? `no vf (forward voltage at current)`
+        : !(i !== null && i > 0) ? 'no current (the current vf is stated at)'
+        : '';
+      if (why) { unmodelled.push({ ref: c.refdes, part: c.part, why }); continue; }
+      const k = (pol as { pin: string }).pin;
+      const a = card.pins.find((p) => p.number !== k)!.number;
+      const model = `dm_${slug(c.refdes)}`;
+      const name = named('D');
+      models.push(`.model ${model} D (IS=${diodeIs(vf!, i!, SLOPE[kind]!).toExponential(4)} N=${SLOPE[kind]})`);
+      lines.push({ name, pins: [term(a), term(k)], value: model });
+      const taken = `${what} from vf ${formatQuantity(vf!, 'V')} at ${formatQuantity(i!, 'A')}, slope not known (N = ${SLOPE[kind]} taken)`;
+      elements.push({ ref: c.refdes, part: c.part, ...board, model: 'params', names: [name], taken });
+      partNotes.push(`${c.refdes}: ${taken}.`);
+      continue;
+    }
     const g = GENERIC[card.category];
     const pairs = card.swapGroups?.find((s) => s.name === 'resistors' && s.members.every((m) => m.length === 2))?.members;
     const two = card.pins.length === 2 ? [card.pins.map((p) => p.number).sort(natCmp) as [string, string]] : undefined;
@@ -106,12 +150,22 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
       continue;
     }
     const text = c.params[g.param];
-    const v = parseAs(text, paramsOf(card)[g.param]?.unit ?? g.unit);
+    const v = num(g.param, g.unit);
     if (v === null || !(v > 0)) { unmodelled.push({ ref: c.refdes, part: c.part, why: text ? `${g.param} "${text}" is not a value` : `no ${g.param}` }); continue; }
-    const base = c.refdes.toUpperCase().startsWith(g.letter) ? c.refdes : `${g.letter}${c.refdes}`;
+    const loss = g.loss ? num(g.loss, 'Ω') : null;
+    if (g.loss && c.params[g.loss] && !(loss !== null && loss > 0)) { unmodelled.push({ ref: c.refdes, part: c.part, why: `${g.loss} "${c.params[g.loss]}" is not a value above 0` }); continue; }
+    const base = named(g.letter);
     const names = ends.map((_, i) => (ends.length > 1 ? `${base}_${i + 1}` : base));
-    ends.forEach(([a, b], i) => lines.push({ name: names[i]!, pins: [term(a!), term(b!)], value: spiceValue(v) }));
-    elements.push({ ref: c.refdes, part: c.part, ...(multi ? { board: boardNameOf(d, boardOf(d, c)) } : {}), model: 'params', names, taken: `ideal ${g.what}${ends.length > 1 ? `s, ${ends.length} ×` : ''} ${formatQuantity(v, g.unit)}${g.ideal}` });
+    if (loss !== null) {
+      // the series loss on a node inside the model: C a x, R x b
+      const [a, b] = ends[0]!;
+      const x = { nc: `x_${slug(c.refdes)}_1` };
+      names.push(`R${c.refdes}_${g.loss}`);
+      lines.push({ name: names[0]!, pins: [term(a!), x], value: spiceValue(v) }, { name: names[1]!, pins: [x, term(b!)], value: spiceValue(loss) });
+    } else ends.forEach(([a, b], i) => lines.push({ name: names[i]!, pins: [term(a!), term(b!)], value: spiceValue(v) }));
+    const taken = loss !== null ? `${g.what} ${formatQuantity(v, g.unit)} with ${g.loss} ${formatQuantity(loss, 'Ω')}` : `ideal ${g.what}${ends.length > 1 ? `s, ${ends.length} ×` : ''} ${formatQuantity(v, g.unit)}${g.loss ? ` (no ${g.loss})` : ''}`;
+    elements.push({ ref: c.refdes, part: c.part, ...board, model: 'params', names, taken });
+    if (g.loss && loss === null) partNotes.push(`${c.refdes}: ideal, no ${g.loss}.`);
   }
 
   // Roles: one ground is node 0; a declared rail no selected part drives is a supply; a net reaching outside is a port.
@@ -166,7 +220,9 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
   for (const l of lines) for (const p of l.pins) if (typeof p === 'string' && !order.includes(p)) order.push(p);
   for (const n of netList) if (!order.includes(n.id)) order.push(n.id);
   const nodes = order.map((id) => ({ node: node.get(id)!, net: d.nets[id]!.name, netId: id }));
-  notes.push('Nominal values; ideal parts. .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.');
+  notes.push(...partNotes);
+  if (comps.some((c) => ['capacitor', 'inductor'].includes(cardOf(d, c.part)?.category ?? ''))) notes.push("Not modelled: a ceramic capacitor's loss under DC bias, an inductor's saturation, temperature coefficients.");
+  notes.push('Nominal values. .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.');
   if (unmodelled.length) notes.push(`Not written: ${unmodelled.length} part${unmodelled.length > 1 ? 's are' : ' is'} not modelled. Export a smaller set with refs, or give the parts a model.`);
   const answer: SpiceNetlist = { nodes, ports, sources, elements, unmodelled, notes };
   if (unmodelled.length) return answer;
@@ -175,6 +231,7 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
   const text = [
     `* 4k7: ${d.name}, ${what} (${comps.map((c) => c.refdes).join(' ')})`,
     ...nodes.map((n) => `* node ${n.node} = net ${n.net}${role.has(n.netId) ? ` (${role.get(n.netId)})` : ''}`),
+    ...models,
     ...lines.map((l) => `${l.name} ${l.pins.map((p) => (typeof p === 'string' ? node.get(p)! : p.nc)).join(' ')} ${l.value}`),
     ...sources.map((s) => `V_${s.node} ${s.node} 0 DC ${spiceValue(s.volts)}`),
     '.options rshunt=1e12',

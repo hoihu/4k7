@@ -2,7 +2,8 @@
 
 > Package P2 of the [roadmap](../ROADMAP.md). Status: in progress, 2026-12-31. Built: step 1
 > (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
-> its goldens and lint in `packages/kernel/test/spice.test.ts`). It comes after P1
+> its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
+> and DCR in series; LEDs and diodes from `vf` at `current`). Step 2b (tolerance comments, `opts.values`) is next. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
@@ -175,7 +176,8 @@ same text for the same design. It is in the kernel because it needs `netMembers`
 when anything is unmodelled, everything but `text`.
 
 - **Deck.** The first line is a comment title (ngspice always takes line 1 as the title). Then the node map as
-  comments, then models (each card's once, in part id order), then elements in refdes order (`natCmp`), then
+  comments, then models (one per modelled diode or LED, `dm_<ref>`, in refdes order, as its IS comes from the
+  component's own `vf` and `current`), then elements in refdes order (`natCmp`), then
   sources and `.options rshunt`, then `.end`. The node map lists the nodes in the order the elements first use
   them, and the deck is ASCII (a mate is `J2-J3` in its comments). The deck has no analysis: P3 adds `.op`/`.tran`/`.ac`, and the
   tests add theirs. It is flat, not a `.subckt`, so ngspice's results say `v(fb)` and map straight back to
@@ -185,10 +187,11 @@ when anything is unmodelled, everything but `text`.
   `p3v3`, `D-` → `dn`, `/SDA` → `_sda`. A name that would be `0`, `gnd` (ngspice's other ground) or start with
   the reserved prefixes `nc_`/`x_` gets `n_` in front. Collisions (`VOUT` and `Vout`) get `_2`, `_3` in net id
   order. `nodes` maps every node to its net name and id, so a result always comes back to a 4k7 net. Nodes
-  inside a model (ESR, DCR) are `x_<ref>_<k>`.
+  inside a model (ESR, DCR) are `x_<ref>_<k>` (`x_c2_1`).
 - **Elements.** The element is named by its SPICE letter and the refdes: the refdes as it is where it already
   starts with the letter (`R6`, `C5`, `L1`, `D1`), else letter + refdes (`XU1`, `DLED3`). The parts of one
-  component get suffixes (`RN1_1` … `RN1_4`, `XU1_A`, `XU1_B`).
+  component get suffixes (`RN1_1` … `RN1_4`, `XU1_A`, `XU1_B`). An ESR or DCR is `R<ref>_esr` / `R<ref>_dcr`
+  (`RC2_esr`), so it cannot take the name of a resistor in the design.
 - **Values.** Numbers are written with SPICE suffixes `f p n u m k meg g t`, never `M` (milli in SPICE, mega
   in 4k7's `parseQuantity`) and never `µ`. A value goes through `parseAs` → number → SPICE text, so "4k7", "4.7k"
   and "4700" all give `4.7k`.
@@ -204,14 +207,16 @@ namespace: an imported resistor with a `resistance` too.
 | resistor array | one `R` per pair of its `resistors` swap group | no `resistance` |
 | capacitor | `C a b <capacitance>`; with `esr`: `C a x <c>` + `R x b <esr>` | no `capacitance` |
 | inductor | `L a b <inductance>`; with `dcr`: `L a x <l>` + `R x b <dcr>` | no `inductance` |
-| led | `D a k <model>`, `.model <part> D (IS=… N=2)` from `vf` at `current` | no `vf` or no `current` |
-| diode (`type` standard or schottky) | as the LED, N = 1.8 standard, 1.05 Schottky, `vf` at `current` | no `vf`, or `type` zener/tvs, or not two pins (a bridge) |
+| led | `D a k dm_<ref>`, `.model dm_<ref> D (IS=… N=2)` from `vf` at `current` | no `vf` or no `current`; pins that do not say the cathode |
+| diode (`type` standard or schottky, else as its symbol reads it: `diodeKind`) | as the LED, N = 1.8 standard, 1.05 Schottky, `vf` at `current` | no `vf` or `current`, or a zener/tvs, or not two pins (a bridge) |
 | connector, `padOnly` | no element; their nets are ports | |
 | anything else | the card's model (below) | no model on the card |
 
 A diode's IS comes from its one point: IS = I / (exp(Vf / (N·Vt)) − 1) at 25 °C. This is the "LED/diode from
-Vf" of the brief, and it is labelled: "D1: diode from vf 2.0 V at 20 mA, slope not known (N = 2 taken)". There
-is no series resistance and no breakdown. Without `esr`/`dcr` a capacitor or inductor is ideal, and the answer
+Vf" of the brief, and it is labelled: "D1: LED from vf 2V at 20mA, slope not known (N = 2 taken)". There
+is no series resistance and no breakdown. IS is written as `2.4976e-19` (five figures), not with a suffix. ngspice
+simulates at 27 °C unless told otherwise, so step 4's check of the fitted point sets `.temp 25` (or the fit is
+off by about a quarter). Without `esr`/`dcr` a capacitor or inductor is ideal, and the answer
 says so for each part ("C5: ideal, no esr"). That holds the line P1 drew: what is taken, not stated, is named in
 every answer. A ceramic's DC-bias loss, an inductor's saturation and temperature coefficients are not modelled,
 and the notes say so once.
@@ -219,7 +224,7 @@ and the notes say so once.
 The new params, by category in `CATEGORY_PARAMS` so cards and older designs take them without a migration:
 - `esr` (Ω) on capacitors;
 - `dcr` (Ω) on inductors;
-- `vf` (V, "at `current`") on diodes.
+- `vf` (V, "at `current`") on diodes (and on LEDs, for an imported LED card that does not declare it).
 
 `generic:D`'s `current` is its rating, and a datasheet's Vf is usually stated at the rated current (B340A 0.5 V
 at 3 A), so `vf` is "at `current`" there. On an LED, `current` is its operating current, as P1 reads it.

@@ -77,11 +77,14 @@ export const UNIVERSAL_PARAMS: Record<string, ParamSpec> = {
 /**
  * Parameters a component has by its card's category, unless the card declares its own: a capacitor's,
  * an inductor's tolerance, an LED's spread of Vf. Resistor cards declare theirs. See docs/design/tolerances.md.
+ * Also what the simulation netlist models a part from: a capacitor's esr, an inductor's dcr, a diode's or
+ * LED's vf at its current. See docs/design/simulation-netlist.md.
  */
 export const CATEGORY_PARAMS: Partial<Record<PartCategory, Record<string, ParamSpec>>> = {
-  capacitor: { tolerance: { description: 'e.g. 10%, 5% for C0G' } },
-  inductor: { tolerance: { description: 'e.g. 20%' } },
-  led: { tolerance: { description: 'Spread of the forward voltage (vf), e.g. 10%' } },
+  capacitor: { tolerance: { description: 'e.g. 10%, 5% for C0G' }, esr: { unit: 'Ω', description: 'Equivalent series resistance, from the datasheet; the simulation netlist puts it in series' } },
+  inductor: { tolerance: { description: 'e.g. 20%' }, dcr: { unit: 'Ω', description: 'DC resistance of the winding, from the datasheet; the simulation netlist puts it in series' } },
+  diode: { vf: { unit: 'V', description: 'Forward voltage at current (the rated current), from the datasheet; the simulation netlist fits the diode to it' } },
+  led: { tolerance: { description: 'Spread of the forward voltage (vf), e.g. 10%' }, vf: { unit: 'V', description: 'Forward voltage at current (the operating current)' } },
 };
 
 /** The parameters a component of this card may carry: the card's own plus the universal ones. */
