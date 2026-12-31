@@ -27,10 +27,17 @@ Screen space belongs to the design. Chrome has to earn its pixels.
 3. **One inspector, tabbed.** Issues · Ledger · Spec · History · Selection share one 280 px column in the
    schematic, and one closable drawer in layout. The Spec tab has the spec's counts on top and one row
    per item, violated first, with its status and the boards it names; a row opens to how each verifier came
-   out ([spec](spec.md) §7). The user adds an item (a field on top), changes its text (in the opened row)
+   out ([spec](spec.md) §7). A verifier that reads a tolerance band (`net.voltage` where a divider or fixed
+   regulator makes the net, `led.current`, `net.rc_time`) shows, under its line, the band in the kernel's words
+   with the nominal value (and, on an RSS basis, that the item is held to RSS), then the inputs it comes from
+   (`get_tolerances`: "reference 0.772–0.828 V from U1's card and R1/R2 at 5 % (stated)"), on a design of
+   several boards the board of each part, and last the verdict and the fix from the kernel's message
+   ([tolerances](tolerances.md) §5, step 6). The user adds an item (a field on top), changes its text (in the opened row)
    and removes it (its ✕), ticks a manual verifier (its checkbox) and confirms an assumed item (Confirm),
    each a user edit through `specify` / `remove_spec` like any other: undoable, in History.
-   With one part selected, Selection ends with a read-only Why section from `explain` ([agent-workflows](agent-workflows.md) §6).
+   With one part selected, Selection ends with a read-only Why section from `explain` ([agent-workflows](agent-workflows.md) §6);
+   for a part of a recognised circuit (`get_tolerances`) it also says the circuit: a feedback divider's resistor
+   "Feedback divider R1/R2 at U1.VSNS sets +5V, whose band is 4.42–5.61 V worst case (RSS 4.64–5.33 V)" (rounded from `get_tolerances`, so its last digit can differ from the Spec tab's).
    Once the design has a review record, Issues ends with a Reviews section: one row per review scope
    (`KernelState.reviews`, the `get_review_scopes` scopes with each record's cost), such as
    `Power in: reviewed, 2 findings, 14.2k tokens, 38 s`, "tokens unknown" where the run did not report them,

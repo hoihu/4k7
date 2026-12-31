@@ -4,6 +4,7 @@
  * explain). Read-only; where nothing is recorded it says so. See docs/design/agent-workflows.md §6.
  */
 import type { ExplainAnswer, ExplainNetAnswer, ExplainValueAnswer, Provenance } from '@4k7/schema';
+import { bandRange, type TolCircuit, type TolerancesAnswer } from './specdoc.ts';
 
 export interface WhySection {
   /** A part: sheet, board (a design of several boards) and functional block, in one line. A net: its boards on a design of several, else empty. */
@@ -14,6 +15,8 @@ export interface WhySection {
   attrs: { text: string; set_by: string }[];
   /** A part's values (set_param names) with who set each and the calc call behind it; `bad`: its result is not the value. Empty for a net. */
   values: { text: string; set_by: string; calc?: string; bad: boolean }[];
+  /** The circuits it is part of (get_tolerances): a feedback divider with the rail it sets and that rail's band; empty for a net. */
+  circuits: string[];
   /** Spec items that name or count it; `status` with "· assumed" where the user has not confirmed it. */
   spec: { text: string; status: string; bad: boolean }[];
   ledger: ExplainAnswer['ledger'];
@@ -61,11 +64,30 @@ function common(a: Pick<ExplainAnswer, 'history' | 'spec' | 'ledger' | 'waivers'
   };
 }
 
-/** The Why section of a part; with its value answer (explain { value }) also its values and the calc call behind each. */
-export function whySection(a: ExplainAnswer, v?: ExplainValueAnswer): WhySection {
+/** A circuit a part is in, in words: "Feedback divider R1/R2 at U1.VSNS sets +5V, whose band is 4.43–5.61 V worst case (RSS 4.64–5.33 V)". */
+function circuitText(c: TolCircuit): string {
+  const ref = (name: string) => c.inputs.find((i) => i.name === name)?.ref ?? '?';
+  switch (c.kind) {
+    case 'divider':
+      return `Feedback divider ${ref('Rt')}/${ref('Rb')} at ${ref('Vref')} sets ${c.at}, whose band is ${bandRange(c)}`;
+    case 'regulator':
+      return `Fixed regulator ${c.parts[0]} makes ${c.at}, whose band is ${bandRange(c)}`;
+    case 'led':
+      return `LED ${c.at} with ${ref('R')}: its current is ${bandRange(c)}`;
+    case 'rc':
+      return `RC node ${c.at} (${c.parts.join(', ')}): its time constant is ${bandRange(c)}`;
+  }
+}
+
+/**
+ * The Why section of a part; with its value answer (explain { value }) also its values and the calc call behind each,
+ * and with the design's get_tolerances answer the circuits it is in (docs/design/tolerances.md §5, step 6).
+ */
+export function whySection(a: ExplainAnswer, v?: ExplainValueAnswer, tol?: TolerancesAnswer | null): WhySection {
   const c = common(a);
   return {
     ...c,
+    circuits: (tol?.circuits ?? []).filter((x) => x.parts.includes(a.ref)).map(circuitText),
     values: (v?.params ?? []).map((p) => ({
       text: `${p.param} ${p.value}`,
       set_by: setByText(v!.history, p.param, p.value, p.set_by),
@@ -87,6 +109,7 @@ export function whyNetSection(a: ExplainNetAnswer): WhySection {
     where: a.boards ? `${a.boards.length === 1 ? 'board' : 'boards'} ${a.boards.join(', ')}` : '',
     attrs: a.attrs.map((x) => ({ text: `${x.attr} ${x.value}`, set_by: setByText(a.history, x.attr, x.value, x.set_by) })),
     values: [],
+    circuits: [],
     mates: a.mates.map((m) => `${m.a} ↔ ${m.b} (${m.kind}): ${m.pins.join(', ')}`),
     card: null,
   };
