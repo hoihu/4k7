@@ -1,0 +1,184 @@
+/**
+ * The SPICE netlist of a selection of parts: a block or a list of refdes, written as a flat deck
+ * that ngspice reads. Pure: the same design gives the same text. Step 1 models generic resistors,
+ * capacitors, inductors and resistor arrays from their values; anything else is unmodelled, and then
+ * there is no text. See docs/design/simulation-netlist.md.
+ */
+import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type QueryError } from '@4k7/schema';
+import { boardNameOf, boardOf, multiBoard } from './boards.ts';
+import { findBlock } from './blocklayout.ts';
+import { cardOf, closest, findComponent, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, type NetPin } from './doc.ts';
+import { reviewScopes } from './review.ts';
+
+/** What to export: a block by its title (with the parts the schematic guesses into it) or parts by refdes, not both. */
+export interface SpiceSelection {
+  block?: string;
+  refs?: string[];
+}
+
+export interface SpiceCrossing {
+  /** The boards the net's outside pins or its source are on, other than the selection's own. */
+  boards: string[];
+  /** The mates carrying the net, "J2–J3". */
+  mates: string[];
+}
+
+export interface SpiceNetlist {
+  /** The deck; absent when a part is unmodelled. */
+  text?: string;
+  nodes: { node: string; net: string; netId: string }[];
+  ports: { node: string; net: string; outside: string[]; crosses?: SpiceCrossing }[];
+  sources: { node: string; net: string; volts: number; from: 'declared'; crosses?: SpiceCrossing }[];
+  elements: { ref: string; part: string; board?: string; model: 'params'; names: string[]; taken: string }[];
+  unmodelled: { ref: string; part: string; why: string }[];
+  notes: string[];
+}
+
+/** A number as SPICE writes it: 4700 → 4.7k, 1e6 → 1meg, 1e-7 → 100n. Never M (milli in SPICE) or µ. */
+export function spiceValue(v: number): string {
+  if (v === 0) return '0';
+  const n = Number(v.toPrecision(6));
+  const [scale, suffix] = SUFFIXES.find(([s]) => Math.abs(n) >= s * (1 - 1e-12)) ?? SUFFIXES[SUFFIXES.length - 1]!;
+  return `${Number((n / scale).toPrecision(6))}${suffix}`;
+}
+const SUFFIXES: [number, string][] = [[1e12, 't'], [1e9, 'g'], [1e6, 'meg'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'u'], [1e-9, 'n'], [1e-12, 'p'], [1e-15, 'f']];
+
+/** A net's name as a node: lowercased, + → p, - → n, anything else outside [a-z0-9_] → _, and n_ before 0, gnd, nc_…, x_…. */
+export function spiceNodeName(name: string): string {
+  const s = name.toLowerCase().replace(/\+/g, 'p').replace(/-/g, 'n').replace(/[^a-z0-9_]/g, '_') || '_';
+  return s === '0' || s === 'gnd' || /^(nc|x)_/.test(s) ? `n_${s}` : s;
+}
+
+/** A generic element's letter, value param, unit and what it is called. */
+const GENERIC: Partial<Record<PartCard['category'], { letter: string; param: string; unit: string; what: string; ideal: string }>> = {
+  resistor: { letter: 'R', param: 'resistance', unit: 'Ω', what: 'resistor', ideal: '' },
+  capacitor: { letter: 'C', param: 'capacitance', unit: 'F', what: 'capacitor', ideal: ' (no esr)' },
+  inductor: { letter: 'L', param: 'inductance', unit: 'H', what: 'inductor', ideal: ' (no dcr)' },
+};
+
+/** The selected component ids, or the query's error. */
+function select(d: Design, sel: SpiceSelection): string[] | QueryError {
+  if (!!sel.block === !!sel.refs) return queryError('Give either block (a title) or refs (a list of refdes), not both.', 'INVALID_OP', []);
+  if (sel.refs) {
+    const ids: string[] = [];
+    for (const r of sel.refs) {
+      const c = findComponent(d, r);
+      if (!c) return queryError(`No component "${r}".`, 'REF_UNKNOWN', closest(r, Object.values(d.components).map((x) => x.refdes)));
+      ids.push(c.id);
+    }
+    return [...new Set(ids)];
+  }
+  const b = findBlock(d, sel.block!);
+  const scope = b && reviewScopes(d).find((s) => 'block' in s.scope && s.scope.block === b.title);
+  if (!scope) return queryError(`No block "${sel.block}".`, 'INVALID_OP', closest(sel.block!, (d.description?.blocks ?? []).map((x) => x.title)));
+  return scope.parts;
+}
+
+/** The netlist of a selection, with its nodes, ports, sources, elements, the parts it cannot model and notes. */
+export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | QueryError {
+  const picked = select(d, sel);
+  if (!Array.isArray(picked)) return picked;
+  const comps = picked.map((id) => d.components[id]!).filter((c) => !c.dnp).sort((a, b) => natCmp(a.refdes, b.refdes));
+  const inSel = new Set(comps.map((c) => c.id));
+  const members = netMembers(d);
+  const multi = multiBoard(d);
+  const notes: string[] = [];
+  const dnp = picked.map((id) => d.components[id]!).filter((c) => c.dnp).map((c) => c.refdes).sort(natCmp);
+  if (dnp.length) notes.push(`Left out, not fitted (dnp): ${dnp.join(', ')}.`);
+
+  // Elements: [name, terminals as net ids or nc nodes, value] per component; connectors and pad-only parts have none.
+  const unmodelled: SpiceNetlist['unmodelled'] = [];
+  const elements: SpiceNetlist['elements'] = [];
+  const lines: { name: string; pins: (string | { nc: string })[]; value: string }[] = [];
+  const nets = new Set<string>();
+  for (const c of comps) {
+    const card = cardOf(d, c.part);
+    const term = (p: string) => c.pins[p] ?? { nc: `nc_${c.refdes.toLowerCase().replace(/[^a-z0-9_]/g, '_')}_${p.toLowerCase().replace(/[^a-z0-9_]/g, '_')}` };
+    for (const n of Object.values(c.pins)) nets.add(n);
+    if (!card) { unmodelled.push({ ref: c.refdes, part: c.part, why: 'its part card is missing' }); continue; }
+    if (card.category === 'connector' || card.padOnly) continue;
+    const g = GENERIC[card.category];
+    const pairs = card.swapGroups?.find((s) => s.name === 'resistors' && s.members.every((m) => m.length === 2))?.members;
+    const two = card.pins.length === 2 ? [card.pins.map((p) => p.number).sort(natCmp) as [string, string]] : undefined;
+    const ends = card.category === 'resistor' ? (pairs ?? two) : two;
+    if (!g || !ends) {
+      unmodelled.push({ ref: c.refdes, part: c.part, why: g ? `a ${g.what} with ${card.pins.length} pins` : `${card.category}: no model on its card (set_model comes in a later step)` });
+      continue;
+    }
+    const text = c.params[g.param];
+    const v = parseAs(text, paramsOf(card)[g.param]?.unit ?? g.unit);
+    if (v === null || !(v > 0)) { unmodelled.push({ ref: c.refdes, part: c.part, why: text ? `${g.param} "${text}" is not a value` : `no ${g.param}` }); continue; }
+    const base = c.refdes.toUpperCase().startsWith(g.letter) ? c.refdes : `${g.letter}${c.refdes}`;
+    const names = ends.map((_, i) => (ends.length > 1 ? `${base}_${i + 1}` : base));
+    ends.forEach(([a, b], i) => lines.push({ name: names[i]!, pins: [term(a!), term(b!)], value: spiceValue(v) }));
+    elements.push({ ref: c.refdes, part: c.part, ...(multi ? { board: boardNameOf(d, boardOf(d, c)) } : {}), model: 'params', names, taken: `ideal ${g.what}${ends.length > 1 ? `s, ${ends.length} ×` : ''} ${formatQuantity(v, g.unit)}${g.ideal}` });
+  }
+
+  // Roles: one ground is node 0; a declared rail no selected part drives is a supply; a net reaching outside is a port.
+  const live = (m: NetPin) => !m.comp.dnp;
+  const netList = [...nets].filter((id) => d.nets[id]).sort(natCmp).map((id) => d.nets[id]!);
+  const grounds = netList.filter(isGroundNet);
+  const pinCount = (n: Net) => (members.get(n.id) ?? []).filter(live).length;
+  const ground = grounds.find((n) => n.name.toUpperCase() === 'GND') ?? [...grounds].sort((a, b) => pinCount(b) - pinCount(a))[0];
+  if (grounds.length > 1) notes.push(`Several grounds: ${ground!.name} is node 0, ${grounds.filter((n) => n !== ground).map((n) => n.name).join(', ')} a port.`);
+  const label = (m: NetPin) => `${m.comp.refdes}.${m.pin.name}`;
+  const node = new Map<string, string>();
+  const used = new Set<string>(['0']);
+  for (const n of netList) {
+    if (n === ground) { node.set(n.id, '0'); continue; }
+    const base = spiceNodeName(n.name);
+    let name = base;
+    for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
+    used.add(name);
+    node.set(n.id, name);
+  }
+  const crossing = (n: Net, outside: NetPin[]): SpiceCrossing | undefined => {
+    if (!multi) return undefined;
+    const own = new Set(comps.filter((c) => Object.values(c.pins).includes(n.id)).map((c) => boardOf(d, c)));
+    const boards = [...new Set(outside.map((m) => boardOf(d, m.comp)))].filter((b) => !own.has(b));
+    if (!boards.length) return undefined;
+    const on = (id: string) => Object.values(d.components[id]?.pins ?? {}).includes(n.id);
+    const mates = Object.values(d.mates ?? {}).filter((m) => on(m.a) && on(m.b)).map((m) => `${d.components[m.a]!.refdes}–${d.components[m.b]!.refdes}`).sort(natCmp);
+    return { boards: boards.map((b) => boardNameOf(d, b)), mates };
+  };
+  // The deck stays ASCII: J2-J3 in its comments, J2–J3 in the answer.
+  const via = (x?: SpiceCrossing) => (x ? `; on ${x.boards.join(', ')}${x.mates.length ? `, through ${x.mates.join(', ').replace(/–/g, '-')}` : ''}` : '');
+  const ports: SpiceNetlist['ports'] = [];
+  const sources: SpiceNetlist['sources'] = [];
+  const role = new Map<string, string>();
+  for (const n of netList) {
+    if (n === ground) continue;
+    const all = (members.get(n.id) ?? []).filter(live);
+    const outside = all.filter((m) => !inSel.has(m.comp.id));
+    const x = crossing(n, outside);
+    const driven = all.some((m) => inSel.has(m.comp.id) && m.pin.type === 'pwr_out');
+    if (!isGroundNet(n) && isPowerNet(n) && n.attrs.voltage !== undefined && !driven) {
+      sources.push({ node: node.get(n.id)!, net: n.name, volts: n.attrs.voltage, from: 'declared', ...(x ? { crosses: x } : {}) });
+      role.set(n.id, `supply ${n.attrs.voltage} V, declared${via(x)}`);
+    } else if (outside.length || isGroundNet(n) || n.attrs.external || isPowerNet(n) || all.some((m) => inSel.has(m.comp.id) && (cardOf(d, m.comp.part)?.category === 'connector' || cardOf(d, m.comp.part)?.padOnly))) {
+      ports.push({ node: node.get(n.id)!, net: n.name, outside: outside.map(label), ...(x ? { crosses: x } : {}) });
+      role.set(n.id, `port${outside.length ? `: ${outside.map(label).join(', ')}` : ''}${via(x)}`);
+    }
+  }
+
+  // The node list in the order the elements first use them, then the nets only a connector touches.
+  const order: string[] = [];
+  for (const l of lines) for (const p of l.pins) if (typeof p === 'string' && !order.includes(p)) order.push(p);
+  for (const n of netList) if (!order.includes(n.id)) order.push(n.id);
+  const nodes = order.map((id) => ({ node: node.get(id)!, net: d.nets[id]!.name, netId: id }));
+  notes.push('Nominal values; ideal parts. .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.');
+  if (unmodelled.length) notes.push(`Not written: ${unmodelled.length} part${unmodelled.length > 1 ? 's are' : ' is'} not modelled. Export a smaller set with refs, or give the parts a model.`);
+  const answer: SpiceNetlist = { nodes, ports, sources, elements, unmodelled, notes };
+  if (unmodelled.length) return answer;
+
+  const what = sel.block ? `block "${findBlock(d, sel.block)!.title}"` : 'parts';
+  const text = [
+    `* 4k7: ${d.name}, ${what} (${comps.map((c) => c.refdes).join(' ')})`,
+    ...nodes.map((n) => `* node ${n.node} = net ${n.net}${role.has(n.netId) ? ` (${role.get(n.netId)})` : ''}`),
+    ...lines.map((l) => `${l.name} ${l.pins.map((p) => (typeof p === 'string' ? node.get(p)! : p.nc)).join(' ')} ${l.value}`),
+    ...sources.map((s) => `V_${s.node} ${s.node} 0 DC ${spiceValue(s.volts)}`),
+    '.options rshunt=1e12',
+    '.end',
+  ];
+  return { text: `${text.join('\n')}\n`, ...answer };
+}

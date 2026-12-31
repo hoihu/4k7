@@ -1,0 +1,8 @@
+* 4k7: two-boards, parts (J3 R4)
+* node p3v3 = net +3V3 (supply 3.3 V, declared; on Main, through J2-J3)
+* node led_a = net LED_A (port: D2.A)
+* node 0 = net GND
+R4 p3v3 led_a 1k
+V_p3v3 p3v3 0 DC 3.3
+.options rshunt=1e12
+.end

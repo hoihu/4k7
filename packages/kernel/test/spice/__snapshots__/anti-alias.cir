@@ -1,0 +1,8 @@
+* 4k7: opamp-frontend, block "Anti-alias filter" (C5 R6)
+* node adc_in = net ADC_IN (port: J2.2)
+* node 0 = net GND
+* node amp_out = net AMP_OUT (port: R4.2, U1.OUTA)
+C5 adc_in 0 10n
+R6 amp_out adc_in 1k
+.options rshunt=1e12
+.end
