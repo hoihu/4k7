@@ -1,0 +1,9 @@
+* 4k7: buck, parts (R1 R2)
+* node p3v3 = net +3V3 (supply 3.3 V, declared)
+* node fb = net FB (port: U1.VSNS)
+* node 0 = net GND
+R1 p3v3 fb 31.6k
+R2 fb 0 10.2k
+V_p3v3 p3v3 0 DC 3.3
+.options rshunt=1e12
+.end

@@ -1,11 +1,13 @@
 # Simulation netlist and models
 
-> Package P2 of the [roadmap](../ROADMAP.md). Status: design, 2026-12-31. Nothing is built. It comes after P1
+> Package P2 of the [roadmap](../ROADMAP.md). Status: in progress, 2026-12-31. Built: step 1
+> (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
+> its goldens and lint in `packages/kernel/test/spice.test.ts`). It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
-> In short: 4k7 has no SPICE code at all. A grep for `spice`, `ngspice` and `subckt` across `packages`, `tools`
-> and `apps` finds nothing. The only mention outside the roadmap is a user's own MCP server named `spice.simulate`
+> In short: before step 1, 4k7 had no SPICE code at all. A grep for `spice`, `ngspice` and `subckt` across `packages`, `tools`
+> and `apps` found nothing. The only mention outside the roadmap is a user's own MCP server named `spice.simulate`
 > ([ai-loop](ai-loop.md) §5). The netlist the writer needs is already in the design: `Component.pins` and
 > `netMembers`, with blocks from `blockAssignment` as the reviewers' scopes use them. The KiCad export (X2)
 > gives nothing to reuse here, because it writes a drawn schematic and lets KiCad make the netlist. The part
@@ -104,12 +106,12 @@ KiCad's `Sim.*` fields from the same generic models, so KiCad's own simulator wo
    filter" }` returns:
 
    ```spice
-   * 4k7: opamp-frontend, block "Anti-alias filter" (R6 C5)
-   * node amp_out = net AMP_OUT (port: U1.OUTA, R4 outside the block)
+   * 4k7: opamp-frontend, block "Anti-alias filter" (C5 R6)
    * node adc_in = net ADC_IN (port: J2.2)
    * node 0 = net GND
-   R6 amp_out adc_in 1k
+   * node amp_out = net AMP_OUT (port: R4.2, U1.OUTA)
    C5 adc_in 0 10n
+   R6 amp_out adc_in 1k
    .options rshunt=1e12
    .end
    ```
@@ -174,7 +176,8 @@ when anything is unmodelled, everything but `text`.
 
 - **Deck.** The first line is a comment title (ngspice always takes line 1 as the title). Then the node map as
   comments, then models (each card's once, in part id order), then elements in refdes order (`natCmp`), then
-  sources and `.options rshunt`, then `.end`. The deck has no analysis: P3 adds `.op`/`.tran`/`.ac`, and the
+  sources and `.options rshunt`, then `.end`. The node map lists the nodes in the order the elements first use
+  them, and the deck is ASCII (a mate is `J2-J3` in its comments). The deck has no analysis: P3 adds `.op`/`.tran`/`.ac`, and the
   tests add theirs. It is flat, not a `.subckt`, so ngspice's results say `v(fb)` and map straight back to
   nets. A `.subckt` form with the ports in order, for a user's own simulator, is question 3.
 - **Nodes.** Node names are stable and readable. Ground is `0`. Any other node is the net's name lowercased
@@ -185,7 +188,7 @@ when anything is unmodelled, everything but `text`.
   inside a model (ESR, DCR) are `x_<ref>_<k>`.
 - **Elements.** The element is named by its SPICE letter and the refdes: the refdes as it is where it already
   starts with the letter (`R6`, `C5`, `L1`, `D1`), else letter + refdes (`XU1`, `DLED3`). The parts of one
-  component get suffixes (`RRN1_1` … `RRN1_4`, `XU1_A`, `XU1_B`).
+  component get suffixes (`RN1_1` … `RN1_4`, `XU1_A`, `XU1_B`).
 - **Values.** Numbers are written with SPICE suffixes `f p n u m k meg g t`, never `M` (milli in SPICE, mega
   in 4k7's `parseQuantity`) and never `µ`. A value goes through `parseAs` → number → SPICE text, so "4k7", "4.7k"
   and "4700" all give `4.7k`.
