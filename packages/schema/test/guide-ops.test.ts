@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DESIGN_GUIDE } from '../src/guide.ts';
 import { EditOp, QueryOp } from '../src/ops.ts';
+import { SPEC_BASES, SPEC_MEASURES } from '../src/model.ts';
 import { agentTools } from '../src/tools.ts';
 
 const editOps = EditOp.options.map((o) => o.shape.op.value as string);
@@ -85,5 +86,17 @@ describe('the layout_blocks guide names only ops the agent can call', () => {
       expect(editOps.filter((op) => !edit.has(op)), engine).toEqual([]);
       expect(queryOps.filter((op) => !query.has(op)), engine).toEqual([]);
     }
+  });
+});
+
+describe('the tolerance bullet names only what the agent can call (docs/design/tolerances.md, step 5)', () => {
+  const bullet = DESIGN_GUIDE.split('\n').find((l) => l.startsWith('- Tolerances:'))!;
+
+  it('its ops, queries, measures and basis exist under the names it uses', () => {
+    expect(editOps).toEqual(expect.arrayContaining(['set_regulation', 'set_param']));
+    expect(queryOps).toContain('get_tolerances');
+    for (const m of ['net.voltage', 'led.current', 'net.rc_time']) expect(SPEC_MEASURES as readonly string[], m).toContain(m);
+    expect(SPEC_BASES).toContain('rss');
+    for (const w of ['set_regulation', 'get_tolerances', 'set_param tolerance', 'calc divider', 'vref_min/vref_max', 'led.current', 'net.rc_time', 'basis rss', 'SPEC.VIOLATED', 'mates']) expect(bullet, w).toContain(w);
   });
 });

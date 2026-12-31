@@ -4,7 +4,8 @@
 > circuit functions in `packages/kernel/src/tolerance.ts`, `calc` with tolerances), step 2 (`tolerance` on
 > capacitors, inductors and LEDs, `PartPin.regulates`, `set_regulation`, the three built-in regulators filled in) and step 3 (`recognise` in
 > `tolerance.ts`, `design_query get_tolerances`, `band` on `get_power_tree` rails) and step 4 (the spec's band verifiers: `net.voltage` with the band,
-> `led.current`, `net.rc_time`, `basis`, in `packages/kernel/src/spec.ts`). It depends on A1
+> `led.current`, `net.rc_time`, `basis`, in `packages/kernel/src/spec.ts`) and step 5 (the guide's "Tolerances"
+> bullet, the eval task `tolerance-divider`). It depends on A1
 > ([spec](spec.md)), whose kernel part is built, and starts milestone 4 ("Proved before built").
 >
 > In short: 4k7 already does the nominal arithmetic (`calc divider`, `led_resistor`, `rc`), keeps a free-text
@@ -288,6 +289,17 @@ step and can be dropped (question 4).
   min/max from the datasheet and `set_regulation`; write a rail's spec item with the user's band; set
   `tolerance` on the resistors of a divider and an LED; on a tolerance `SPEC.VIOLATED`, set the grade the
   message names, or choose closer values, rather than widening the item.
+  As built (step 5): one bullet, "Tolerances:", in "How to work" after the calc bullets, also naming
+  `get_tolerances`, the three measures, `basis rss` only with the user's words, and that a band follows its net
+  across mates; `guide-ops.test.ts` holds its names to the schema. It is described here, not in
+  [schematic](schematic.md) as §5 had it: that guide is about drawing the sheet. The eval task
+  `packages/agent/eval/tasks/tolerance-divider.json` starts from the 12 V buck (`tolerance-divider.twd.json`,
+  the buck brief's circuit) with R1 and R2 at 5 % and the user's item "5 V rail within ±5 %" (4.75–5.25 V, not
+  ±2 %: with the TPS54331's ±3.5 % card reference no resistor grade holds ±2 %, and 1 % does not hold ±5 %,
+  4.73–5.25 V). It is violated at 5 % (4.43–5.61 V, the message naming 0.5 %) and at 1 %, and verified after
+  `set_param tolerance 0.5%` on R1 and R2 (4.77–5.20 V); `eval.test.ts` runs the three, and the headless
+  server refuses `propose` at 5 % without `spec_open` and takes it at 0.5 % (the refusal itself was built
+  with A2 and is tested in `eval-mcp.test.ts`).
 
 ### Several boards
 

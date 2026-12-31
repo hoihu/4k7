@@ -1,0 +1,28 @@
+{
+  "name": "tolerance-divider",
+  "prompt": "The 5 V rail must stay within ±5 % (4.75–5.25 V) over the parts' tolerances, not just nominally. Check that U1's feedback divider holds it and fix what it needs.",
+  "design": "tolerance-divider.twd.json",
+  "expect": {
+    "parts": ["U1", "R1", "R2"],
+    "nets": ["+5V", "FB", "GND"],
+    "spec": [{ "text": "5 V rail within ±5 %", "verify": [{ "kind": "measure", "of": "net.voltage", "net": "+5V", "min": 4.75, "max": 5.25 }] }]
+  },
+  "script": [
+    [{ "type": "tool_use", "id": "", "name": "design_query", "input": { "op": "get_tolerances" } }],
+    [
+      {
+        "type": "tool_use",
+        "id": "",
+        "name": "design_edit",
+        "input": {
+          "summary": "R1 and R2 at 0.5 %",
+          "ops": [
+            { "op": "set_param", "ref": "R1", "params": { "tolerance": "0.5%" } },
+            { "op": "set_param", "ref": "R2", "params": { "tolerance": "0.5%" } }
+          ]
+        }
+      }
+    ],
+    [{ "type": "text", "text": "R1 and R2 were 5 %: with U1's VSNS reference at 0.772–0.828 V (±3.5 %, its card, datasheet p. 5) +5V could be 4.43–5.61 V. At 1 % it is still 4.73–5.25 V, so R1 and R2 are now 0.5 %: 4.77–5.20 V worst case, inside 4.75–5.25 V. The order buys 0.5 % parts." }]
+  ]
+}

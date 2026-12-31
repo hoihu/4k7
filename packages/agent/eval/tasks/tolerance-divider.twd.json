@@ -1,0 +1,670 @@
+{
+  "components": {
+    "c_2": {
+      "id": "c_2",
+      "noConnect": [],
+      "params": {},
+      "part": "generic:CONN_1x2",
+      "pins": {
+        "1": "n_i",
+        "2": "n_q"
+      },
+      "refdes": "J1",
+      "sheet": "s_1"
+    },
+    "c_3": {
+      "id": "c_3",
+      "noConnect": [],
+      "params": {},
+      "part": "generic:CONN_1x2",
+      "pins": {
+        "1": "n_o",
+        "2": "n_q"
+      },
+      "refdes": "J2",
+      "sheet": "s_1"
+    },
+    "c_4": {
+      "id": "c_4",
+      "noConnect": [
+        "3"
+      ],
+      "params": {},
+      "part": "ti:TPS54331DR",
+      "pins": {
+        "1": "n_j",
+        "2": "n_i",
+        "4": "n_l",
+        "5": "n_p",
+        "6": "n_m",
+        "7": "n_q",
+        "8": "n_k"
+      },
+      "refdes": "U1",
+      "sheet": "s_1"
+    },
+    "c_5": {
+      "id": "c_5",
+      "noConnect": [],
+      "params": {
+        "capacitance": "10uF",
+        "package": "1206",
+        "voltage": "25V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_i",
+        "2": "n_q"
+      },
+      "refdes": "C1",
+      "sheet": "s_1"
+    },
+    "c_6": {
+      "id": "c_6",
+      "noConnect": [],
+      "params": {
+        "capacitance": "100nF",
+        "package": "0603",
+        "voltage": "25V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_i",
+        "2": "n_q"
+      },
+      "refdes": "C2",
+      "sheet": "s_1"
+    },
+    "c_7": {
+      "id": "c_7",
+      "noConnect": [],
+      "params": {
+        "capacitance": "100nF",
+        "package": "0603",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_j",
+        "2": "n_k"
+      },
+      "refdes": "C3",
+      "sheet": "s_1"
+    },
+    "c_8": {
+      "id": "c_8",
+      "noConnect": [],
+      "params": {
+        "capacitance": "10nF",
+        "package": "0603",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_l",
+        "2": "n_q"
+      },
+      "refdes": "C4",
+      "sheet": "s_1"
+    },
+    "c_9": {
+      "id": "c_9",
+      "noConnect": [],
+      "params": {
+        "resistance": "10k"
+      },
+      "part": "generic:R",
+      "pins": {
+        "1": "n_m",
+        "2": "n_n"
+      },
+      "refdes": "R3",
+      "sheet": "s_1"
+    },
+    "c_a": {
+      "id": "c_a",
+      "noConnect": [],
+      "params": {
+        "capacitance": "4.7nF",
+        "package": "0603",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_n",
+        "2": "n_q"
+      },
+      "refdes": "C5",
+      "sheet": "s_1"
+    },
+    "c_b": {
+      "id": "c_b",
+      "noConnect": [],
+      "params": {
+        "capacitance": "47pF",
+        "package": "0603",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_m",
+        "2": "n_q"
+      },
+      "refdes": "C6",
+      "sheet": "s_1"
+    },
+    "c_c": {
+      "id": "c_c",
+      "noConnect": [],
+      "params": {
+        "current": "3A",
+        "inductance": "10uH"
+      },
+      "part": "generic:L",
+      "pins": {
+        "1": "n_k",
+        "2": "n_o"
+      },
+      "refdes": "L1",
+      "sheet": "s_1"
+    },
+    "c_d": {
+      "id": "c_d",
+      "noConnect": [],
+      "params": {
+        "current": "3A",
+        "mpn": "B340A",
+        "vr": "40V"
+      },
+      "part": "generic:D",
+      "pins": {
+        "1": "n_k",
+        "2": "n_q"
+      },
+      "refdes": "D1",
+      "sheet": "s_1"
+    },
+    "c_e": {
+      "id": "c_e",
+      "noConnect": [],
+      "params": {
+        "capacitance": "22uF",
+        "package": "1206",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_o",
+        "2": "n_q"
+      },
+      "refdes": "C7",
+      "sheet": "s_1"
+    },
+    "c_f": {
+      "id": "c_f",
+      "noConnect": [],
+      "params": {
+        "capacitance": "22uF",
+        "package": "1206",
+        "voltage": "16V"
+      },
+      "part": "generic:C",
+      "pins": {
+        "1": "n_o",
+        "2": "n_q"
+      },
+      "refdes": "C8",
+      "sheet": "s_1"
+    },
+    "c_g": {
+      "id": "c_g",
+      "noConnect": [],
+      "params": {
+        "resistance": "52.3k",
+        "tolerance": "5%"
+      },
+      "part": "generic:R",
+      "pins": {
+        "1": "n_o",
+        "2": "n_p"
+      },
+      "refdes": "R1",
+      "sheet": "s_1"
+    },
+    "c_h": {
+      "id": "c_h",
+      "noConnect": [],
+      "params": {
+        "resistance": "10k",
+        "tolerance": "5%"
+      },
+      "part": "generic:R",
+      "pins": {
+        "1": "n_p",
+        "2": "n_q"
+      },
+      "refdes": "R2",
+      "sheet": "s_1"
+    }
+  },
+  "format": 2,
+  "ledger": {
+    "k_r": {
+      "a": "c_4",
+      "domain": "schematic",
+      "id": "k_r",
+      "kind": "arrangement",
+      "source": {
+        "type": "user"
+      },
+      "strength": "soft",
+      "value": "compact"
+    },
+    "k_s": {
+      "a": "c_g",
+      "domain": "schematic",
+      "id": "k_s",
+      "kind": "arrangement",
+      "source": {
+        "type": "user"
+      },
+      "strength": "soft",
+      "value": "up"
+    }
+  },
+  "name": "tolerance-divider",
+  "nets": {
+    "n_i": {
+      "attrs": {
+        "external": true,
+        "voltage": 12
+      },
+      "id": "n_i",
+      "name": "+12V"
+    },
+    "n_j": {
+      "attrs": {},
+      "id": "n_j",
+      "name": "BOOT"
+    },
+    "n_k": {
+      "attrs": {},
+      "id": "n_k",
+      "name": "SW"
+    },
+    "n_l": {
+      "attrs": {},
+      "id": "n_l",
+      "name": "SS"
+    },
+    "n_m": {
+      "attrs": {},
+      "id": "n_m",
+      "name": "COMP"
+    },
+    "n_n": {
+      "attrs": {},
+      "id": "n_n",
+      "name": "COMP_RC"
+    },
+    "n_o": {
+      "attrs": {
+        "voltage": 5
+      },
+      "id": "n_o",
+      "name": "+5V"
+    },
+    "n_p": {
+      "attrs": {},
+      "id": "n_p",
+      "name": "FB"
+    },
+    "n_q": {
+      "attrs": {},
+      "id": "n_q",
+      "name": "GND"
+    }
+  },
+  "parts": {
+    "generic:C": {
+      "category": "capacitor",
+      "description": "Capacitor, non-polarized (ceramic)",
+      "id": "generic:C",
+      "notes": [
+        "Ceramic X5R/X7R lose capacitance with DC bias; rate voltage ≥ 1.5× (better 2×) the net voltage."
+      ],
+      "params": {
+        "capacitance": {
+          "required": true,
+          "unit": "F"
+        },
+        "dielectric": {
+          "description": "C0G, X5R, X7R"
+        },
+        "package": {},
+        "voltage": {
+          "description": "Rated voltage",
+          "unit": "V"
+        }
+      },
+      "pins": [
+        {
+          "name": "1",
+          "number": "1",
+          "type": "passive"
+        },
+        {
+          "name": "2",
+          "number": "2",
+          "type": "passive"
+        }
+      ],
+      "provenance": {
+        "note": "generic",
+        "source": "builtin"
+      },
+      "refPrefix": "C",
+      "title": "Capacitor"
+    },
+    "generic:CONN_1x2": {
+      "category": "connector",
+      "description": "Connector, 1 row, 2 pins (header, terminal block)",
+      "id": "generic:CONN_1x2",
+      "notes": [
+        "Mark supply inputs with set_net(external: true, voltage)."
+      ],
+      "params": {
+        "mpn": {},
+        "package": {},
+        "pitch": {}
+      },
+      "pins": [
+        {
+          "name": "1",
+          "number": "1",
+          "side": "right",
+          "type": "passive"
+        },
+        {
+          "name": "2",
+          "number": "2",
+          "side": "right",
+          "type": "passive"
+        }
+      ],
+      "provenance": {
+        "note": "generic",
+        "source": "builtin"
+      },
+      "refPrefix": "J",
+      "title": "Connector 1×2"
+    },
+    "generic:D": {
+      "category": "diode",
+      "description": "Diode (rectifier, Schottky, Zener, TVS). Pin 1 = cathode K, pin 2 = anode A",
+      "id": "generic:D",
+      "notes": [
+        "Four diodes wired as a full bridge are drawn automatically as the classic 45° diamond (AC left/right, + top, − bottom). Just connect them; constrain arrangement \"inline\" to draw them flat.",
+        "The symbol shows its type (Schottky, Zener, TVS): set type, or the mpn of a known family says it (SS34, B340A, BAT54: Schottky; BZX84, MMSZ: Zener; SMAJ, SMBJ, P6KE: TVS, bidirectional with CA)."
+      ],
+      "params": {
+        "current": {
+          "unit": "A"
+        },
+        "mpn": {
+          "description": "e.g. B340A, 1N4148W, SMBJ5.0A"
+        },
+        "package": {},
+        "type": {
+          "description": "What kind of diode, shown by the schematic symbol: standard (rectifier, switching), schottky, zener, tvs or tvs_bidirectional. Default: from the part or its mpn",
+          "values": [
+            "standard",
+            "schottky",
+            "zener",
+            "tvs",
+            "tvs_bidirectional"
+          ]
+        },
+        "vr": {
+          "description": "Reverse voltage rating",
+          "unit": "V"
+        }
+      },
+      "pins": [
+        {
+          "name": "K",
+          "number": "1",
+          "type": "passive"
+        },
+        {
+          "name": "A",
+          "number": "2",
+          "type": "passive"
+        }
+      ],
+      "provenance": {
+        "note": "generic",
+        "source": "builtin"
+      },
+      "refPrefix": "D",
+      "title": "Diode"
+    },
+    "generic:L": {
+      "category": "inductor",
+      "description": "Inductor",
+      "id": "generic:L",
+      "params": {
+        "core": {
+          "description": "The core the schematic symbol shows: ferrite (dashed lines), iron (solid lines) or air (none). Default: from the part, else ferrite for a power inductor (1 µH and more, or 1 A and more), air below",
+          "values": [
+            "ferrite",
+            "iron",
+            "air"
+          ]
+        },
+        "current": {
+          "description": "Saturation current",
+          "unit": "A"
+        },
+        "inductance": {
+          "required": true,
+          "unit": "H"
+        },
+        "mpn": {},
+        "package": {}
+      },
+      "pins": [
+        {
+          "name": "1",
+          "number": "1",
+          "type": "passive"
+        },
+        {
+          "name": "2",
+          "number": "2",
+          "type": "passive"
+        }
+      ],
+      "provenance": {
+        "note": "generic",
+        "source": "builtin"
+      },
+      "refPrefix": "L",
+      "title": "Inductor"
+    },
+    "generic:R": {
+      "category": "resistor",
+      "description": "Resistor",
+      "id": "generic:R",
+      "params": {
+        "package": {
+          "description": "e.g. 0402, 0603, 0805"
+        },
+        "power": {
+          "unit": "W"
+        },
+        "resistance": {
+          "required": true,
+          "unit": "Ω"
+        },
+        "tolerance": {
+          "description": "e.g. 1%"
+        }
+      },
+      "pins": [
+        {
+          "name": "1",
+          "number": "1",
+          "type": "passive"
+        },
+        {
+          "name": "2",
+          "number": "2",
+          "type": "passive"
+        }
+      ],
+      "provenance": {
+        "note": "generic",
+        "source": "builtin"
+      },
+      "refPrefix": "R",
+      "title": "Resistor"
+    },
+    "ti:TPS54331DR": {
+      "category": "ic",
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tps54331.pdf",
+      "description": "Buck converter, 3.5–28 V in, 3 A, 570 kHz, SOIC-8, Vref 0.8 V",
+      "id": "ti:TPS54331DR",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS54331DR",
+      "notes": [
+        "PH is the switch node: connect to the inductor and to the catch diode cathode (asynchronous converter).",
+        "Vout = 0.8 V × (1 + Rtop/Rbottom); use calc divider with vref 0.8.",
+        "COMP needs a type-II compensation network (R + C in series to GND, optional small C to GND).",
+        "PH is a switching node, not a power output; it counts as a driver for ERC."
+      ],
+      "package": "SOIC-8",
+      "params": {},
+      "pins": [
+        {
+          "description": "0.1 µF bootstrap cap to PH",
+          "name": "BOOT",
+          "number": "1",
+          "side": "right",
+          "type": "passive"
+        },
+        {
+          "maxVoltage": 28,
+          "name": "VIN",
+          "number": "2",
+          "side": "left",
+          "type": "pwr_in"
+        },
+        {
+          "description": "Float to enable (internal pull-up); UVLO divider optional",
+          "maxVoltage": 6,
+          "name": "EN",
+          "number": "3",
+          "side": "left",
+          "type": "in"
+        },
+        {
+          "description": "Soft-start capacitor to GND",
+          "name": "SS",
+          "number": "4",
+          "side": "left",
+          "type": "passive"
+        },
+        {
+          "description": "Feedback, Vref = 0.8 V",
+          "name": "VSNS",
+          "number": "5",
+          "regulates": {
+            "max": 0.828,
+            "min": 0.772,
+            "page": 5,
+            "v": 0.8
+          },
+          "side": "right",
+          "type": "in"
+        },
+        {
+          "description": "Compensation network to GND",
+          "name": "COMP",
+          "number": "6",
+          "side": "right",
+          "type": "passive"
+        },
+        {
+          "name": "GND",
+          "number": "7",
+          "side": "bottom",
+          "type": "pwr_in"
+        },
+        {
+          "description": "Switch node",
+          "name": "PH",
+          "number": "8",
+          "side": "right",
+          "type": "pwr_out"
+        }
+      ],
+      "provenance": {
+        "note": "M0 seed, verify against datasheet",
+        "source": "builtin"
+      },
+      "refPrefix": "U",
+      "requirements": [
+        {
+          "kind": "cap_between",
+          "pins": [
+            "BOOT",
+            "PH"
+          ],
+          "src": {
+            "note": "datasheet: BOOT pin description",
+            "source": "builtin"
+          },
+          "value": "100nF"
+        },
+        {
+          "kind": "decouple",
+          "min": "4.7uF",
+          "pin": "VIN",
+          "src": {
+            "note": "datasheet: input capacitor section",
+            "source": "builtin"
+          }
+        }
+      ]
+    }
+  },
+  "seq": 30,
+  "sheets": {
+    "s_1": {
+      "id": "s_1",
+      "name": "Main",
+      "order": 0
+    }
+  },
+  "spec": {
+    "q_t": {
+      "id": "q_t",
+      "source": {
+        "quote": "the 5 V rail must stay within ±5 %",
+        "type": "user"
+      },
+      "text": "5 V rail within ±5 %",
+      "verify": [
+        {
+          "kind": "measure",
+          "max": 5.25,
+          "min": 4.75,
+          "net": "n_o",
+          "of": "net.voltage"
+        }
+      ]
+    }
+  },
+  "waivers": {}
+}
