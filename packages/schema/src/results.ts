@@ -120,7 +120,9 @@ export type RejectionCode =
   /** A reviewer's evidence that does not resolve or that the run did not see (docs/design/reviewers.md §2). */
   | 'EVIDENCE_UNRESOLVED'
   /** A reviewer's finding with the same entities and message as one it reported already. */
-  | 'FINDING_REPEATED';
+  | 'FINDING_REPEATED'
+  /** A simulation bench over parts that have no model (listed in unmodelled): nothing runs (docs/design/simulator.md). */
+  | 'SIM_UNMODELLED';
 
 /**
  * A query that cannot answer (design_query): the `error` in words, the `code` of an edit's rejection where

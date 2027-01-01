@@ -1,6 +1,8 @@
 # Simulator
 
-> Package P3 of the [roadmap](../ROADMAP.md). Status: design, 2027-01-01. Nothing of it is built. It needs P2
+> Package P3 of the [roadmap](../ROADMAP.md). Status: in progress, 2027-01-01. Step 1a is built: the `Bench` type
+> (`packages/schema/src/sim.ts`), `spiceNetlist`'s `opts.free` and `benchDeck` (`packages/kernel/src/simulate.ts`), with
+> the goldens in `packages/kernel/test/simulate/__snapshots__/` (§6, row 1). Nothing runs a deck yet. It needs P2
 > ([simulation-netlist](simulation-netlist.md)), which is built except step 4 (`check:ngspice`, PR #555) and step 5b (a
 > card's model in the netlist, PR #557). It belongs to milestone 4 ("Proved before built"). P4 (benches as checks) and
 > P5 (model work) build on it. D3 (ROADMAP §8) put simulation in the core: an ngspice WebAssembly build, loaded on first
@@ -211,15 +213,19 @@ bound to a spec item. Numbers are SI (V, A, Ω, F, s, Hz), as `set_net voltage` 
 |---|---|---|
 | `block` / `refs` / `board` | The selection, exactly as `get_netlist` (P2 §3); the same refusals | P2's deck |
 | `outputs` | Nets P2 would hold with an ideal source that this bench leaves free, because the selection makes them | The `V_<node>` line is not written; the net is a port |
-| `sources` | Per net (a port, or a supply it replaces): `dc {v}`, `pulse {low, high, freq, duty, rise?, delay?}`, `sine {offset, amplitude, freq}`, `ac {magnitude = 1, dc?}`, each with an optional series `r` and `to` (default ground) | `VB_<node> <node> <to> …`, with `RB_<node>` and an inner node `x_b_<node>` when `r` is given |
+| `sources` | Per net (a port, or a supply it replaces): `dc {v}`, `pulse {low, high, freq?, duty?, rise?, delay?}` (without `freq` one step at `delay`; `duty` 0.5; `rise` and fall 10 ns, at most 1 % of a period), `sine {offset, amplitude, freq}`, `ac {magnitude = 1, dc?}`, each with an optional series `r` and `to` (default ground) | `VB_<node> <node> <to> …`, with `RB_<node>` and an inner node `x_b_<node>` when `r` is given |
 | `loads` | Per net: `r`, `c` or a DC current `i`, to `to` (default ground) | `RL_<node>`, `CL_<node>`, `IL_<node>` |
 | `analysis` | `op`; `tran {stop, step?, start?}`; `ac {from, to, per_decade = 50}` | `.op`; `.tran <step> <stop> <start>`; `.ac dec …` |
-| `probes` | Nets (`"+5V"`) and currents (`"I(L1)"` of an inductor or a bench source; `"I(R4)"` of a resistor or capacitor) | `.save v(node)`, `i(l1)`, `@r4[i]` |
+| `probes` | Nets (`"+5V"`) and currents (`"I(L1)"` of an inductor; `"I(R4)"` of a resistor or capacitor; `"I(SW)"` of the bench source on `SW`) | `.save v(node)`, `i(l1)`, `@r4[i]`, `i(vb_sw)` |
 | `measures` | `{ name, of, kind, … }`, §3 "Measures" | none: measured from the vectors |
 
 Rules the builder holds:
 - **A net gets one driver.** A bench source on a net P2 made a supply replaces P2's source, and the answer says so.
   A source on an internal net (no port) is refused: it would short what the circuit does. So is a source on ground.
+- **`outputs` names a held rail.** A net in `outputs` that P2 would not hold (a port, an internal net) is refused, and
+  so is a bench source on a net in `outputs`.
+- **The analysis fits.** An `ac` needs a source of kind `ac`, and a measure's kind must be one its analysis gives
+  (§3, "Measures").
 - **A held rail is not measured.** Probing or measuring a net that P2's ideal source holds, without `outputs`,
   gives a warning in the answer: "+5V is held at 5 V by an ideal source, so its ripple is 0 by construction; list
   it in outputs". This is story 1's trap.
@@ -236,8 +242,8 @@ Rules the builder holds:
 
 `spiceNetlist` gains one option, `opts.free` (net ids to leave as ports instead of supplies), for `outputs`. The
 deck builder is `benchDeck(d, bench)` in a new `simulate.ts` in `packages/kernel/src`. It is pure, calls `spiceNetlist`,
-and returns `{ deck, nodes, probes: [{ probe, vector, net?, unit }], measures, period?, taken, warnings }` or a
-`QueryError`. Parts that are unmodelled make it return P2's `unmodelled` list with code `SIM_UNMODELLED` and no deck.
+and returns `{ deck, nodes, ports, probes: [{ probe, vector, net?, unit }], measures, period?, taken, warnings, notes }`
+(`ports` and `notes` are P2's) or a `QueryError`. Parts that are unmodelled make it return P2's `unmodelled` list with code `SIM_UNMODELLED` and no deck.
 P2 never guesses a part, and neither does P3: there is no partial run.
 
 ### Measures
@@ -267,6 +273,13 @@ carries `settled: false` and the note "not settled: run longer (stop ≥ …)". 
 pp was 2.18 mV at 1 ms, 2.572 mV at 2 ms and 2.549 mV from 3 ms on. An unguarded 1 ms run would have given a number
 15 % low. A pp taken over many periods instead of one also catches the LC filter's slow ring: 2.70 mV over the
 hundred microseconds ending at 3 ms. This is the reason the default window is one period.
+
+The one-period rule does not see the filter's own ring, though. Step 1a's deck of story 1 starts from rest (the
+operating point with `SW` low, so `+5V` at 0 V), and native ngspice-44.2 gives a one-period pp of 2.320 mV at 3 ms
+(the period before: 2.327 mV, within 1 %), 2.545 mV at 5 ms and 2.550 mV at 10 ms. At 3 ms the LC's 7.6 kHz ring
+(Q ≈ 10 with the 5 Ω load, decaying over 2RC ≈ 0.44 ms) is still 16 mV pp over the last 100 µs. Step 1b adds a
+second test (proposed: the window's `avg` against the one a ring period or 10 % of the run earlier), and story 1's `stop`
+becomes 10 ms (about 4.8 s in the WASM engine, §1).
 
 ### The engine boundary
 
@@ -471,7 +484,7 @@ Each with the docs it changes, its CHANGELOG entry where the user sees something
 
 | Step | What | Files | Tests | Done when |
 |---|---|---|---|---|
-| 1 | The pure core: `benchDeck` (selection, `outputs` via `spiceNetlist` `opts.free`, sources, loads, analyses, `.save`, the rules of §3), `readRaw` (ngspice ASCII raw), measures and the settling rule, the trace's buckets, `engineError` | `kernel` `simulate.ts`, `spice.ts` (`opts.free`), `index.ts`; `schema` `sim.ts` (`Bench`); this doc | `simulate.test.ts` (§4.1): goldens of the five benches; raw and `.meas` fixtures made by native ngspice and committed; the held-rail warning; refusals (a source on an internal net or ground, too many points, fewer than ten periods, unmodelled) | A bench gives a deck that passes the lint, and fixture output gives the ripple, f₋₃dB and τ as ngspice's `.meas` does, with no browser and no ngspice |
+| 1 | Split in two. **1a (built):** `Bench`, `benchDeck`, `opts.free`, the rules and refusals, the goldens. **1b:** `readRaw`, the measures, the settling rule, the trace's buckets, `engineError`, with native-ngspice fixtures. The pure core: `benchDeck` (selection, `outputs` via `spiceNetlist` `opts.free`, sources, loads, analyses, `.save`, the rules of §3), `readRaw` (ngspice ASCII raw), measures and the settling rule, the trace's buckets, `engineError` | `kernel` `simulate.ts`, `spice.ts` (`opts.free`), `index.ts`; `schema` `sim.ts` (`Bench`); this doc | `simulate.test.ts` (§4.1): goldens of the five benches; raw and `.meas` fixtures made by native ngspice and committed; the held-rail warning; refusals (a source on an internal net or ground, too many points, fewer than ten periods, unmodelled) | A bench gives a deck that passes the lint, and fixture output gives the ripple, f₋₃dB and τ as ngspice's `.meas` does, with no browser and no ngspice |
 | 2 | The tool: `SimulateInput`, `simulate` in `agentTools`, `SpiceEngine`, `simAnswer`, `KernelPort.simulate`, `runKernelTool`, the answer's text, the `SIM_*` codes, the guide's bullet; the headless eval's native engine | `schema` `tools.ts`, `results.ts`, `guide.ts`; `kernel` `simulate.ts`; `agent` `tools.ts`, `types.ts`, `eval/headless.ts`; ops-api.md, ai-loop.md | a fake engine through `runKernelTool`; the errors mapped; `guide-ops.test.ts`; the headless engine when ngspice is on the PATH, skipped with a note otherwise | The agent and MCP get `simulate`, answered from any engine |
 | 3 | `check:ngspice` runs the benches and compares measures with ngspice's `.meas` | `scripts` `check-ngspice.mjs` (after #555) | the script; skip without ngspice except in CI | The ripple is 2.55 mV ± 1 % in real ngspice, and 4k7's measures agree with `.meas` |
 | 4 | The engine in the app: `spice.worker.ts`, `spiceClient.ts`, the dynamic import, limits, abort by terminate, the port's `simulate`, `kernel.worker.ts` `simulateDeck`; the licence work of §3 | `apps/web` `package.json` (exact version), `spice.worker.ts`, `spiceClient.ts`, `kernel.worker.ts`, `app.svelte.ts`, `third-party-notices.ts`; `scripts` `check-package.mjs`; distribution.md | `spice-engine.test.ts` (eecircuit-engine in Node vs the native fixtures); `check-package` asserts ngspice's licence in the notices; by hand: the first call loads the chunk under the page's CSP | **The agent answers "what is the ripple?" with a number** in the app (P3's done-when) |

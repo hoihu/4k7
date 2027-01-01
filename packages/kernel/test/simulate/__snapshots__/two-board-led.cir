@@ -1,0 +1,14 @@
+* 4k7: two-board-stack, parts (D1 R4)
+* node led1_a = net LED1_A
+* node 0 = net GND
+* node led1 = net LED1 (port: J2.2, J3.2, U2.PB0; on Main, through J2-J3)
+.model dm_d1 D (IS=2.4976e-19 N=2)
+D1 led1_a 0 dm_d1
+R4 led1 led1_a 330 ; +/-5 % series
+* bench: LED1 driven 3.3 V DC through 25 Ohm
+VB_led1 x_b_led1 0 DC 3.3
+RB_led1 x_b_led1 led1 25
+.save @r4[i] v(led1)
+.op
+.options rshunt=1e12
+.end

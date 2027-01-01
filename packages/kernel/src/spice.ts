@@ -25,6 +25,8 @@ export interface SpiceSelection {
 export interface SpiceOptions {
   /** Component id → a value (Ω, F, H) that replaces its nominal resistance, capacitance or inductance; an array's resistors all take it. */
   values?: Record<string, number>;
+  /** Net ids of rails the selection makes (a bench's outputs): ports, not held by an ideal source. See docs/design/simulator.md §3. */
+  free?: string[];
 }
 
 export interface SpiceCrossing {
@@ -38,7 +40,8 @@ export interface SpiceNetlist {
   /** The deck; absent when a part is unmodelled. */
   text?: string;
   nodes: { node: string; net: string; netId: string }[];
-  ports: { node: string; net: string; outside: string[]; crosses?: SpiceCrossing }[];
+  /** free: a rail that would be a supply, left free by opts.free. */
+  ports: { node: string; net: string; outside: string[]; crosses?: SpiceCrossing; free?: true }[];
   sources: { node: string; net: string; volts: number; from: 'declared'; crosses?: SpiceCrossing }[];
   /** model: 'params' from the component's values, 'card' from the card's model (set_model), with its source in taken. */
   elements: { ref: string; part: string; board?: string; model: 'params' | 'card'; names: string[]; taken: string }[];
@@ -270,13 +273,18 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
   const ports: SpiceNetlist['ports'] = [];
   const sources: SpiceNetlist['sources'] = [];
   const role = new Map<string, string>();
+  const free = new Set(opts.free ?? []);
   for (const n of netList) {
     if (n === ground) continue;
     const all = (members.get(n.id) ?? []).filter(live);
     const outside = all.filter((m) => !inSel.has(m.comp.id));
     const x = crossing(n, outside);
     const driven = all.some((m) => inSel.has(m.comp.id) && m.pin.type === 'pwr_out');
-    if (!isGroundNet(n) && isPowerNet(n) && n.attrs.voltage !== undefined && !driven) {
+    if (!isGroundNet(n) && isPowerNet(n) && n.attrs.voltage !== undefined && !driven && free.has(n.id)) {
+      ports.push({ node: node.get(n.id)!, net: n.name, outside: outside.map(label), ...(x ? { crosses: x } : {}), free: true });
+      role.set(n.id, `left free, declared ${n.attrs.voltage} V, not held${via(x)}`);
+      notes.push(`${n.name}: left free: no ideal source holds it at its declared ${n.attrs.voltage} V, the circuit around it sets it.`);
+    } else if (!isGroundNet(n) && isPowerNet(n) && n.attrs.voltage !== undefined && !driven) {
       sources.push({ node: node.get(n.id)!, net: n.name, volts: n.attrs.voltage, from: 'declared', ...(x ? { crosses: x } : {}) });
       role.set(n.id, `supply ${n.attrs.voltage} V, declared${via(x)}`);
     } else if (outside.length || isGroundNet(n) || n.attrs.external || isPowerNet(n) || all.some((m) => inSel.has(m.comp.id) && (cardOf(d, m.comp.part)?.category === 'connector' || cardOf(d, m.comp.part)?.padOnly))) {
