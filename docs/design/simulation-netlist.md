@@ -1,9 +1,10 @@
 # Simulation netlist and models
 
-> Package P2 of the [roadmap](../ROADMAP.md). Status: in progress, 2026-12-31. Built: step 1
+> Package P2 of the [roadmap](../ROADMAP.md). Status: in progress, 2027-01-01. Built: step 1
 > (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
 > its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
-> and DCR in series; LEDs and diodes from `vf` at `current`). Step 2b (tolerance comments, `opts.values`) is next. It comes after P1
+> and DCR in series; LEDs and diodes from `vf` at `current`), so step 2 is built with step 2b (tolerance comments,
+> `opts.values`). Step 3 (`get_netlist`) is next. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
@@ -63,7 +64,7 @@ AMS1117, MCP1700, NE555, LM358, ATtiny85) have only pins, `maxVoltage`/`maxCurre
 
 **Tolerance (P1).** `parseTolerance` (`packages/parts/src/sourcing.ts`), and in
 `packages/kernel/src/tolerance.ts` `band`, `pctBand` and the source of a tolerance (stated, series, default,
-exact). In P2 the netlist uses nominal values only (§3, "Tolerance").
+exact). In P2 the netlist uses nominal values, or the ones `opts.values` gives (§3, "What tolerance does here").
 
 **Blocks.** A functional block is a `DescriptionBlock` in `Design.description.blocks` (`describe`): a `title`,
 its parts as component ids, and a text. It has no id, so ops find a block by title (`findBlock`,
@@ -231,11 +232,24 @@ at 3 A), so `vf` is "at `current`" there. On an LED, `current` is its operating 
 
 ### What tolerance does here
 
-Nominal values only. Each element's line has its tolerance as a comment (`R1 p3v3 fb 31.6k ; ±1 % series`,
-using P1's source of a tolerance), so a reader of the deck sees the spread. The writer also takes `opts.values`,
-a value per component id that replaces the nominal one. P4's corners and Monte Carlo then write decks with P1's
-`band` inputs (`lo`/`hi`) without `.param` expressions and without a second writer. `.param` and ngspice's
-`agauss` are not used: P4 decides how it varies parts, and the same writer serves either way.
+Nominal values only. Each R, C or L line whose value has a tolerance ends in a comment that gives it, with
+P1's source of a tolerance (`valueTolerance` in `tolerance.ts`, the recogniser's own reading):
+`R1 p3v3 fb 31.6k ; +/-2 % series` (31.6k is in E48, so P1 takes 2 %), `C5 adc_in 0 10n ; +/-20 % default`. A reader of the deck
+sees the spread. The comment is ASCII (`+/-`, not `±`), as the rest of the deck, and starts with `;`, which
+ngspice reads as an end-of-line comment. A resistor or capacitor always has one, as P1 always takes one for them;
+an inductor only when its `tolerance` is stated, since P1 takes no default there. ESR and DCR lines and diodes
+get none: the comment is about the line's value, and a diode's tolerance is on its `vf`, not on a value in
+the deck.
+
+The writer also takes `opts.values`, a value per component id (Ω, F, H, as a number) that replaces the nominal
+resistance, capacitance or inductance. The line then says so (`R1 p3v3 fb 32.232k ; set, nominal 31.6k +/-2 %
+series`), and the notes name each value set. An array's resistors all take the one value: an override is per
+component, and per resistor of an array is not offered. An override for a component that is not in the deck
+(outside the selection, DNP, or no such id), for a part with no value to replace, or that is not a number above
+0, is an error, not a note: a corner written at nominal by a typo would look like a result. P4's corners and
+Monte Carlo then write decks with P1's `band` inputs (`lo`/`hi`) without `.param` expressions and without a
+second writer. `.param` and ngspice's `agauss` are not used: P4 decides how it varies parts, and the same writer
+serves either way.
 
 ### The model slot on the card
 
@@ -361,7 +375,9 @@ Two gates, as with KiCad (§1).
    - every node but a port is on two terminals;
    - every model used is defined;
    - names are unique;
-   - line 1 is a comment and the last is `.end`.
+   - line 1 is a comment and the last is `.end`;
+   - a trailing comment is one the writer means (a tolerance, an override's nominal), and the element before
+     it is checked as above.
 
    This proves the writer is stable and that its grammar is the subset we meant. It does not prove ngspice
    agrees, because the lint is our own reading of SPICE.

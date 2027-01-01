@@ -151,6 +151,22 @@ function capacitorInput(c: Component): TolInput {
   return pct('C', c.refdes, v, 'F', c0g ? 5 : 20, 'default', `no tolerance set: taken at ${c0g ? '5 % (C0G)' : '20 %'}`);
 }
 
+/**
+ * A component's value tolerance and where it came from, as the recogniser reads it: a resistor's or capacitor's
+ * input, an inductor's stated tolerance (P1 takes no default for inductors); undefined when there is none.
+ * The SPICE netlist writes it as a comment (docs/design/simulation-netlist.md, "What tolerance does here").
+ */
+export function valueTolerance(c: Component, category: string): TolInput | undefined {
+  if (category === 'resistor') {
+    const r = resistorInput('R', c);
+    return typeof r === 'string' ? undefined : r;
+  }
+  if (category === 'capacitor') return parseAs(c.params.capacitance, 'F') ? capacitorInput(c) : undefined;
+  const stated = category === 'inductor' ? parseTolerance(c.params.tolerance) : undefined;
+  const l = parseAs(c.params.inductance, 'H');
+  return stated === undefined || !l ? undefined : pct('L', c.refdes, l, 'H', stated, 'stated', `tolerance ${c.params.tolerance}`);
+}
+
 function pinInput(ref: string, reg: NonNullable<PartPin['regulates']>): TolInput {
   const exact = reg.min === undefined && reg.max === undefined;
   const lo = reg.min ?? reg.v;

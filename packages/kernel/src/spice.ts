@@ -11,11 +11,17 @@ import { findBlock } from './blocklayout.ts';
 import { polarityOf } from './marks.ts';
 import { cardOf, closest, findComponent, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, type NetPin } from './doc.ts';
 import { reviewScopes } from './review.ts';
+import { halfWidth, valueTolerance } from './tolerance.ts';
 
 /** What to export: a block by its title (with the parts the schematic guesses into it) or parts by refdes, not both. */
 export interface SpiceSelection {
   block?: string;
   refs?: string[];
+}
+
+export interface SpiceOptions {
+  /** Component id → a value (Ω, F, H) that replaces its nominal resistance, capacitance or inductance; an array's resistors all take it. */
+  values?: Record<string, number>;
 }
 
 export interface SpiceCrossing {
@@ -86,12 +92,24 @@ function select(d: Design, sel: SpiceSelection): string[] | QueryError {
   return scope.parts;
 }
 
-/** The netlist of a selection, with its nodes, ports, sources, elements, the parts it cannot model and notes. */
-export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | QueryError {
+/**
+ * The netlist of a selection, with its nodes, ports, sources, elements, the parts it cannot model and notes.
+ * `opts.values` replaces nominal values (P4's corners); an override the deck cannot take is an error, not a note,
+ * so a corner is never silently written at nominal.
+ */
+export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions = {}): SpiceNetlist | QueryError {
   const picked = select(d, sel);
   if (!Array.isArray(picked)) return picked;
   const comps = picked.map((id) => d.components[id]!).filter((c) => !c.dnp).sort((a, b) => natCmp(a.refdes, b.refdes));
   const inSel = new Set(comps.map((c) => c.id));
+  const values = opts.values ?? {};
+  for (const [id, v] of Object.entries(values).sort(([a], [b]) => natCmp(a, b))) {
+    const c = d.components[id];
+    const g = c && GENERIC[cardOf(d, c.part)?.category ?? 'other'];
+    if (!c || !inSel.has(id)) return queryError(`values: ${c ? `${c.refdes} is not in the deck${c.dnp ? ' (dnp)' : ''}` : `no component with id "${id}"`}.`, 'REF_UNKNOWN', comps.map((x) => x.id));
+    if (!g) return queryError(`values: ${c.refdes} has no value to replace (only a resistor, capacitor or inductor has).`, 'INVALID_OP', []);
+    if (typeof v !== 'number' || !Number.isFinite(v) || !(v > 0)) return queryError(`values: ${c.refdes}'s ${g.param} ${JSON.stringify(v)} is not a number above 0.`, 'INVALID_OP', []);
+  }
   const members = netMembers(d);
   const multi = multiBoard(d);
   const notes: string[] = [];
@@ -102,7 +120,7 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
   const unmodelled: SpiceNetlist['unmodelled'] = [];
   const elements: SpiceNetlist['elements'] = [];
   // A pin is a net id, or a node of its own ({ nc }: an unconnected pin, or a node inside a model).
-  const lines: { name: string; pins: (string | { nc: string })[]; value: string }[] = [];
+  const lines: { name: string; pins: (string | { nc: string })[]; value: string; comment?: string }[] = [];
   const models: string[] = [];
   const partNotes: string[] = [];
   const nets = new Set<string>();
@@ -150,19 +168,27 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
       continue;
     }
     const text = c.params[g.param];
-    const v = num(g.param, g.unit);
+    const nominal = num(g.param, g.unit);
+    const set = values[c.id];
+    const v = set ?? nominal;
     if (v === null || !(v > 0)) { unmodelled.push({ ref: c.refdes, part: c.part, why: text ? `${g.param} "${text}" is not a value` : `no ${g.param}` }); continue; }
     const loss = g.loss ? num(g.loss, 'Ω') : null;
     if (g.loss && c.params[g.loss] && !(loss !== null && loss > 0)) { unmodelled.push({ ref: c.refdes, part: c.part, why: `${g.loss} "${c.params[g.loss]}" is not a value above 0` }); continue; }
     const base = named(g.letter);
     const names = ends.map((_, i) => (ends.length > 1 ? `${base}_${i + 1}` : base));
+    // the tolerance as a trailing comment, ASCII; an override says the nominal it replaced
+    const tol = valueTolerance(c, card.category);
+    const spread = tol ? `+/-${Number(halfWidth(tol).toPrecision(4))} % ${tol.from}` : '';
+    const comment = set === undefined ? spread : `set, nominal ${nominal === null ? 'none' : spiceValue(nominal)}${spread && ` ${spread}`}`;
+    const withComment = comment ? { comment } : {};
     if (loss !== null) {
       // the series loss on a node inside the model: C a x, R x b
       const [a, b] = ends[0]!;
       const x = { nc: `x_${slug(c.refdes)}_1` };
       names.push(`R${c.refdes}_${g.loss}`);
-      lines.push({ name: names[0]!, pins: [term(a!), x], value: spiceValue(v) }, { name: names[1]!, pins: [x, term(b!)], value: spiceValue(loss) });
-    } else ends.forEach(([a, b], i) => lines.push({ name: names[i]!, pins: [term(a!), term(b!)], value: spiceValue(v) }));
+      lines.push({ name: names[0]!, pins: [term(a!), x], value: spiceValue(v), ...withComment }, { name: names[1]!, pins: [x, term(b!)], value: spiceValue(loss) });
+    } else ends.forEach(([a, b], i) => lines.push({ name: names[i]!, pins: [term(a!), term(b!)], value: spiceValue(v), ...withComment }));
+    if (set !== undefined) partNotes.push(`${c.refdes}: ${g.param} set to ${spiceValue(set)}${nominal === null ? '' : `, not its nominal ${spiceValue(nominal)}`} (${g.unit}).`);
     const taken = loss !== null ? `${g.what} ${formatQuantity(v, g.unit)} with ${g.loss} ${formatQuantity(loss, 'Ω')}` : `ideal ${g.what}${ends.length > 1 ? `s, ${ends.length} ×` : ''} ${formatQuantity(v, g.unit)}${g.loss ? ` (no ${g.loss})` : ''}`;
     elements.push({ ref: c.refdes, part: c.part, ...board, model: 'params', names, taken });
     if (g.loss && loss === null) partNotes.push(`${c.refdes}: ideal, no ${g.loss}.`);
@@ -222,7 +248,7 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
   const nodes = order.map((id) => ({ node: node.get(id)!, net: d.nets[id]!.name, netId: id }));
   notes.push(...partNotes);
   if (comps.some((c) => ['capacitor', 'inductor'].includes(cardOf(d, c.part)?.category ?? ''))) notes.push("Not modelled: a ceramic capacitor's loss under DC bias, an inductor's saturation, temperature coefficients.");
-  notes.push('Nominal values. .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.');
+  notes.push(`${Object.keys(values).length ? 'Nominal values, except those set above.' : 'Nominal values.'} .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.`);
   if (unmodelled.length) notes.push(`Not written: ${unmodelled.length} part${unmodelled.length > 1 ? 's are' : ' is'} not modelled. Export a smaller set with refs, or give the parts a model.`);
   const answer: SpiceNetlist = { nodes, ports, sources, elements, unmodelled, notes };
   if (unmodelled.length) return answer;
@@ -232,7 +258,7 @@ export function spiceNetlist(d: Design, sel: SpiceSelection): SpiceNetlist | Que
     `* 4k7: ${d.name}, ${what} (${comps.map((c) => c.refdes).join(' ')})`,
     ...nodes.map((n) => `* node ${n.node} = net ${n.net}${role.has(n.netId) ? ` (${role.get(n.netId)})` : ''}`),
     ...models,
-    ...lines.map((l) => `${l.name} ${l.pins.map((p) => (typeof p === 'string' ? node.get(p)! : p.nc)).join(' ')} ${l.value}`),
+    ...lines.map((l) => `${l.name} ${l.pins.map((p) => (typeof p === 'string' ? node.get(p)! : p.nc)).join(' ')} ${l.value}${l.comment ? ` ; ${l.comment}` : ''}`),
     ...sources.map((s) => `V_${s.node} ${s.node} 0 DC ${spiceValue(s.volts)}`),
     '.options rshunt=1e12',
     '.end',
