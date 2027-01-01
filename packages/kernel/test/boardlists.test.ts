@@ -41,7 +41,7 @@ const DESIGN_WIDE_EDITS_NAMING_A_BOARD = [
 const BOARD_QUERIES = ['get_block', 'get_board', 'get_changes', 'get_copper', 'get_current_map', 'get_fab_profiles', 'get_neighbourhood', 'get_net_quality', 'get_region_ascii', 'get_region_svg', 'suggest_moves', 'try_placements'];
 
 /** Query ops that answer for the whole design and only filter it by a board: their own `board` field, not boardRef. */
-const DESIGN_WIDE_QUERIES_NAMING_A_BOARD = ['get_tolerances'];
+const DESIGN_WIDE_QUERIES_NAMING_A_BOARD = ['get_netlist', 'get_tolerances'];
 
 /**
  * The board queries that, without board, answer for every board (boards: one entry each) rather

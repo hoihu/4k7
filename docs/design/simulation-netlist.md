@@ -4,7 +4,8 @@
 > (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
 > its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
 > and DCR in series; LEDs and diodes from `vf` at `current`), so step 2 is built with step 2b (tolerance comments,
-> `opts.values`). Step 3 (`get_netlist`) is next. It comes after P1
+> `opts.values`), and step 3 (`design_query get_netlist`, with `board` to narrow a block to one board). Step 4
+> (`check:ngspice`) is next. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
@@ -324,13 +325,14 @@ until P5's check gives it a verdict.
   (node, net, net id), `ports` (net, the outside pins that make it one, with their boards), `sources` (net,
   volts, "declared"), `elements` (ref, part, model: `params` | `card` | `none`, what was taken), `unmodelled`
   (ref, part, why) and `notes`. `board` filters a block's parts to one board. A selection crossing a mate
-  says which ports and sources crossed it. Its line in `QUERY_HINTS`: "a SPICE netlist of a block or parts,
+  says which ports and sources crossed it. With `refs`, `board` is refused: the refs already name the parts.
+  `opts.values` is not in the query; P4 uses it from the kernel. Its line in `QUERY_HINTS`: "a SPICE netlist of a block or parts,
   with its ports and what is not modelled".
 - **A user with their own simulator** (an MCP server, ngspice on the desk) can run the text before P3. P2 is
   useful alone in that way.
 - **Guide** (`DESIGN_GUIDE`): one sentence beside the Tolerances bullet. Set `esr`/`dcr`/`vf` from the datasheet
   when a block will be simulated. A vendor model goes in by `set_model` with its URL and licence, never one
-  from memory. `unmodelled` is a list of things to do, not a reason to drop the part.
+  from memory (added with step 5, when `set_model` exists). `unmodelled` is a list of things to do, not a reason to drop the part.
 - **UI**: none in P2 is needed. The optional last step is a "SPICE netlist (.cir)" item per block where the
   KiCad project zip is downloaded (`LayoutView.svelte`), and the model's source and licence in the Parts view.
 - **CLI**: not in P2 (`4k7pcb netlist` is question 5).

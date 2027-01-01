@@ -375,3 +375,49 @@ describe('spiceNetlist tolerance comments and values (step 2b)', () => {
     expect(a.elements[0]).toMatchObject({ ref: 'R4', board: 'LED board', taken: 'ideal resistor 1.05kΩ' });
   });
 });
+
+describe('design_query get_netlist (step 3)', () => {
+  const query = (k: Kernel, q: Record<string, unknown>) => k.query({ op: 'get_netlist', ...q } as never) as SpiceNetlist & { error?: string; code?: string; candidates?: string[] };
+
+  it("answers as spiceNetlist, by block and by refs, on the buck's divider", () => {
+    const k = buck();
+    edit(k, [{ op: 'describe', blocks: [{ title: 'Regulator', refs: ['J1', 'C1', 'U1', 'C3', 'C4', 'R3', 'C5', 'D1', 'L1', 'C2'] }, { title: 'Feedback', refs: ['R1', 'R2'] }] }]);
+    const d = k.committedDesign();
+    expect(query(k, { block: 'Feedback' })).toEqual(net(d, { block: 'Feedback' }));
+    expect(query(k, { refs: ['R1', 'R2'] })).toEqual(net(d, { refs: ['R1', 'R2'] }));
+    expect(lint(query(k, { refs: ['R1', 'R2'] }))).toEqual([]);
+  });
+
+  it('refuses both or neither, an unknown title or refdes, each with candidates', () => {
+    const k = buck();
+    edit(k, [{ op: 'describe', blocks: [{ title: 'Feedback', refs: ['R1', 'R2'] }] }]);
+    expect(query(k, {})).toMatchObject({ code: 'INVALID_OP' });
+    expect(query(k, { block: 'Feedback', refs: ['R1'] })).toMatchObject({ code: 'INVALID_OP' });
+    expect(query(k, { block: 'Feedbak' })).toMatchObject({ code: 'INVALID_OP', candidates: ['Feedback'] });
+    expect(query(k, { refs: ['R1', 'R11'] })).toMatchObject({ code: 'REF_UNKNOWN', candidates: expect.arrayContaining(['R1']) });
+  });
+
+  it('two boards (story 4): board filters a block, the mate named in its sources and ports; refs take no board', () => {
+    const k = twoBoards();
+    edit(k, [
+      { op: 'mate', a: 'J2', b: 'J3', kind: 'cable' },
+      { op: 'set_param', ref: 'D2', params: { vf: '2V', current: '20mA' } },
+      { op: 'describe', blocks: [{ title: 'Regulator', refs: ['J1', 'C1', 'U1', 'C3', 'C4', 'R3', 'C5', 'D1', 'L1', 'C2'] }, { title: 'Feedback and LED', refs: ['R1', 'R2', 'J3', 'R4', 'D2'] }] },
+    ]);
+    const both = query(k, { block: 'Feedback and LED' });
+    expect(both.elements.map((e) => [e.ref, e.board])).toEqual([['D2', 'LED board'], ['R1', 'Main'], ['R2', 'Main'], ['R4', 'LED board']]);
+    const led = query(k, { block: 'Feedback and LED', board: 'LED board' });
+    expect(lint(led)).toEqual([]);
+    const { text, ...rest } = net(k.committedDesign(), { refs: ['J3', 'R4', 'D2'] });
+    expect(led).toEqual({ ...rest, text: text!.replace('parts (', 'block "Feedback and LED" on board "LED board" (') });
+    expect(led.elements.map((e) => e.ref)).toEqual(['D2', 'R4']);
+    expect(led.sources).toEqual([{ node: 'p3v3', net: '+3V3', volts: 3.3, from: 'declared', crosses: { boards: ['Main'], mates: ['J2–J3'] } }]);
+    // without its declared voltage, +3V3 is a port driven by nothing, and says which mate it crossed
+    edit(k, [{ op: 'set_net', net: '+3V3', voltage: null }]);
+    const port = query(k, { block: 'Feedback and LED', board: 'LED board' }).ports.find((p) => p.net === '+3V3')!;
+    expect(port.crosses).toEqual({ boards: ['Main'], mates: ['J2–J3'] });
+    expect(query(k, { block: 'Feedback and LED', board: 'LED bord' })).toMatchObject({ code: 'BOARD_UNKNOWN', candidates: expect.arrayContaining(['LED board']) });
+    expect(query(k, { block: 'Regulator', board: 'LED board' })).toMatchObject({ code: 'BOARD_UNKNOWN', candidates: ['Main'] });
+    expect(query(k, { refs: ['R4'], board: 'LED board' })).toMatchObject({ code: 'INVALID_OP' });
+  });
+});
