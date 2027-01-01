@@ -14,7 +14,7 @@ import { addKeepout, editKeepout, removeKeepout } from './keepout.ts';
 import { removeImpedance, setImpedance, setStackup } from './lineops.ts';
 import { mergeNets } from './netmerge.ts';
 import { addPart, addSheet, clearSheet, connect, constrain, disconnect, moveToSheet, noConnect, remove, removeSheet, rename, setDnp, setNet, setParam, swapPins } from './netops.ts';
-import { editPads, renamePart, setFootprint, setMating, setPackageDefaults, setPinDescriptions, setPolarity, setRegulation, setSymbol, setValueSeries, useKicadFootprint } from './partops.ts';
+import { editPads, removeModel, renamePart, setFootprint, setMating, setModel, setPackageDefaults, setPinDescriptions, setPolarity, setRegulation, setSymbol, setValueSeries, useKicadFootprint } from './partops.ts';
 import { autoDraw, describe, placeBlock, placeSymbol, setPaper, snapToGrid } from './sheetops.ts';
 import { addTestPoints } from './testpoints.ts';
 import { tuneLength } from './tune.ts';
@@ -196,6 +196,10 @@ function applyOne(d: Design, op: EditOp, by: 'user' | 'agent', ctx?: OpContext):
       return setPinDescriptions(d, op);
     case 'set_regulation':
       return setRegulation(d, op);
+    case 'set_model':
+      return setModel(d, op);
+    case 'remove_model':
+      return removeModel(d, op);
     case 'set_enclosure_brief':
       return setEnclosureBrief(d, op);
     case 'set_enclosure_script':

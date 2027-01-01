@@ -22,4 +22,4 @@ export type { ImportSources } from './importops.ts';
 export { analyse as analyseLine, widthFor as widthForLine, gapFor as gapForLine, sideGapFor as sideGapForLine, microstripHJ, type Section as LineSection, type LineResult } from './impedance.ts';
 export { checkKicadFootprint, kicadFootprintVerdict, type KicadFootprintCheck } from './partops.ts';
 export { band, dividerBand, ledBand, parseTolerance, pctBand, rcBand, recognise, tolerancesAnswer, valueTolerance, type Band, type BandInput, type Circuit, type NotAnalysed, type Recognised, type TolFrom, type TolInput } from './tolerance.ts';
-export { diodeIs, spiceNetlist, spiceNodeName, spiceValue, type SpiceCrossing, type SpiceNetlist, type SpiceOptions, type SpiceSelection } from './spice.ts';
+export { diodeIs, readModel, spiceNetlist, spiceNodeName, spiceValue, type ModelRead, type SpiceCrossing, type SpiceNetlist, type SpiceOptions, type SpiceSelection } from './spice.ts';

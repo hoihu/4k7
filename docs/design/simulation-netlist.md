@@ -4,8 +4,10 @@
 > (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
 > its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
 > and DCR in series; LEDs and diodes from `vf` at `current`), so step 2 is built with step 2b (tolerance comments,
-> `opts.values`), and step 3 (`design_query get_netlist`, with `board` to narrow a block to one board). Step 4
-> (`check:ngspice`) is next. It comes after P1
+> `opts.values`), step 3 (`design_query get_netlist`, with `board` to narrow a block to one board) and step 5a (`PartCard.model`, `set_model`/`remove_model` and `readModel`, which checks a
+> model's text; tests in `packages/kernel/test/spicemodel.test.ts`). Step 5b (the model in the netlist: X lines
+> per instance, `.model` for D/Q/M, its source in the answer, the guide's sentence) is next, with step 4
+> (`check:ngspice`) in its own PR. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >

@@ -10,6 +10,7 @@ import type { ImportSources } from './importops.ts';
 import { boardNameOf, boardOf, multiBoard } from './boards.ts';
 import { cardOf, findComponent, natCmp, reject, RejectError, resolveComponent, resolveUnitRef } from './doc.ts';
 import { remakeSymbols } from './drawing.ts';
+import { readModel, sha256 } from './spice.ts';
 import { polarityOf } from './marks.ts';
 
 /**
@@ -472,6 +473,78 @@ export function setRegulation(d: Design, op: Extract<EditOp, { op: 'set_regulati
   d.parts[card.id] = copy;
   const spread = min !== undefined || max !== undefined ? ` (${min ?? '?'}–${max ?? '?'} V)` : ', no spread given: it is taken as exact';
   return { op: 'set_regulation', effect: `${users.join(', ')}: pin ${pin.number} ${pin.name} holds ${v} V${spread}`, ids: [card.id] };
+}
+
+/**
+ * A SPICE model for a part (set_model), on the design's copy of its card: its text checked by
+ * readModel, each instance's pins on the model's ports. It goes back to the library part once
+ * committed (adoptParts); a built-in card keeps it in the design. See docs/design/simulation-netlist.md.
+ */
+export function setModel(d: Design, op: Extract<EditOp, { op: 'set_model' }>, today = new Date().toISOString().slice(0, 10)): OpResult {
+  const comp = resolveUnitRef(d, op.ref).comp;
+  const card = cardOf(d, comp.part)!;
+  const users = Object.values(d.components).filter((c) => c.part === card.id).map((c) => c.refdes).sort(natCmp);
+  if (card.id.startsWith('generic:') && users.length > 1) {
+    reject({ code: 'PARAM_INVALID', message: `${card.id} is a generic part used by ${users.join(', ')}, whose values differ: one model cannot fit them all. Its value is modelled from its params in the netlist; give ${comp.refdes} a part of its own for a model.` });
+  }
+  const read = readModel(op.text);
+  if ('error' in read) reject({ code: 'PARAM_INVALID', message: `The model for ${comp.refdes}: ${read.error}` });
+  const names = read.defines.map((m) => `${m.name} (${m.kind})`);
+  const chosen = op.name === undefined ? (read.defines.length === 1 ? read.defines[0] : undefined) : read.defines.find((m) => m.name.toLowerCase() === op.name!.trim().toLowerCase());
+  if (!chosen) {
+    reject({ code: 'PARAM_INVALID', message: op.name === undefined ? `The text defines ${names.join(', ')}: give name, the one ${comp.refdes} is.` : `The text defines no "${op.name}": it defines ${names.join(', ')}.`, candidates: read.defines.map((m) => m.name) });
+  }
+  const pinOf = (given: string): PartPin | undefined => {
+    const key = given.trim().toUpperCase();
+    const named = card.pins.filter((p) => p.name.toUpperCase() === key);
+    return card.pins.find((p) => p.number.toUpperCase() === key) ?? (named.length === 1 ? named[0] : undefined);
+  };
+  const on = new Map<string, number>();
+  const instances = op.instances.map((row, r) => {
+    if (row.length !== chosen.ports.length) {
+      reject({ code: 'PARAM_INVALID', message: `Instance ${r + 1} gives ${row.length} pins; ${chosen.name} has ${chosen.ports.length} ports (${chosen.ports.join(' ')}): one pin (or null) per port, in that order.` });
+    }
+    return row.map((given, i) => {
+      if (given === null) return null;
+      const pin = pinOf(given);
+      if (!pin) reject({ code: 'PIN_UNKNOWN', message: `${comp.refdes} (${card.id}) has no pin "${given}" for port ${chosen.ports[i]} of instance ${r + 1}.`, candidates: card.pins.map((p) => `${p.number} ${p.name}`) });
+      const was = on.get(pin.number);
+      if (was !== undefined && was !== i && pin.type !== 'pwr_in' && pin.type !== 'pwr_out') {
+        reject({ code: 'PARAM_INVALID', message: `Pin ${pin.number} ${pin.name} is on port ${chosen.ports[was]} and on port ${chosen.ports[i]}: only a supply or ground pin may be on several ports.` });
+      }
+      on.set(pin.number, i);
+      return pin.number;
+    });
+  });
+  const copy: PartCard = structuredClone(card);
+  copy.model = {
+    text: op.text,
+    name: chosen.name,
+    kind: chosen.kind,
+    ports: chosen.ports,
+    instances,
+    dialect: op.dialect ?? 'spice3',
+    from: { ...op.from, hash: `sha256:${sha256(op.text)}`, got: today },
+  };
+  d.parts[card.id] = copy;
+  const where = op.from.url ?? op.from.file;
+  return {
+    op: 'set_model',
+    effect: `${users.join(', ')}: SPICE model ${chosen.name} (${chosen.kind === 'subckt' ? `subckt, ports ${chosen.ports.join(' ')}` : chosen.kind}), ${instances.length} instance${instances.length === 1 ? '' : 's'}, ${op.from.kind}${where ? ` from ${where}` : ''}${op.from.licence ? `, under ${op.from.licence}` : ', no licence given'}`,
+    ids: [card.id],
+  };
+}
+
+/** Takes a part's SPICE model off the design's copy of its card (remove_model). */
+export function removeModel(d: Design, op: Extract<EditOp, { op: 'remove_model' }>): OpResult {
+  const comp = resolveUnitRef(d, op.ref).comp;
+  const card = cardOf(d, comp.part)!;
+  const users = Object.values(d.components).filter((c) => c.part === card.id).map((c) => c.refdes).sort(natCmp);
+  if (!card.model) return { op: 'remove_model', effect: `${users.join(', ')}: no model to remove`, ids: [] };
+  const copy: PartCard = structuredClone(card);
+  delete copy.model;
+  d.parts[card.id] = copy;
+  return { op: 'remove_model', effect: `${users.join(', ')}: model ${card.model.name} removed`, ids: [card.id] };
 }
 
 /** Packages for generic parts without their own: per kind, and automatic sizing. */

@@ -5,7 +5,7 @@
  * their params; anything else is unmodelled, and then there is no text. See docs/design/simulation-netlist.md.
  */
 import { diodeKind } from '@4k7/parts';
-import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type QueryError } from '@4k7/schema';
+import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type PartModel, type QueryError } from '@4k7/schema';
 import { boardList, boardNameOf, boardOf, findBoard, multiBoard } from './boards.ts';
 import { findBlock } from './blocklayout.ts';
 import { polarityOf } from './marks.ts';
@@ -273,4 +273,113 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
     '.end',
   ];
   return { text: `${text.join('\n')}\n`, ...answer };
+}
+
+/** What a model's text defines (readModel): the subckt or .model a part uses, and every name it could use. */
+export interface ModelRead {
+  /** Top-level subckts with their ports, then top-level .model lines of the kinds a part can be (D, Q, M). */
+  defines: { name: string; kind: PartModel['kind']; ports: string[] }[];
+}
+
+/** A model may be no longer than this (bytes of UTF-8). */
+export const MODEL_MAX_BYTES = 256 * 1024;
+const TERMINALS: Record<string, { kind: PartModel['kind']; ports: string[] }> = {
+  D: { kind: 'D', ports: ['A', 'K'] },
+  NPN: { kind: 'NPN', ports: ['C', 'B', 'E'] },
+  PNP: { kind: 'PNP', ports: ['C', 'B', 'E'] },
+  NMOS: { kind: 'NMOS', ports: ['D', 'G', 'S', 'B'] },
+  PMOS: { kind: 'PMOS', ports: ['D', 'G', 'S', 'B'] },
+};
+const ANALYSES = new Set(['op', 'tran', 'ac', 'dc', 'noise', 'tf', 'pz', 'sens', 'disto', 'four', 'meas', 'measure', 'pss', 'sp', 'step', 'print', 'plot', 'probe', 'save']);
+
+/**
+ * Reads a SPICE model as set_model takes it, line by line (with + continuations and comments), and
+ * refuses what must not run in a deck: scripts, files, analyses and deck settings, encrypted text.
+ * Each refusal names its line. See docs/design/simulation-netlist.md ("The model slot on the card").
+ */
+export function readModel(text: string): ModelRead | { error: string } {
+  const bytes = new TextEncoder().encode(text).length;
+  if (bytes > MODEL_MAX_BYTES) return { error: `The model is ${Math.ceil(bytes / 1024)} kB: at most ${MODEL_MAX_BYTES / 1024} kB is taken.` };
+  // logical lines: a + line continues the one before; * starts a comment line, ; and $ one at the end of a line
+  const lines: { at: number; words: string[] }[] = [];
+  const raw = text.split(/\r?\n/);
+  for (let i = 0; i < raw.length; i++) {
+    if (/\$CDNENCSTART/i.test(raw[i]!)) return { error: `Line ${i + 1}: the model is encrypted ($CDNENCSTART); only PSpice can read it. Ask the vendor for an unencrypted model.` };
+    const body = raw[i]!.replace(/(;|\s\$).*$/, '').trim();
+    if (!body || body.startsWith('*')) continue;
+    if (body.startsWith('+')) {
+      const last = lines.at(-1);
+      if (!last) return { error: `Line ${i + 1}: a + continuation with no line before it.` };
+      last.words.push(...body.slice(1).trim().split(/\s+/).filter(Boolean));
+    } else lines.push({ at: i + 1, words: body.split(/\s+/) });
+  }
+  const defines: ModelRead['defines'] = [];
+  const models: ModelRead['defines'] = [];
+  const open: number[] = [];
+  for (const { at, words } of lines) {
+    const w = words[0]!.toLowerCase();
+    const refuse = (why: string) => ({ error: `Line ${at}: ${words[0]} ${why}` });
+    if (!w.startsWith('.')) {
+      if (!open.length) return refuse('is an element outside a .subckt: a part\'s model is one .subckt … .ends or one .model line.');
+      continue;
+    }
+    if (w === '.subckt') {
+      if (words.length < 2) return refuse('has no name.');
+      if (!open.length) {
+        const ports = words.slice(2);
+        const end = ports.findIndex((p) => p.includes('=') || /^params:/i.test(p));
+        defines.push({ name: words[1]!, kind: 'subckt', ports: end < 0 ? ports : ports.slice(0, end) });
+      }
+      open.push(at);
+    } else if (w === '.ends') {
+      if (!open.pop()) return refuse('has no .subckt it ends.');
+    } else if (w === '.model') {
+      const type = TERMINALS[(words[2] ?? '').replace(/\(.*$/, '').toUpperCase()];
+      if (!open.length && words[1] && type) models.push({ name: words[1], ...type, ports: [...type.ports] });
+    } else if (w === '.param' || w === '.func') {
+      if (!open.length) return refuse('is outside a .subckt: it would change the whole deck.');
+    } else if (w === '.control' || w === '.endc') return refuse('is a script: ngspice scripts can run commands, so a model may not carry one.');
+    else if (w === '.include' || w === '.inc' || w === '.lib') return refuse('reads a file: a model is taken as text only, with everything it needs in it.');
+    else if (ANALYSES.has(w.slice(1))) return refuse('is an analysis: it belongs to the deck, not to a part.');
+    else if (/^\.opt(ion|ions)?$/.test(w) || w === '.temp' || w === '.end') return refuse('is a setting of the deck, not of a part.');
+    else return refuse('is not taken in a part\'s model (only .subckt/.ends, .model, .param and .func inside a subckt, elements, comments).');
+  }
+  if (open.length) return { error: `Line ${open.at(-1)}: .subckt without its .ends.` };
+  if (!defines.length && !models.length) return { error: 'The text defines no .subckt and no .model of a diode, transistor or MOSFET.' };
+  return { defines: [...defines, ...models] };
+}
+
+// the first 32 bits of the fractional parts of the cube roots of the first 64 primes
+const PRIMES: number[] = [];
+for (let n = 2; PRIMES.length < 64; n++) if (PRIMES.every((p) => n % p)) PRIMES.push(n);
+const K = PRIMES.map((p) => ((Math.cbrt(p) % 1) * 2 ** 32) >>> 0);
+
+/** SHA-256 of a text's UTF-8 bytes, as hex: synchronous, for the kernel (set_model's hash). */
+export function sha256(text: string): string {
+  const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const data = new TextEncoder().encode(text);
+  const len = ((data.length + 9 + 63) >> 6) << 6;
+  const m = new Uint8Array(len);
+  m.set(data);
+  m[data.length] = 0x80;
+  const view = new DataView(m.buffer);
+  view.setUint32(len - 4, (data.length * 8) >>> 0);
+  view.setUint32(len - 8, Math.floor(data.length / 2 ** 29));
+  const w = new Uint32Array(64);
+  const rotr = (x: number, r: number) => (x >>> r) | (x << (32 - r));
+  for (let o = 0; o < len; o += 64) {
+    for (let t = 0; t < 16; t++) w[t] = view.getUint32(o + t * 4);
+    for (let t = 16; t < 64; t++) {
+      const a = w[t - 15]!, b = w[t - 2]!;
+      w[t] = w[t - 16]! + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[t - 7]! + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10));
+    }
+    let [a, b, c, d, e, f, g, h] = [...H];
+    for (let t = 0; t < 64; t++) {
+      const t1 = (h! + (rotr(e!, 6) ^ rotr(e!, 11) ^ rotr(e!, 25)) + ((e! & f!) ^ (~e! & g!)) + K[t]! + w[t]!) >>> 0;
+      const t2 = ((rotr(a!, 2) ^ rotr(a!, 13) ^ rotr(a!, 22)) + ((a! & b!) ^ (a! & c!) ^ (b! & c!))) >>> 0;
+      [h, g, f, e, d, c, b, a] = [g, f, e, (d! + t1) >>> 0, c, b, a, (t1 + t2) >>> 0];
+    }
+    [a, b, c, d, e, f, g, h].forEach((x, i) => (H[i] = H[i]! + x!));
+  }
+  return [...H].map((x) => x.toString(16).padStart(8, '0')).join('');
 }

@@ -191,6 +191,35 @@ export interface PartCard {
    * its pins when the part was made from a KiCad symbol (add_part). See docs/design/kicad-import.md.
    */
   kicad?: { footprint?: KicadSource; symbol?: KicadSource };
+  /** A SPICE model of the part, with where it came from (set_model). See docs/design/simulation-netlist.md. */
+  model?: PartModel;
+}
+
+/** A part's SPICE model (set_model), checked when it was set. See docs/design/simulation-netlist.md. */
+export interface PartModel {
+  /** The model as given: one .subckt … .ends (with any .model lines it uses), or one .model line. */
+  text: string;
+  /** What text defines and instantiates: a subckt's name, or a .model's name and its type. */
+  name: string;
+  kind: 'subckt' | 'D' | 'NPN' | 'PNP' | 'NMOS' | 'PMOS';
+  /** A subckt's ports in order, read from its .subckt line (for a .model: the element's terminals). */
+  ports: string[];
+  /** One instance per gate or channel: for each port, the card pin number on it, or null for a port left open. */
+  instances: (string | null)[][];
+  /** The dialect it was written in; P3 sets ngspice's compatibility mode from it. */
+  dialect: 'spice3' | 'pspice' | 'ltspice';
+  from: {
+    kind: 'vendor' | 'user' | 'kicad';
+    url?: string;
+    file?: string;
+    /** "sha256:<hex>" of text, so a changed model is noticed. */
+    hash: string;
+    /** The terms it is used under, as the vendor states them: an SPDX id or the terms' name and URL. */
+    licence?: string;
+    /** When it was set (ISO date). */
+    got: string;
+    note?: string;
+  };
 }
 
 /** A KiCad file a card's footprint was taken from, and what the cross-check found then. */

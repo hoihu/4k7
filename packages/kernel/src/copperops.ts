@@ -1734,6 +1734,8 @@ const COPPER_AFTER: Record<EditOp['op'], 'follow' | 'check' | null> = {
   set_polarity: null,
   set_pin_descriptions: null,
   set_regulation: null,
+  set_model: null,
+  remove_model: null,
   set_enclosure_brief: null,
   set_enclosure_script: null,
   set_enclosure_graphic: null,
