@@ -4,8 +4,9 @@
 > (`spiceNetlist` in `packages/kernel/src/spice.ts`: the writer for generic R, C, L and the resistor array, with
 > its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
 > and DCR in series; LEDs and diodes from `vf` at `current`), so step 2 is built with step 2b (tolerance comments,
-> `opts.values`), and step 3 (`design_query get_netlist`, with `board` to narrow a block to one board). Step 4
-> (`check:ngspice`) is next. It comes after P1
+> `opts.values`), step 3 (`design_query get_netlist`, with `board` to narrow a block to one board) and step 4
+> (`npm run check:ngspice` in `scripts/check-ngspice.mjs`, run in CI's Linux `check` job), which meets P2's
+> done-when: ngspice 44.2 reads and solves every golden. Step 5 (the model slot) is next. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
@@ -385,9 +386,13 @@ Two gates, as with KiCad (§1).
    agrees, because the lint is our own reading of SPICE.
 2. **`npm run check:ngspice` (a new `check-ngspice.mjs` in `scripts`), and in CI's Linux `check` job.** The script
    writes the golden decks with a test's own `.control` block appended (`op`, `print all`, `quit`). It runs
-   `ngspice -b` and fails on any `Error` line or on a node voltage off the expected one (FB 0.80526 V, ADC_IN
-   1 V, the LED's current within 1 % of its fitted point). Like `check:kicad`, it says so and passes where
-   `ngspice` is not installed, so `npm run verify` needs nothing new on a desk. In CI it runs after `sudo
+   `ngspice -b` and fails on any `Error` or warning line (ngspice only warns, and exits 0, when it ignores an
+   element line it cannot read), on a node of the deck's node map it does not solve, or on a node voltage off
+   the expected one (FB 0.80526 V, ADC_IN 1 V, within 1e-4 relative; the LED's current within 1 % of its fitted
+   curve). The wrapper sets `.options tnom=25 temp=25`, since the LED's IS is fitted at 25 °C and ngspice's
+   default is 27 °C. The anti-alias filter gets the check's own `V_test amp_out 0 DC 1`. Like `check:kicad`, it
+   says so and passes where `ngspice` is not installed, so `npm run verify` (which runs it) needs nothing new on a
+   desk. With `CI` set, a missing ngspice fails instead. In CI it runs after `sudo apt-get update && sudo
    apt-get install -y --no-install-recommends ngspice` (Ubuntu's universe package, which the `ubuntu-latest`
    image can install). The Windows job does not run it. This is the done-when's gate: ngspice itself reads the
    deck and solves it, and the node map is right, because the numbers come back on the nets they were meant
