@@ -38,6 +38,7 @@ const QUERY_HINTS: Partial<Record<QueryOp['op'], string>> = {
   get_diagnostics: 'the check results, 20 at a time: offset, limit, code, severity',
   get_power_tree: 'what feeds what: sources, regulators, loads, current budget, LDO heat',
   get_review_scopes: 'the blocks, loose parts and mates a reviewer reviews, with fingerprints',
+  get_netlist: 'a SPICE netlist of a block or parts, with its ports and what is not modelled',
   get_pinmap: 'which MCU pin does what, traced through mates: for firmware',
   get_tolerances: 'the band of every divider, regulator, LED current and RC, and where each tolerance came from',
   try_placements: 'compare board arrangements',

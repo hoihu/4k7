@@ -6,7 +6,7 @@
  */
 import { diodeKind } from '@4k7/parts';
 import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type QueryError } from '@4k7/schema';
-import { boardNameOf, boardOf, multiBoard } from './boards.ts';
+import { boardList, boardNameOf, boardOf, findBoard, multiBoard } from './boards.ts';
 import { findBlock } from './blocklayout.ts';
 import { polarityOf } from './marks.ts';
 import { cardOf, closest, findComponent, isGroundNet, isPowerNet, natCmp, netMembers, paramsOf, queryError, type NetPin } from './doc.ts';
@@ -17,6 +17,8 @@ import { halfWidth, valueTolerance } from './tolerance.ts';
 export interface SpiceSelection {
   block?: string;
   refs?: string[];
+  /** With block: only its parts on this board (name or id). */
+  board?: string;
 }
 
 export interface SpiceOptions {
@@ -77,6 +79,7 @@ export function diodeIs(vf: number, current: number, n: number): number {
 /** The selected component ids, or the query's error. */
 function select(d: Design, sel: SpiceSelection): string[] | QueryError {
   if (!!sel.block === !!sel.refs) return queryError('Give either block (a title) or refs (a list of refdes), not both.', 'INVALID_OP', []);
+  if (sel.refs && sel.board !== undefined) return queryError('board filters a block; refs already name the parts, so leave board out.', 'INVALID_OP', []);
   if (sel.refs) {
     const ids: string[] = [];
     for (const r of sel.refs) {
@@ -89,7 +92,12 @@ function select(d: Design, sel: SpiceSelection): string[] | QueryError {
   const b = findBlock(d, sel.block!);
   const scope = b && reviewScopes(d).find((s) => 'block' in s.scope && s.scope.block === b.title);
   if (!scope) return queryError(`No block "${sel.block}".`, 'INVALID_OP', closest(sel.block!, (d.description?.blocks ?? []).map((x) => x.title)));
-  return scope.parts;
+  if (sel.board === undefined) return scope.parts;
+  const on = findBoard(d, sel.board);
+  const boards = [...new Set(scope.parts.map((id) => boardNameOf(d, boardOf(d, d.components[id]!))))].sort(natCmp);
+  if (!on) return queryError(`No board "${sel.board}".`, 'BOARD_UNKNOWN', closest(sel.board, boardList(d).map((x) => x.name)), { boards });
+  const parts = scope.parts.filter((id) => boardOf(d, d.components[id]!) === on.id);
+  return parts.length ? parts : queryError(`Block "${b!.title}" has no parts on board "${on.name}".`, 'BOARD_UNKNOWN', boards, { boards });
 }
 
 /**
@@ -253,7 +261,8 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
   const answer: SpiceNetlist = { nodes, ports, sources, elements, unmodelled, notes };
   if (unmodelled.length) return answer;
 
-  const what = sel.block ? `block "${findBlock(d, sel.block)!.title}"` : 'parts';
+  const on = sel.board === undefined ? '' : ` on board "${findBoard(d, sel.board)!.name}"`;
+  const what = sel.block ? `block "${findBlock(d, sel.block)!.title}"${on}` : 'parts';
   const text = [
     `* 4k7: ${d.name}, ${what} (${comps.map((c) => c.refdes).join(' ')})`,
     ...nodes.map((n) => `* node ${n.node} = net ${n.net}${role.has(n.netId) ? ` (${role.get(n.netId)})` : ''}`),
