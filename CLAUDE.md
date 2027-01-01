@@ -25,7 +25,9 @@ Every capability is defined once as an op in `packages/schema`; the UI, the agen
 ## Commands
 
 `npm run verify` runs the code checks of CI's `check` job (`.github/workflows/ci.yml`) plus the seeded faults; run it
-before committing. `npm run dev` runs the app from source (Vite on :5173 + server). Other scripts are in `package.json`.
+before committing. `npm run dev` runs the app from source (Vite on :5173 + server). `npm run check:ngspice` runs
+the SPICE netlist goldens through ngspice (part of `verify`; CI's `check` job installs ngspice, a desk without it skips
+with a note). Other scripts are in `package.json`.
 
 ## Dev data is separate
 

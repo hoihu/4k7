@@ -46,6 +46,7 @@
     "check:package": "node scripts/check-package.mjs",
     "check:codex": "node scripts/check-codex.mjs",
     "check:kicad": "node scripts/check-kicad.mjs",
+    "check:ngspice": "node scripts/check-ngspice.mjs",
     "eval": "node --experimental-transform-types --no-warnings packages/agent/eval/cli.ts",
     "eval:mcp": "node --experimental-transform-types --no-warnings packages/agent/eval/mcp-cli.ts",
     "eval:faults": "node --experimental-transform-types --no-warnings packages/agent/eval/faults-cli.ts",
@@ -54,7 +55,7 @@
     "test:watch": "vitest",
     "test:derived": "CHECK_DERIVED=1 vitest run --testTimeout=60000",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run check -w @4k7/web",
-    "verify": "node scripts/check-commits.mjs && node scripts/check-changelog-bullet.mjs && npm run typecheck && npm test && npm run test:derived && node scripts/changelog.mjs --check && npm run eval:faults",
+    "verify": "node scripts/check-commits.mjs && node scripts/check-changelog-bullet.mjs && npm run typecheck && npm test && npm run test:derived && node scripts/changelog.mjs --check && npm run check:ngspice && npm run eval:faults",
     "server": "node --watch tools/server/src/main.ts --serve"
   },
   "devDependencies": {

@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 const repo = join(import.meta.dirname, '../../..');
 
 /** Steps of the `check` job that verify leaves to CI: installing, and the checks of the built package. */
-const ciOnly = [/^npm ci$/, /dist/, /^npm run check:package$/];
+const ciOnly = [/^npm ci$/, /^sudo apt-get /, /dist/, /^npm run check:package$/];
 
 /** The `- run:` commands of the `check` job in ci.yml. */
 function checkJobCommands(): string[] {
