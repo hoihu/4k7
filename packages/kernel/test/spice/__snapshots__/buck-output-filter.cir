@@ -2,7 +2,7 @@
 * node p3v3 = net +3V3 (supply 3.3 V, declared)
 * node 0 = net GND
 * node sw = net SW (port: C4.2, D1.K, U1.PH)
-C2 p3v3 x_c2_1 47u
+C2 p3v3 x_c2_1 47u ; +/-20 % default
 RC2_esr x_c2_1 0 5m
 L1 sw x_l1_1 10u
 RL1_dcr x_l1_1 p3v3 30m

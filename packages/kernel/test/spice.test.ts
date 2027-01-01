@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { Design, Transaction } from '@4k7/schema';
 import { Kernel, diodeIs, spiceNetlist, spiceNodeName, spiceValue, type SpiceNetlist, type SpiceSelection } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
+import { valueTolerance } from '../src/tolerance.ts';
 
-/** P2 steps 1 and 2a: the SPICE netlist writer and its generic models (docs/design/simulation-netlist.md §3, §4). */
+/** P2 steps 1 and 2: the SPICE netlist writer and its generic models (docs/design/simulation-netlist.md §3, §4). */
 
 const tasks = new URL('../../agent/eval/tasks/', import.meta.url);
 /** The op-amp front end brief's design, from its scripted ops. */
@@ -20,14 +21,16 @@ const edit = (k: Kernel, ops: unknown[]) => {
   expect(r.status, JSON.stringify(r.rejection)).toBe('ok');
   k.accept();
 };
-const net = (d: Design, sel: SpiceSelection) => {
-  const a = spiceNetlist(d, sel);
+const net = (d: Design, sel: SpiceSelection, values?: Record<string, number>) => {
+  const a = spiceNetlist(d, sel, values && { values });
   if ('error' in a) throw new Error(a.error);
   return a;
 };
 
 const VALUE = /^-?\d+(\.\d+)?(e-?\d+)?(t|g|meg|k|m|u|n|p|f)?$/;
 const TERMINALS: Record<string, number> = { R: 2, C: 2, L: 2, D: 2, V: 2 };
+/** A trailing comment: the tolerance, an override's nominal, or both. */
+const COMMENT = / ; (set, nominal (none|\S+)( \+\/-[\d.]+ % (stated|series|default))?|\+\/-[\d.]+ % (stated|series|default))$/;
 const MODEL = /^\.model (dm_[a-z0-9_]+) D \(IS=\d\.\d{4}e-\d+ N=(2|1\.8|1\.05)\)$/;
 
 /** The structural lint of §4: our own reading of the SPICE subset the writer means to write. */
@@ -45,7 +48,9 @@ function lint(a: SpiceNetlist): string[] {
     if (l.startsWith('*') || l === '.options rshunt=1e12') continue;
     const m = MODEL.exec(l);
     if (m) { if (models.has(m[1]!)) bad.push(`model twice: ${m[1]}`); models.add(m[1]!); continue; }
-    const t = l.split(' ');
+    const at = l.indexOf(' ;');
+    if (at >= 0 && !COMMENT.test(l.slice(at))) bad.push(`not a comment we write: ${l}`);
+    const t = (at >= 0 ? l.slice(0, at) : l).split(' ');
     const n = TERMINALS[t[0]![0]!];
     if (!n) { bad.push(`unknown line: ${l}`); continue; }
     if (names.has(t[0]!.toLowerCase())) bad.push(`name twice: ${t[0]}`);
@@ -155,7 +160,7 @@ describe('spiceNetlist nodes and values', () => {
     ]);
     const a = net(k.committedDesign(), { refs: ['R1', 'R2', 'R3', 'R4', 'R5', 'C1', 'L1', 'RN1'] });
     const el = a.text!.split('\n').filter((l) => /^[RCL]/.test(l));
-    expect(el).toEqual(['C1 a 0 100n', 'L1 a 0 4.7u', 'R1 a 0 4.7k', 'R2 a 0 4.7k', 'R3 a 0 4.7k', 'R4 a 0 1meg', 'R5 a 0 1meg', 'RN1_1 a 0 10k', 'RN1_2 a 0 10k', 'RN1_3 a 0 10k', 'RN1_4 a 0 10k']);
+    expect(el.map((l) => l.replace(/ ;.*/, ''))).toEqual(['C1 a 0 100n', 'L1 a 0 4.7u', 'R1 a 0 4.7k', 'R2 a 0 4.7k', 'R3 a 0 4.7k', 'R4 a 0 1meg', 'R5 a 0 1meg', 'RN1_1 a 0 10k', 'RN1_2 a 0 10k', 'RN1_3 a 0 10k', 'RN1_4 a 0 10k']);
     expect(lint(a)).toEqual([]);
     expect([spiceValue(1e-7), spiceValue(2.2e-12), spiceValue(3.3), spiceValue(0.5), spiceValue(1e12)]).toEqual(['100n', '2.2p', '3.3', '500m', '1t']);
   });
@@ -168,7 +173,7 @@ describe('spiceNetlist selection and boundary', () => {
     const a = net(k.committedDesign(), { refs: ['R1', 'R2', 'R9'] });
     expect(a.elements.map((e) => e.ref)).toEqual(['R1', 'R9']);
     expect(a.text).not.toContain('R2 ');
-    expect(a.text).toContain('R9 fb nc_r9_2 1k\n');
+    expect(a.text).toContain('R9 fb nc_r9_2 1k ; +/-5 % series\n');
     expect(a.notes[0]).toBe('Left out, not fitted (dnp): R2.');
     expect(lint(a)).toEqual([]);
   });
@@ -221,13 +226,13 @@ describe('spiceNetlist generic models (step 2a)', () => {
     const saved = JSON.parse(JSON.stringify({ ...buck().committedDesign(), name: 'buck' })) as Design;
     expect(saved.parts['generic:C']!.params.esr).toBeUndefined();
     const before = net(saved, { refs: ['C2'] });
-    expect(before.text).toContain('C2 p3v3 0 47u\n');
+    expect(before.text).toContain('C2 p3v3 0 47u ; +/-20 % default\n');
     expect(before.notes).toContain('C2: ideal, no esr.');
     const k = new Kernel();
     k.load(saved);
     edit(k, [{ op: 'set_param', ref: 'C2', params: { esr: '10m' } }, { op: 'set_param', ref: 'D1', params: { vf: '0.5V' } }]);
     const a = net(k.committedDesign(), { refs: ['C2'] });
-    expect(a.text).toContain('C2 p3v3 x_c2_1 47u\nRC2_esr x_c2_1 0 10m\n');
+    expect(a.text).toContain('C2 p3v3 x_c2_1 47u ; +/-20 % default\nRC2_esr x_c2_1 0 10m\n');
     expect(a.elements[0]!.taken).toBe('capacitor 47µF with esr 10mΩ');
     expect(a.notes).not.toContain('C2: ideal, no esr.');
     expect(lint(a)).toEqual([]);
@@ -298,5 +303,75 @@ describe('spiceNetlist generic models (step 2a)', () => {
       'D5: no vf (forward voltage at current)',
       'D6: a diode with 4 pins (a bridge)',
     ]);
+  });
+});
+
+describe('spiceNetlist tolerance comments and values (step 2b)', () => {
+  it('the lint allows our trailing comment and still checks the element before it', () => {
+    const a = net(buck().committedDesign(), { refs: ['R1', 'R2'] });
+    expect(lint(a)).toEqual([]);
+    expect(lint({ ...a, text: a.text!.replace('31.6k ;', '31.6M ;') })).toEqual(['not a SPICE value: R1 p3v3 fb 31.6M ; +/-2 % series']);
+    expect(lint({ ...a, text: a.text!.replace('+/-2 % series', '±2 % series') })).toContain('not ASCII');
+    expect(lint({ ...a, text: a.text!.replace('+/-2 % series', 'whatever') })).toEqual(['not a comment we write: R1 p3v3 fb 31.6k ; whatever']);
+  });
+
+  it('a part without a tolerance has no comment; a default one says so; a stated one is stated', () => {
+    const k = buck();
+    edit(k, [{ op: 'set_param', ref: 'L1', params: { tolerance: '20%' } }]);
+    const lines = (d: Design) => net(d, { refs: ['C2', 'L1', 'R3'] }).text!.split('\n').filter((l) => /^[RCL]/.test(l));
+    const plain = lines(buck().committedDesign());
+    expect(plain[0]).toBe('C2 p3v3 0 47u ; +/-20 % default');
+    expect(plain[1]).toBe('L1 sw p3v3 10u');
+    expect(plain[2]).toBe('R3 comp n_1 8.2k ; +/-5 % series');
+    expect(lines(k.committedDesign())[1]).toBe('L1 sw p3v3 10u ; +/-20 % stated');
+  });
+
+  it("the buck divider with R1 at its P1 band's hi: the line says it was set, the same opts give the same text", () => {
+    const d = { ...buck().committedDesign(), name: 'buck' };
+    const r1 = Object.values(d.components).find((c) => c.refdes === 'R1')!;
+    const hi = valueTolerance(r1, 'resistor')!.hi;
+    expect(hi).toBeCloseTo(32232, 6); // 31.6k is in E48: series, 2 %
+    const a = net(d, { refs: ['R1', 'R2'] }, { [r1.id]: hi });
+    expect(lint(a)).toEqual([]);
+    expect(a.text).toContain('R1 p3v3 fb 32.232k ; set, nominal 31.6k +/-2 % series\nR2 fb 0 10.2k ; +/-1 % series\n');
+    expect(a.elements[0]!.taken).toBe('ideal resistor 32.2kΩ');
+    expect(a.notes).toContain('R1: resistance set to 32.232k, not its nominal 31.6k (Ω).');
+    expect(a.notes).toContain('Nominal values, except those set above. .options rshunt=1e12 puts 1 TΩ from every node to ground, so a node only a capacitor holds still has a DC path.');
+    expect(net(structuredClone(d), { refs: ['R1', 'R2'] }, { [r1.id]: hi }).text).toBe(a.text);
+  });
+
+  it('refuses an override outside the deck, on a part with no value, or not a number above 0', () => {
+    const d = buck().committedDesign();
+    const id = (ref: string) => Object.values(d.components).find((c) => c.refdes === ref)!.id;
+    const values = (v: Record<string, number>) => spiceNetlist(d, { refs: ['R1', 'D1'] }, { values: v });
+    expect(values({ [id('R2')]: 1 })).toMatchObject({ code: 'REF_UNKNOWN', error: 'values: R2 is not in the deck.' });
+    expect(values({ nope: 1 })).toMatchObject({ code: 'REF_UNKNOWN' });
+    expect(values({ [id('D1')]: 1 })).toMatchObject({ code: 'INVALID_OP' });
+    expect(values({ [id('R1')]: NaN })).toMatchObject({ code: 'INVALID_OP' });
+    expect(values({ [id('R1')]: -1 })).toMatchObject({ code: 'INVALID_OP' });
+  });
+
+  it('an array takes one value for all its resistors', () => {
+    const k = new Kernel();
+    edit(k, [
+      { op: 'add_part', part: 'generic:R_ARRAY_4', refdes: 'RN1', params: { resistance: '10k', tolerance: '1%' } },
+      { op: 'connect', pins: ['RN1.1', 'RN1.2', 'RN1.3', 'RN1.4'], net: 'A' },
+      { op: 'connect', pins: ['RN1.5', 'RN1.6', 'RN1.7', 'RN1.8'], net: 'GND' },
+    ]);
+    const d = k.committedDesign();
+    const a = net(d, { refs: ['RN1'] }, { [Object.keys(d.components)[0]!]: 10100 });
+    expect(lint(a)).toEqual([]);
+    expect(a.text!.split('\n').filter((l) => l.startsWith('RN1'))).toEqual([1, 2, 3, 4].map((i) => `RN1_${i} a 0 10.1k ; set, nominal 10k +/-1 % stated`));
+  });
+
+  it('two boards: an override on a part of the second board', () => {
+    const k = twoBoards();
+    edit(k, [{ op: 'mate', a: 'J2', b: 'J3', kind: 'cable' }]);
+    const d = k.committedDesign();
+    const r4 = Object.values(d.components).find((c) => c.refdes === 'R4')!;
+    const a = net(d, { refs: ['R4', 'J3'] }, { [r4.id]: 1050 });
+    expect(lint(a)).toEqual([]);
+    expect(a.text).toContain('R4 p3v3 led_a 1.05k ; set, nominal 1k +/-5 % series\n');
+    expect(a.elements[0]).toMatchObject({ ref: 'R4', board: 'LED board', taken: 'ideal resistor 1.05kΩ' });
   });
 });
