@@ -441,7 +441,7 @@ export class IngestState {
    * A footprint given to a library part in the design (set_footprint, from its datasheet drawing, or
    * use_kicad_footprint, with where it came from),
    * a pin arrangement given to its symbol (set_symbol layout, e.g. like a reference drawing) and
-   * what its pins do (set_pin_descriptions) and hold (set_regulation) go back to the library part once committed, so the
+   * what its pins do (set_pin_descriptions) and hold (set_regulation) and its SPICE model (set_model) go back to the library part once committed, so the
    * Parts view and later designs have them.
    */
   async adoptParts(design: Design): Promise<void> {
@@ -458,6 +458,8 @@ export class IngestState {
         delete next.units;
       }
       next = withGivenPinText(next, own);
+      // a SPICE model given to it (set_model); a built-in card keeps its model in the design only
+      if (own.model && JSON.stringify(own.model) !== JSON.stringify(lib.model)) next = { ...next, model: own.model };
       if (next !== lib) await this.update(next);
     }
   }

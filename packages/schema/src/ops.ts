@@ -440,6 +440,32 @@ export const SetPinDescriptionsOp = z.object({
     .describe('Only the pins to change; the others keep their text'),
 }).describe('What a part\'s pins do, as the pin table in Parts and unconnected-pin errors show it. Goes back to the library part once accepted, so a part already in the library needs no new import. From the datasheet\'s pin table (read_datasheet); where it has none, from the standard the part follows, and say so. On a switch, a text saying which pins are joined inside ("internally connected to B") also decides how its symbol is drawn.');
 
+export const SetModelOp = z.object({
+  op: z.literal('set_model'),
+  ref: componentRef.describe('A component using the part, e.g. "U3"; applies to every component of that part, on every board'),
+  text: z.string().min(1).describe('The model as the vendor or user wrote it: one .subckt … .ends (with the .model lines it uses), or one .model line. Refused: .control, .include, .lib, analyses, .options, .temp, .end, an encrypted model, more than 256 kB'),
+  name: z.string().min(1).optional().describe('The subckt or .model the part uses, where the text defines several (default: the only one)'),
+  instances: z
+    .array(z.array(z.string().min(1).nullable()).min(1))
+    .min(1)
+    .describe('One row per gate or channel (a dual op-amp has two), each the card pin on every port in the order of the .subckt line (a .model: D is A K; NPN/PNP C B E; NMOS/PMOS D G S B), by number or a name one pin has; null leaves a port open. Only a supply or ground pin may be in several rows on different ports, e.g. [["3","2","8","4","1"],["5","6","8","4","7"]]'),
+  dialect: z.enum(['spice3', 'pspice', 'ltspice']).optional().describe('The simulator it was written for (default spice3); a vendor model for PSpice or LTspice says so in its header'),
+  from: z
+    .object({
+      kind: z.enum(['vendor', 'user', 'kicad']).describe('vendor: the manufacturer\'s model; user: the user\'s own; kicad: from a KiCad library'),
+      url: z.string().optional().describe('Where it was downloaded, e.g. the product page\'s model link'),
+      file: z.string().optional().describe('The file it came in, e.g. "LM358.lib"'),
+      licence: z.string().optional().describe('The terms it is used under, as the vendor states them: an SPDX id, or the terms\' name and URL'),
+      note: z.string().optional().describe('Anything else worth knowing, e.g. "typical only, no temperature"'),
+    })
+    .describe('Where the model came from; its hash and the date are added'),
+}).describe('A SPICE model for a part, with where it came from and the terms it is used under, and which card pins each instance (gate, channel) puts on its ports. The text is checked, not run. Replaces a model the part had. Goes back to the library part once accepted. Never write a vendor model from memory: take the text the user or the vendor\'s page gives.');
+
+export const RemoveModelOp = z.object({
+  op: z.literal('remove_model'),
+  ref: componentRef.describe('A component using the part, e.g. "U3"; applies to every component of that part'),
+}).describe('Take a part\'s SPICE model off it (set_model)');
+
 export const SetRegulationOp = z.object({
   op: z.literal('set_regulation'),
   ref: componentRef.describe('A component using the part, e.g. "U1"; applies to every component of that part, on every board'),
@@ -1324,6 +1350,8 @@ export const EditOp = z.discriminatedUnion('op', [
   SetPolarityOp,
   SetPinDescriptionsOp,
   SetRegulationOp,
+  SetModelOp,
+  RemoveModelOp,
   SetEnclosureBriefOp,
   SetEnclosureScriptOp,
   SetEnclosureGraphicOp,
