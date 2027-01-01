@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { Design, Transaction } from '@4k7/schema';
+import { afterAll } from 'vitest';
+import { registerUserParts, unregisterUserPart } from '@4k7/parts';
+import type { Design, PartCard, Transaction } from '@4k7/schema';
 import { Kernel, diodeIs, spiceNetlist, spiceNodeName, spiceValue, type SpiceNetlist, type SpiceSelection } from '../src/index.ts';
 import { buck, twoBoards } from './fixtures.ts';
 import { valueTolerance } from '../src/tolerance.ts';
@@ -28,10 +30,12 @@ const net = (d: Design, sel: SpiceSelection, values?: Record<string, number>) =>
 };
 
 const VALUE = /^-?\d+(\.\d+)?(e-?\d+)?(t|g|meg|k|m|u|n|p|f)?$/;
-const TERMINALS: Record<string, number> = { R: 2, C: 2, L: 2, D: 2, V: 2 };
+const TERMINALS: Record<string, number> = { R: 2, C: 2, L: 2, D: 2, V: 2, Q: 3, M: 4 };
 /** A trailing comment: the tolerance, an override's nominal, or both. */
 const COMMENT = / ; (set, nominal (none|\S+)( \+\/-[\d.]+ % (stated|series|default))?|\+\/-[\d.]+ % (stated|series|default))$/;
 const MODEL = /^\.model (dm_[a-z0-9_]+) D \(IS=\d\.\d{4}e-\d+ N=(2|1\.8|1\.05)\)$/;
+/** A card's .model line (set_model): its name and type. */
+const CARD_MODEL = /^\.model (\S+) (D|NPN|PNP|NMOS|PMOS)\b/i;
 
 /** The structural lint of §4: our own reading of the SPICE subset the writer means to write. */
 function lint(a: SpiceNetlist): string[] {
@@ -44,23 +48,42 @@ function lint(a: SpiceNetlist): string[] {
   const uses = new Map<string, number>();
   const models = new Set<string>();
   const used = new Set<string>();
+  // a card's subckt: its name and port count; its body is the vendor's, not ours to lint
+  const subckts = new Map<string, number>();
+  let depth = 0;
   for (const l of lines.slice(1, -1)) {
     if (l.startsWith('*') || l === '.options rshunt=1e12') continue;
-    const m = MODEL.exec(l);
-    if (m) { if (models.has(m[1]!)) bad.push(`model twice: ${m[1]}`); models.add(m[1]!); continue; }
+    const w = l.trim().split(/\s+/);
+    if (/^\.subckt$/i.test(w[0]!)) {
+      if (!depth) {
+        const name = w[1]!.toLowerCase();
+        if (subckts.has(name)) bad.push(`subckt twice: ${w[1]}`);
+        const ports = w.slice(2);
+        const end = ports.findIndex((p) => p.includes('=') || /^params:/i.test(p));
+        subckts.set(name, end < 0 ? ports.length : end);
+      }
+      depth++;
+      continue;
+    }
+    if (/^\.ends$/i.test(w[0]!)) { depth--; continue; }
+    if (depth || l.startsWith('+')) continue;
+    const m = MODEL.exec(l) ?? CARD_MODEL.exec(l);
+    if (m) { const k = m[1]!.toLowerCase(); if (models.has(k)) bad.push(`model twice: ${m[1]}`); models.add(k); continue; }
     const at = l.indexOf(' ;');
     if (at >= 0 && !COMMENT.test(l.slice(at))) bad.push(`not a comment we write: ${l}`);
     const t = (at >= 0 ? l.slice(0, at) : l).split(' ');
-    const n = TERMINALS[t[0]![0]!];
+    const n = t[0]![0] === 'X' ? subckts.get(t.at(-1)!.toLowerCase()) : TERMINALS[t[0]![0]!];
+    if (t[0]![0] === 'X' && n === undefined) { bad.push(`subckt not defined before its use: ${l}`); continue; }
     if (!n) { bad.push(`unknown line: ${l}`); continue; }
     if (names.has(t[0]!.toLowerCase())) bad.push(`name twice: ${t[0]}`);
     names.add(t[0]!.toLowerCase());
     const value = t[0]![0] === 'V' ? (t[n + 1] === 'DC' ? t[n + 2] : undefined) : t[n + 1];
     if (t.length !== n + (t[0]![0] === 'V' ? 3 : 2)) bad.push(`not ${n} nodes and a value: ${l}`);
-    if (t[0]![0] === 'D') {
-      if (!models.has(value!)) bad.push(`model not defined before its use: ${l}`);
-      used.add(value!);
-    } else if (!value || !VALUE.test(value)) bad.push(`not a SPICE value: ${l}`);
+    if ('DQM'.includes(t[0]![0]!)) {
+      if (!models.has(value!.toLowerCase())) bad.push(`model not defined before its use: ${l}`);
+      used.add(value!.toLowerCase());
+    } else if (t[0]![0] === 'X') used.add(value!.toLowerCase());
+    else if (!value || !VALUE.test(value)) bad.push(`not a SPICE value: ${l}`);
     for (const node of t.slice(1, n + 1)) {
       if (!/^[a-z0-9_]+$/.test(node)) bad.push(`node ${node} is not [a-z0-9_]`);
       uses.set(node, (uses.get(node) ?? 0) + 1);
@@ -70,6 +93,8 @@ function lint(a: SpiceNetlist): string[] {
   for (const [node, k] of uses) if (k < 2 && node !== '0' && !ports.has(node) && !node.startsWith('nc_')) bad.push(`node ${node} on one terminal`);
   for (const n of a.nodes) if (!uses.has(n.node)) bad.push(`node ${n.node} (${n.net}) reached by no element`);
   for (const m of models) if (!used.has(m)) bad.push(`model ${m} used by no element`);
+  for (const m of subckts.keys()) if (!used.has(m)) bad.push(`subckt ${m} used by no element`);
+  if (depth) bad.push('a .subckt without its .ends');
   return bad;
 }
 
@@ -188,7 +213,7 @@ describe('spiceNetlist selection and boundary', () => {
   it('an IC in the block makes it unmodelled, with no text', () => {
     const a = net(opamp(), { block: 'Mid-rail bias and gain stage' });
     expect(a.text).toBeUndefined();
-    expect(a.unmodelled).toEqual([{ ref: 'U1', part: 'ti:LM358DR', why: 'ic: no model on its card (set_model comes in a later step)' }]);
+    expect(a.unmodelled).toEqual([{ ref: 'U1', part: 'ti:LM358DR', why: 'ic: no model on its card (set_model)' }]);
     expect(a.notes.at(-1)).toMatch(/^Not written: 1 part is not modelled/);
   });
 
@@ -419,5 +444,127 @@ describe('design_query get_netlist (step 3)', () => {
     expect(query(k, { block: 'Feedback and LED', board: 'LED bord' })).toMatchObject({ code: 'BOARD_UNKNOWN', candidates: expect.arrayContaining(['LED board']) });
     expect(query(k, { block: 'Regulator', board: 'LED board' })).toMatchObject({ code: 'BOARD_UNKNOWN', candidates: ['Main'] });
     expect(query(k, { refs: ['R4'], board: 'LED board' })).toMatchObject({ code: 'INVALID_OP' });
+  });
+});
+
+describe('spiceNetlist with a model on the card (step 5b)', () => {
+  /** A dual op-amp as a library part: two channels, one supply. */
+  const dual = (id: string): PartCard => ({
+    id,
+    mpn: id.split(':')[1]!,
+    description: 'Dual op-amp',
+    category: 'ic',
+    refPrefix: 'U',
+    pins: [['1', 'OUTA', 'out'], ['2', 'INA-', 'in'], ['3', 'INA+', 'in'], ['4', 'V-', 'pwr_in'], ['5', 'INB+', 'in'], ['6', 'INB-', 'in'], ['7', 'OUTB', 'out'], ['8', 'V+', 'pwr_in']].map(([number, name, type]) => ({ number: number!, name: name!, type: type as 'in' })),
+    params: {},
+    provenance: { source: 'datasheet' },
+  });
+  const cards = [dual('acme:DUALOP-NET'), dual('acme:DUALOP-NET2')];
+  registerUserParts(cards);
+  afterAll(() => cards.forEach((c) => unregisterUserPart(c.id)));
+
+  /** Our own model (no vendor text in the repo): an ideal op-amp, a VCVS of gain 100k, with a quiescent load on its supply. */
+  const OPAMP = `* Ideal op-amp as a voltage-controlled voltage source, written for 4k7's tests
+.subckt OPAMP_IDEAL inp inn vcc vee out
+E1 out vee inp inn 100k
+Rq vcc vee 1meg
+.ends OPAMP_IDEAL
+`;
+  const FROM = { kind: 'user', url: 'https://example.com/opamp_ideal.lib', licence: 'CC0-1.0' };
+  const setModel = (ref: string, extra: Record<string, unknown> = {}) => ({ op: 'set_model', ref, text: OPAMP, instances: [['3', '2', '8', '4', '1'], ['5', '6', '8', '4', '7']], from: FROM, ...extra });
+
+  /** Story 2's shape: channel A a non-inverting gain of 11 (R1 10k, R2 1k), channel B a follower of it, in a block. */
+  function gainStage(): Kernel {
+    const k = new Kernel();
+    edit(k, [
+      { op: 'add_part', part: 'acme:DUALOP-NET', refdes: 'U1' },
+      { op: 'add_part', part: 'generic:R', refdes: 'R1', params: { resistance: '10k', tolerance: '1%' } },
+      { op: 'add_part', part: 'generic:R', refdes: 'R2', params: { resistance: '1k', tolerance: '1%' } },
+      { op: 'add_part', part: 'generic:CONN_1x3', refdes: 'J1' },
+      { op: 'connect', pins: ['U1.8'], net: '+5V' },
+      { op: 'set_net', net: '+5V', voltage: 5 },
+      { op: 'connect', pins: ['U1.4', 'R2.2', 'J1.3'], net: 'GND' },
+      { op: 'connect', pins: ['J1.1', 'U1.3'], net: 'VIN' },
+      { op: 'connect', pins: ['U1.2', 'R1.1', 'R2.1'], net: 'FB' },
+      { op: 'connect', pins: ['U1.1', 'R1.2', 'U1.5'], net: 'OUTA' },
+      { op: 'connect', pins: ['U1.6', 'U1.7', 'J1.2'], net: 'OUTB' },
+      { op: 'describe', blocks: [{ title: 'Gain stage', refs: ['J1', 'U1', 'R1', 'R2'] }] },
+      setModel('U1'),
+    ]);
+    return k;
+  }
+
+  it('a dual op-amp: the subckt once, one X line per channel on its nets, the source in elements', async () => {
+    const k = gainStage();
+    const d = { ...k.committedDesign(), name: 'gain-stage' };
+    const a = net(d, { block: 'Gain stage' });
+    await expect(a.text).toMatchFileSnapshot('./spice/__snapshots__/opamp-gain.cir');
+    expect(lint(a)).toEqual([]);
+    expect(a.text!.match(/^\.subckt OPAMP_IDEAL/gm)).toHaveLength(1);
+    expect(a.text).toContain('XU1_1 vin fb p5v 0 outa OPAMP_IDEAL\nXU1_2 outa outb p5v 0 outb OPAMP_IDEAL\n');
+    expect(a.text!.indexOf('.ends OPAMP_IDEAL')).toBeLessThan(a.text!.indexOf('\nR1 '));
+    expect(a.unmodelled).toEqual([]);
+    expect(a.elements.find((e) => e.ref === 'U1')).toEqual({
+      ref: 'U1', part: 'acme:DUALOP-NET', model: 'card', names: ['XU1_1', 'XU1_2'],
+      taken: `user model OPAMP_IDEAL (subckt, https://example.com/opamp_ideal.lib, CC0-1.0, set ${d.parts['acme:DUALOP-NET']!.model!.from.got}), 2 instances, not checked against the datasheet`,
+    });
+    expect(a.ports.map((p) => p.net)).toEqual(['VIN', 'OUTB']);
+    // without a licence, from a file
+    edit(k, [setModel('U1', { from: { kind: 'vendor', file: 'opa.lib' } })]);
+    expect(net(k.committedDesign(), { refs: ['U1'] }).elements[0]!.taken).toMatch(/^vendor model OPAMP_IDEAL \(subckt, opa\.lib, no licence given, set \d{4}-\d\d-\d\d\), 2 instances, not/);
+  });
+
+  it('a diode with a .model: a D line on its pins, no longer unmodelled, and the model takes precedence over vf', () => {
+    const k = buck();
+    expect(net(k.committedDesign(), { refs: ['D1'] }).unmodelled.map((u) => u.why)).toEqual(['no vf (forward voltage at current)']);
+    edit(k, [
+      { op: 'set_model', ref: 'D1', text: '.model DS_TEST D(Is=2.5u N=1.05 Rs=0.02)', instances: [['A', 'K']], from: FROM },
+      { op: 'set_param', ref: 'D1', params: { vf: '0.5V' } },
+    ]);
+    const a = net(k.committedDesign(), { refs: ['D1', 'C2'] });
+    expect(lint(a)).toEqual([]);
+    expect(a.unmodelled).toEqual([]);
+    expect(a.text).toContain('.model DS_TEST D(Is=2.5u N=1.05 Rs=0.02)\nC2 p3v3 0 47u ; +/-20 % default\nD1 0 sw DS_TEST\n');
+    expect(a.text).not.toContain('dm_d1');
+    expect(a.elements.find((e) => e.ref === 'D1')).toMatchObject({ model: 'card', names: ['D1'], taken: expect.stringContaining('.model D, https://example.com/opamp_ideal.lib, CC0-1.0, set ') });
+    expect(a.elements.find((e) => e.ref === 'D1')!.taken).toMatch(/1 instance, used instead of its params, not checked against the datasheet$/);
+  });
+
+  it('the same name with different text on two parts is refused, naming both; the same text goes in once', () => {
+    const k = gainStage();
+    edit(k, [
+      { op: 'add_part', part: 'acme:DUALOP-NET2', refdes: 'U2' },
+      { op: 'connect', pins: ['U2.3'], net: 'OUTB' },
+      setModel('U2'),
+    ]);
+    const same = net(k.committedDesign(), { refs: ['U1', 'U2'] });
+    expect(lint(same)).toEqual([]);
+    expect(same.text!.match(/^\.subckt OPAMP_IDEAL/gm)).toHaveLength(1);
+    expect(same.text).toContain('XU2_1 outb nc_u2_2 nc_u2_8 nc_u2_4 nc_u2_1 OPAMP_IDEAL\n');
+    edit(k, [setModel('U2', { text: OPAMP.replace('100k', '200k') })]);
+    expect(spiceNetlist(k.committedDesign(), { refs: ['U1', 'U2'] })).toMatchObject({
+      code: 'PARAM_INVALID',
+      error: expect.stringMatching(/^U1 \(acme:DUALOP-NET\) and U2 \(acme:DUALOP-NET2\) both define subckt OPAMP_IDEAL, with different text/),
+    });
+    expect(net(k.committedDesign(), { refs: ['U2'] }).unmodelled).toEqual([]);
+  });
+
+  it('two boards: the model part on the LED board, a port open, its supply a port that names the mate', () => {
+    const k = twoBoards();
+    edit(k, [
+      { op: 'mate', a: 'J2', b: 'J3', kind: 'cable' },
+      { op: 'add_part', part: 'acme:DUALOP-NET', refdes: 'U5', sheet: 'LED' },
+      { op: 'connect', pins: ['U5.8'], net: '+3V3' },
+      { op: 'connect', pins: ['U5.4'], net: 'GND' },
+      { op: 'connect', pins: ['U5.3'], net: 'LED_A' },
+      { op: 'connect', pins: ['U5.2', 'U5.1'], net: 'BUF_A' },
+      { op: 'set_net', net: '+3V3', voltage: null },
+      setModel('U5', { instances: [['3', '2', '8', '4', '1'], ['5', '6', null, '4', '7']] }),
+    ]);
+    const a = net(k.committedDesign(), { refs: ['U5', 'R4', 'J3'] });
+    expect(lint(a)).toEqual([]);
+    expect(a.text).toContain('XU5_1 led_a buf_a p3v3 0 buf_a OPAMP_IDEAL\nXU5_2 nc_u5_5 nc_u5_6 nc_u5_2_vcc 0 nc_u5_7 OPAMP_IDEAL\n');
+    expect(a.elements.find((e) => e.ref === 'U5')).toMatchObject({ board: 'LED board', model: 'card' });
+    expect(a.ports.find((p) => p.net === '+3V3')!.crosses).toEqual({ boards: ['Main'], mates: ['J2–J3'] });
   });
 });

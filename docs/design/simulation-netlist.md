@@ -5,9 +5,9 @@
 > its goldens and lint in `packages/kernel/test/spice.test.ts`) and step 2a (the params `esr`, `dcr`, `vf`; ESR
 > and DCR in series; LEDs and diodes from `vf` at `current`), so step 2 is built with step 2b (tolerance comments,
 > `opts.values`), step 3 (`design_query get_netlist`, with `board` to narrow a block to one board) and step 5a (`PartCard.model`, `set_model`/`remove_model` and `readModel`, which checks a
-> model's text; tests in `packages/kernel/test/spicemodel.test.ts`). Step 5b (the model in the netlist: X lines
-> per instance, `.model` for D/Q/M, its source in the answer, the guide's sentence) is next, with step 4
-> (`check:ngspice`) in its own PR. It comes after P1
+> model's text; tests in `packages/kernel/test/spicemodel.test.ts`) and step 5b (the model in the netlist: X lines
+> per instance, `.model` for D/Q/M, its source in the answer, the guide's sentence; tests in `spice.test.ts`), so
+> step 5 is built. Step 4 (`check:ngspice`) is in its own PR, and the optional UI step 6 is next. It comes after P1
 > ([tolerances](tolerances.md), built) in milestone 4 ("Proved before built"), and P3 (ngspice in a worker, the
 > `simulate` tool) builds on it. D3 put simulation in the core (ROADMAP §8).
 >
@@ -164,7 +164,8 @@ Each net with a pin of a selected part gets one role:
 | Internal | Everything else | node |
 
 A pin that is in `noConnect` or on no net gets a node of its own (`nc_<ref>_<pin>`), as SPICE needs a node on
-every terminal.
+every terminal. A model's port left open (`null` in its instance) has no pin, so it gets
+`nc_<ref>_<instance>_<port>` (`nc_u5_2_vcc`: instance 2's port `vcc`).
 
 The roles come from facts the design states, not from a guess: a supply's voltage is the declared one
 (`set_net voltage`), and a port carries no source. A bench drives a port, and benches are P3/P4. Every node
@@ -183,7 +184,7 @@ when anything is unmodelled, everything but `text`.
   comments, then models (one per modelled diode or LED, `dm_<ref>`, in refdes order, as its IS comes from the
   component's own `vf` and `current`), then elements in refdes order (`natCmp`), then
   sources and `.options rshunt`, then `.end`. The node map lists the nodes in the order the elements first use
-  them, and the deck is ASCII (a mate is `J2-J3` in its comments). The deck has no analysis: P3 adds `.op`/`.tran`/`.ac`, and the
+  them, and the deck is ASCII (a card's model text is copied as given) (a mate is `J2-J3` in its comments). The deck has no analysis: P3 adds `.op`/`.tran`/`.ac`, and the
   tests add theirs. It is flat, not a `.subckt`, so ngspice's results say `v(fb)` and map straight back to
   nets. A `.subckt` form with the ports in order, for a user's own simulator, is question 3.
 - **Nodes.** Node names are stable and readable. Ground is `0`. Any other node is the net's name lowercased
@@ -194,7 +195,9 @@ when anything is unmodelled, everything but `text`.
   inside a model (ESR, DCR) are `x_<ref>_<k>` (`x_c2_1`).
 - **Elements.** The element is named by its SPICE letter and the refdes: the refdes as it is where it already
   starts with the letter (`R6`, `C5`, `L1`, `D1`), else letter + refdes (`XU1`, `DLED3`). The parts of one
-  component get suffixes (`RN1_1` … `RN1_4`, `XU1_A`, `XU1_B`). An ESR or DCR is `R<ref>_esr` / `R<ref>_dcr`
+  component get suffixes (`RN1_1` … `RN1_4`, `XU1_1`, `XU1_2`: one X line per instance of a card's model, numbered
+  in the order of its `instances`; one instance is `XU1`). A card's `.model` gives a `D`, `Q` (NPN, PNP) or `M`
+  (NMOS, PMOS) line on its terminals, with the letter put before the refdes as above (`MQ1`). An ESR or DCR is `R<ref>_esr` / `R<ref>_dcr`
   (`RC2_esr`), so it cannot take the name of a resistor in the design.
 - **Values.** Numbers are written with SPICE suffixes `f p n u m k meg g t`, never `M` (milli in SPICE, mega
   in 4k7's `parseQuantity`) and never `µ`. A value goes through `parseAs` → number → SPICE text, so "4k7", "4.7k"
@@ -215,6 +218,9 @@ namespace: an imported resistor with a `resistance` too.
 | diode (`type` standard or schottky, else as its symbol reads it: `diodeKind`) | as the LED, N = 1.8 standard, 1.05 Schottky, `vf` at `current` | no `vf` or `current`, or a zener/tvs, or not two pins (a bridge) |
 | connector, `padOnly` | no element; their nets are ports | |
 | anything else | the card's model (below) | no model on the card |
+
+A card's model takes precedence over all of this: a diode whose card has a `.model` is written from it, not
+from `vf`, and its element says "used instead of its params".
 
 A diode's IS comes from its one point: IS = I / (exp(Vf / (N·Vt)) − 1) at 25 °C. This is the "LED/diode from
 Vf" of the brief, and it is labelled: "D1: LED from vf 2V at 20mA, slope not known (N = 2 taken)". There
@@ -313,9 +319,19 @@ These are refused, each with its line:
 
 It also refuses an `instances` row whose length differs from the ports, a pin the card does not have, a pin in
 two instances on different ports where neither is a supply or ground pin, and a generic card shared with parts
-of other values (as `set_footprint` refuses). Two cards whose models define the same subckt name with
-different text are refused at export, naming both parts. That is rare, and renaming inside vendor text is not
-worth the risk.
+of other values (as `set_footprint` refuses). Two cards whose models define the same subckt name (or `.model`
+name, of a card or a fitted diode's `dm_<ref>`) with different text are refused at export, naming both parts
+(`PARAM_INVALID`). That is rare, and renaming inside vendor text is not worth the risk. The same text on two
+cards goes into the deck once.
+
+**In the deck**, each model's text goes in once, where its first part in refdes order puts it, with the models
+before the elements. The answer's element says `model: 'card'`, and `taken` quotes the source: "user model
+OPAMP_IDEAL (subckt, https://…, CC0-1.0, set 2027-01-01), 2 instances, not checked against the datasheet", or
+"no licence given", "no source given".
+
+`remove_model` takes the model off the design's copy of the card only. `adoptParts` copies a model that is
+there and does not notice one taken off, so the user's library part keeps it: telling "removed" apart from "a
+design made before the model was set" needs a marker on the card, which is not built.
 
 **Provenance and licence** are stored, not judged, in P2. The answer quotes them with every element ("vendor
 model LM358, ti.com, TI evaluation model terms, set 2026-12-31") and says "not checked against the datasheet"
@@ -334,7 +350,7 @@ until P5's check gives it a verdict.
   useful alone in that way.
 - **Guide** (`DESIGN_GUIDE`): one sentence beside the Tolerances bullet. Set `esr`/`dcr`/`vf` from the datasheet
   when a block will be simulated. A vendor model goes in by `set_model` with its URL and licence, never one
-  from memory (added with step 5, when `set_model` exists). `unmodelled` is a list of things to do, not a reason to drop the part.
+  from memory (built with step 5). `unmodelled` is a list of things to do, not a reason to drop the part.
 - **UI**: none in P2 is needed. The optional last step is a "SPICE netlist (.cir)" item per block where the
   KiCad project zip is downloaded (`LayoutView.svelte`), and the model's source and licence in the Parts view.
 - **CLI**: not in P2 (`4k7pcb netlist` is question 5).
@@ -349,8 +365,8 @@ and cable resistance are not modelled (question 6).
 
 ### Performance
 
-One pass over the selection's components and their nets, O(parts + pins); the model text is copied, not
-parsed again, because `set_model` parsed it once. It runs only on request: it is not a check, not in
+One pass over the selection's components and their nets, O(parts + pins); the model text is copied, and read
+again only for the names it defines (linear, for the check of two models by one name). It runs only on request: it is not a check, not in
 `specFacts`, and so not in `test:derived`. A block of 50 parts writes in well under a millisecond. No worker,
 no cache. `set_model`'s reader is linear in the text, and 256 kB at most.
 

@@ -1,0 +1,19 @@
+* 4k7: gain-stage, block "Gain stage" (J1 R1 R2 U1)
+* node fb = net FB
+* node outa = net OUTA
+* node 0 = net GND
+* node vin = net VIN (port)
+* node p5v = net +5V (supply 5 V, declared)
+* node outb = net OUTB (port)
+* Ideal op-amp as a voltage-controlled voltage source, written for 4k7's tests
+.subckt OPAMP_IDEAL inp inn vcc vee out
+E1 out vee inp inn 100k
+Rq vcc vee 1meg
+.ends OPAMP_IDEAL
+R1 fb outa 10k ; +/-1 % stated
+R2 fb 0 1k ; +/-1 % stated
+XU1_1 vin fb p5v 0 outa OPAMP_IDEAL
+XU1_2 outa outb p5v 0 outb OPAMP_IDEAL
+V_p5v p5v 0 DC 5
+.options rshunt=1e12
+.end

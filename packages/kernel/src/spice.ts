@@ -2,7 +2,8 @@
  * The SPICE netlist of a selection of parts: a block or a list of refdes, written as a flat deck
  * that ngspice reads. Pure: the same design gives the same text. Generic resistors, resistor arrays,
  * capacitors (with esr), inductors (with dcr), LEDs and diodes (from vf at current) are modelled from
- * their params; anything else is unmodelled, and then there is no text. See docs/design/simulation-netlist.md.
+ * their params; a part whose card has a model (set_model) by that model, which takes precedence; anything
+ * else is unmodelled, and then there is no text. See docs/design/simulation-netlist.md.
  */
 import { diodeKind } from '@4k7/parts';
 import { formatQuantity, parseAs, type Component, type Design, type Net, type PartCard, type PartModel, type QueryError } from '@4k7/schema';
@@ -39,7 +40,8 @@ export interface SpiceNetlist {
   nodes: { node: string; net: string; netId: string }[];
   ports: { node: string; net: string; outside: string[]; crosses?: SpiceCrossing }[];
   sources: { node: string; net: string; volts: number; from: 'declared'; crosses?: SpiceCrossing }[];
-  elements: { ref: string; part: string; board?: string; model: 'params'; names: string[]; taken: string }[];
+  /** model: 'params' from the component's values, 'card' from the card's model (set_model), with its source in taken. */
+  elements: { ref: string; part: string; board?: string; model: 'params' | 'card'; names: string[]; taken: string }[];
   unmodelled: { ref: string; part: string; why: string }[];
   notes: string[];
 }
@@ -130,6 +132,21 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
   // A pin is a net id, or a node of its own ({ nc }: an unconnected pin, or a node inside a model).
   const lines: { name: string; pins: (string | { nc: string })[]; value: string; comment?: string }[] = [];
   const models: string[] = [];
+  // Each subckt or .model name in the deck, with the text that defines it and the part it came with: a name
+  // defined twice by different text is refused, the same text goes in once.
+  const defined = new Map<string, { text: string; who: string }>();
+  const define = (names: { name: string; kind: PartModel['kind'] }[], text: string, who: string): QueryError | undefined => {
+    const known = names.map((n) => defined.get(`${n.kind === 'subckt' ? 'subckt' : 'model'} ${n.name.toLowerCase()}`));
+    const clash = known.find((k) => k && k.text !== text);
+    if (clash) {
+      const n = names[known.indexOf(clash)]!;
+      return queryError(`${clash.who} and ${who} both define ${n.kind === 'subckt' ? 'subckt' : '.model'} ${n.name}, with different text: one deck cannot hold both. Export them apart with refs, or rename one model (set_model).`, 'PARAM_INVALID', []);
+    }
+    if (known.every((k) => k)) return undefined;
+    for (const n of names) defined.set(`${n.kind === 'subckt' ? 'subckt' : 'model'} ${n.name.toLowerCase()}`, { text, who });
+    models.push(text);
+    return undefined;
+  };
   const partNotes: string[] = [];
   const nets = new Set<string>();
   for (const c of comps) {
@@ -142,6 +159,24 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
     for (const n of Object.values(c.pins)) nets.add(n);
     if (!card) { unmodelled.push({ ref: c.refdes, part: c.part, why: 'its part card is missing' }); continue; }
     if (card.category === 'connector' || card.padOnly) continue;
+    const m = card.model;
+    if (m) {
+      // the card's model: its text once, one X line per instance (or one D, Q or M line), before any generic model
+      const read = readModel(m.text);
+      if ('error' in read) { unmodelled.push({ ref: c.refdes, part: c.part, why: `its model does not read: ${read.error}` }); continue; }
+      const clash = define(read.defines, m.text.trimEnd(), `${c.refdes} (${c.part})`);
+      if (clash) return clash;
+      const letter = m.kind === 'subckt' ? 'X' : m.kind === 'D' ? 'D' : m.kind === 'NPN' || m.kind === 'PNP' ? 'Q' : 'M';
+      const base = named(letter);
+      const names = m.instances.map((_, i) => (m.instances.length > 1 ? `${base}_${i + 1}` : base));
+      // a port left open (null) gets a node of its own: nc_<ref>_<instance>_<port>
+      m.instances.forEach((row, i) => lines.push({ name: names[i]!, pins: row.map((p, j) => (p === null ? { nc: `nc_${slug(c.refdes)}_${i + 1}_${slug(m.ports[j]!)}` } : term(p))), value: m.name }));
+      const where = m.from.url ?? m.from.file ?? 'no source given';
+      const over = GENERIC[card.category] || card.category === 'led' || card.category === 'diode' ? ', used instead of its params' : '';
+      const taken = `${m.from.kind} model ${m.name} (${m.kind === 'subckt' ? 'subckt' : `.model ${m.kind}`}, ${where}, ${m.from.licence ?? 'no licence given'}, set ${m.from.got}), ${m.instances.length} instance${m.instances.length === 1 ? '' : 's'}${over}, not checked against the datasheet`;
+      elements.push({ ref: c.refdes, part: c.part, ...board, model: 'card', names, taken });
+      continue;
+    }
     if (card.category === 'led' || card.category === 'diode') {
       const kind = card.category === 'led' ? 'led' : diodeKind(card, c.params);
       const what = kind === 'led' ? 'LED' : kind === 'schottky' ? 'Schottky diode' : `${kind.replace('_', ' ')} diode`;
@@ -160,7 +195,8 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
       const a = card.pins.find((p) => p.number !== k)!.number;
       const model = `dm_${slug(c.refdes)}`;
       const name = named('D');
-      models.push(`.model ${model} D (IS=${diodeIs(vf!, i!, SLOPE[kind]!).toExponential(4)} N=${SLOPE[kind]})`);
+      const clash = define([{ name: model, kind: 'D' }], `.model ${model} D (IS=${diodeIs(vf!, i!, SLOPE[kind]!).toExponential(4)} N=${SLOPE[kind]})`, `${c.refdes} (${c.part})`);
+      if (clash) return clash;
       lines.push({ name, pins: [term(a), term(k)], value: model });
       const taken = `${what} from vf ${formatQuantity(vf!, 'V')} at ${formatQuantity(i!, 'A')}, slope not known (N = ${SLOPE[kind]} taken)`;
       elements.push({ ref: c.refdes, part: c.part, ...board, model: 'params', names: [name], taken });
@@ -172,7 +208,7 @@ export function spiceNetlist(d: Design, sel: SpiceSelection, opts: SpiceOptions 
     const two = card.pins.length === 2 ? [card.pins.map((p) => p.number).sort(natCmp) as [string, string]] : undefined;
     const ends = card.category === 'resistor' ? (pairs ?? two) : two;
     if (!g || !ends) {
-      unmodelled.push({ ref: c.refdes, part: c.part, why: g ? `a ${g.what} with ${card.pins.length} pins` : `${card.category}: no model on its card (set_model comes in a later step)` });
+      unmodelled.push({ ref: c.refdes, part: c.part, why: g ? `a ${g.what} with ${card.pins.length} pins` : `${card.category}: no model on its card (set_model)` });
       continue;
     }
     const text = c.params[g.param];
