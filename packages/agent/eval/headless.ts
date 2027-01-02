@@ -12,12 +12,15 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AskUser, GuideTopic, askWithDefault, PLAN_STEP_OFF, ProposeInput, TOOL_NAMES, mustFix, specRefusal, type AppFeedbackInput, type Design, type ToolContent, type ToolDefinition } from '@4k7/schema';
+import { runBench } from '@4k7/kernel';
 import { VERSION, mcpHttpHandler, secretsMatch } from '../../../tools/server/src/mcp.ts';
 import { LocalServer, type CallResult } from '../../../tools/server/src/server.ts';
 import { formatDesignContext } from '../src/prompt.ts';
 import { effectOf } from '../src/loop.ts';
+import type { KernelPort } from '../src/types.ts';
 import { runFeedback, runKernelTool } from '../src/tools.ts';
 import { Gates } from '../src/gate.ts';
+import { findNgspice } from './ngspice.ts';
 import { answerer, countingKernel, scoreRun, type EvalTask, type RunReport, type Score } from './run.ts';
 
 export interface HeadlessServer {
@@ -35,11 +38,19 @@ export interface HeadlessServer {
 /** The agent's guides as the app hands them to the kernel: each topic's design doc as it is. */
 const GUIDES = Object.fromEntries(GuideTopic.options.map((t) => [t, readFileSync(new URL(`../../../docs/design/${t.replace('_', '-')}.md`, import.meta.url), 'utf8')]));
 
-/** The tab's side of the tool calls, against an in-process kernel. */
-export function headlessCalls(design: Design | undefined, task: EvalTask) {
+/**
+ * The tab's side of the tool calls, against an in-process kernel. simulate runs on the native ngspice (`ngspice`,
+ * the binary to look for) when it is found, and otherwise answers that no engine is here (docs/design/simulator.md §3).
+ */
+export function headlessCalls(design: Design | undefined, task: EvalTask, opts: { ngspice?: string } = {}) {
   const k = countingKernel(design);
+  const engine = findNgspice(opts.ngspice);
   // the kernel answers get_guide from the design docs, as in the app; no projects folder here
-  const port = { ...k.port, query: async (q: unknown) => k.kernel.query(q, { guides: GUIDES }) };
+  const port: KernelPort = {
+    ...k.port,
+    query: async (q: unknown) => k.kernel.query(q, { guides: GUIDES }),
+    ...(engine ? { simulate: async (bench: unknown) => { const b = k.kernel.simulateDeck(bench); return 'error' in b ? b : runBench(b, engine); } } : {}),
+  };
   const answer = answerer(task.answers);
   const unanswered: string[] = [];
   const feedback: AppFeedbackInput[] = [];
