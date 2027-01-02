@@ -1,4 +1,5 @@
 import type { GateCard, TrackedPlan, DesignSummary, Diagnostic, DiagnosticCounts, SpecAnswer, ToolDefinition, TransactionResult } from '@4k7/schema';
+import type { SimAnswer, SimError } from '@4k7/kernel';
 import type { Budget, BudgetUsed } from './budget.ts';
 
 /** Provider-neutral conversation blocks. Assistant messages also keep the raw provider payload. */
@@ -61,6 +62,11 @@ export interface KernelPort {
    * every board: where routing runs after the op returns (the app's board worker). A gate's card waits for it.
    */
   settle?(): Promise<void>;
+  /**
+   * The simulate tool: a bench (SimulateInput) built on the working copy and run on an engine, as the answer or
+   * the error in the design's words. Absent where no engine is wired in. See docs/design/simulator.md §3.
+   */
+  simulate?(bench: unknown): Promise<SimAnswer | SimError>;
 }
 
 export type AgentEvent =

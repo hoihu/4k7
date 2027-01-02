@@ -9,6 +9,7 @@ import type { SpecAnswer } from './results.ts';
 import { ASSEMBLY_HOUSES, feeFreeTiers } from './sourcing.ts';
 import { ReachGateInput } from './gate.ts';
 import { AppFeedbackInput } from './feedback.ts';
+import { Bench } from './sim.ts';
 
 export const CalcCall = z.object({
   fn: z
@@ -362,6 +363,12 @@ export const RenderEnclosureInput = z.object({
 });
 export type RenderEnclosureInput = z.infer<typeof RenderEnclosureInput>;
 
+/** simulate: a bench (sim.ts) and what only a tool call has. See docs/design/simulator.md §3 "The agent's surface". */
+export const SimulateInput = Bench.extend({
+  deck: z.boolean().optional().describe("Put the whole SPICE deck in the answer (for a user's own ngspice)"),
+});
+export type SimulateInput = z.input<typeof SimulateInput>;
+
 export const AttachmentInput = z.object({
   n: z.number().int().min(1).default(1).describe('Which attachment: they are numbered through the conversation (#1, #2…)'),
   page: z.number().int().min(1).optional().describe('A PDF: the page to look at (default 1)'),
@@ -453,6 +460,7 @@ export const TOOL_NAMES = {
   boardImage: 'get_board_image',
   gerbers: 'view_gerbers',
   renderEnclosure: 'render_enclosure',
+  simulate: 'simulate',
   attachment: 'view_attachment',
   ask: 'ask_user',
   propose: 'propose',
@@ -535,6 +543,13 @@ export function agentTools(engine: AgentEngine): ToolDefinition[] {
         'results snap to standard E-series values where relevant. ' +
         'When you set a value from a result, pass this call as calc ({fn, args, result}) on that set_param or add_part, so explain { value } shows it.',
       input_schema: schemaOf(CalcCall),
+    },
+    {
+      name: TOOL_NAMES.simulate,
+      description:
+        'Run a bench on a block or parts in ngspice: sources on ports, loads, op / tran / ac, and measures that come back as numbers. ' +
+        'Parts without a model are refused as in get_netlist. A measure that has not settled gives no number: run longer as it says.',
+      input_schema: schemaOf(SimulateInput),
     },
     {
       name: TOOL_NAMES.importPart,

@@ -539,3 +539,143 @@ export function engineError(log: string, nodes: BenchDeck['nodes']): (QueryError
   if (failed && stuck) return err(`ngspice found no solution: ${stuck.trim()}.`, 'SIM_NO_CONVERGENCE');
   return undefined;
 }
+
+// The engine boundary and the answer (docs/design/simulator.md §3, "The engine boundary", "What comes back").
+
+/** One run has this long (ms), inside the minute the server and MCP clients wait for a tool. */
+export const SIM_MS = 45_000;
+
+/** An ngspice that runs a deck (the WASM one in the app, the native one in scripts, a fake in tests). It rejects when it cannot run; a TimeoutError when past timeoutMs. */
+export interface SpiceEngine {
+  readonly name: string;
+  run(deck: string, opts: { signal?: AbortSignal; timeoutMs: number }): Promise<EngineResult>;
+}
+export interface EngineResult {
+  vectors: SimVector[];
+  /** stdout and stderr, for errors and notes. */
+  log: string;
+  ms: number;
+}
+
+export interface SimProbeStat {
+  probe: string;
+  unit: string;
+  /** op: the operating point. */
+  value?: number;
+  min?: number;
+  max?: number;
+  avg?: number;
+  /** The span the range is over: the last period of a periodic source, else the whole run. */
+  over?: [number, number];
+}
+/** What a simulation answers: the numbers, the trace for a plot, and what the deck took. */
+export interface SimAnswer {
+  analysis: BenchAnalysis;
+  /** The fastest periodic source's period (s): the default window. */
+  period?: number;
+  /** The measures as the bench asked them (their windows, times, frequencies). */
+  asked: BenchMeasure[];
+  engine: string;
+  ms: number;
+  measures: SimMeasure[];
+  probes: SimProbeStat[];
+  trace: SimTrace[];
+  deck: string;
+  taken: string[];
+  warnings: string[];
+  notes: string[];
+}
+export type SimError = QueryError & { log?: string[]; unmodelled?: SpiceNetlist['unmodelled'] };
+
+const dB = (re: number, im = 0) => 20 * Math.log10(Math.hypot(re, im));
+
+/** A built bench and an engine's result as the answer; ngspice's errors (engineError) in the design's words. Pure. */
+export function simAnswer(built: BenchDeck, result: EngineResult, engine = ''): SimAnswer | SimError {
+  const fault = engineError(result.log, built.nodes);
+  if (fault) return fault;
+  if (!result.vectors.length) return { ...queryError('ngspice returned no vectors and reported no error.', 'SIM_ENGINE', []), log: result.log.split(/\r?\n/).filter((l) => l.trim()).slice(-20) };
+  const a = built.analysis;
+  const byKey = new Map(result.vectors.map((v) => [vectorKey(v.name), v]));
+  const scale = result.vectors.find((v) => v.unit === (a.kind === 'ac' ? 'frequency' : 'time'))?.re;
+  const probes: SimProbeStat[] = [];
+  for (const p of built.probes) {
+    const v = byKey.get(vectorKey(p.vector));
+    if (!v) continue;
+    if (a.kind === 'op' || !scale || scale.length < 2) probes.push({ probe: p.probe, unit: p.unit, value: v.re[0]! });
+    else if (a.kind === 'ac') {
+      const ys = Array.from(v.re, (re, k) => dB(re, v.im?.[k]));
+      probes.push({ probe: p.probe, unit: 'dB', min: Math.min(...ys), max: Math.max(...ys) });
+    } else {
+      const x1 = scale[scale.length - 1]!;
+      const over: [number, number] = [built.period ? Math.max(scale[0]!, x1 - built.period) : scale[0]!, x1];
+      const s = stats(scale, v.re, over[0], over[1]);
+      probes.push({ probe: p.probe, unit: p.unit, min: s.min, max: s.max, avg: s.avg, over });
+    }
+  }
+  return {
+    analysis: a, ...(built.period ? { period: built.period } : {}), asked: built.measures, engine, ms: result.ms,
+    measures: simMeasures(built, result.vectors), probes, trace: simTrace(built, result.vectors),
+    deck: built.deck, taken: built.taken, warnings: built.warnings, notes: built.notes,
+  };
+}
+
+/** Runs a built bench on an engine, within SIM_MS: the answer, or the error in the design's words. */
+export async function runBench(built: BenchDeck, engine: SpiceEngine, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<SimAnswer | SimError> {
+  const timeoutMs = opts.timeoutMs ?? SIM_MS;
+  let result: EngineResult;
+  try {
+    result = await engine.run(built.deck, { ...(opts.signal ? { signal: opts.signal } : {}), timeoutMs });
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    if ((e as { name?: string })?.name === 'TimeoutError') {
+      const a = built.analysis;
+      const step = a.kind === 'tran' ? (a.step ?? Number(Math.min(a.stop / 2000, built.period ? built.period / 50 : Infinity).toPrecision(3))) : 0;
+      const size = a.kind === 'tran' ? ` (tran to ${q(a.stop, 's')} at ${q(step, 's')}: ${Math.round(a.stop / step).toLocaleString('en')} points)` : '';
+      return queryError(`The simulation ran past its limit of ${q(timeoutMs / 1000, 's')}${size} and was stopped: a shorter stop, a larger step or fewer parts.`, 'SIM_TIMEOUT', []);
+    }
+    return queryError(`The simulation engine (${engine.name}) failed: ${why}`, 'SIM_ENGINE', []);
+  }
+  return simAnswer(built, result, engine.name);
+}
+
+/** A number in the answer: 6 significant digits for a measure, 5 for a probe's range. */
+const n6 = (v: number, unit: string) => formatQuantity(v, unit, 6);
+const n5 = (v: number, unit: string) => formatQuantity(v, unit, 5);
+/** "9.9982–10ms": a range whose ends share their prefix and unit gives them once. */
+const span = (lo: number, hi: number, unit: string, n = n5) => {
+  const [a, b] = [n(lo, unit), n(hi, unit)];
+  const tail = (x: string) => /[^\d.]*$/.exec(x)![0];
+  return tail(a) === tail(b) && tail(a) ? `${a.slice(0, -tail(a).length)}–${b}` : `${a}–${b}`;
+};
+
+/**
+ * The answer as the agent reads it, numbers first (§3 "What comes back"). A measure that has not settled gives no
+ * number, only the note that says to run longer; `deck` puts the whole deck in.
+ */
+export function simText(s: SimAnswer, deck = false): string {
+  const a = s.analysis;
+  const head = a.kind === 'op' ? 'op' : a.kind === 'ac' ? `ac ${q(a.from, 'Hz')}–${q(a.to, 'Hz')}` : `tran ${q(a.start ?? 0, '')}–${q(a.stop, 's')}`;
+  const took = s.ms < 1000 ? `${Math.round(s.ms)} ms` : `${Number((s.ms / 1000).toPrecision(2))} s`;
+  const lines = [`simulate ${head}${s.engine ? ` · ${s.engine}` : ''} · ${took}`];
+  for (const m of s.measures) {
+    if (m.value === null) { lines.push(`${m.name}: none (${m.why})`); continue; }
+    if (m.settled === false) { lines.push(`${m.name}: ${m.note}; no number until it settles`); continue; }
+    const asked = s.asked.find((x) => x.name === m.name);
+    const val = m.kind === 'value' || m.kind === 'at' || m.kind === 'gain' || m.kind === 'when' || m.kind === 'f_3db' ? n6(m.value, m.unit) : `${n6(m.value, m.unit)} ${m.kind}`;
+    const at = m.kind === 'at' || m.kind === 'gain' ? ` at ${asked?.freq !== undefined ? q(asked.freq, 'Hz') : q(asked?.time ?? 0, 's')}` : '';
+    const phase = m.phase !== undefined ? `, ${n5(m.phase, '°')}` : '';
+    const windowed = m.over && a.kind === 'tran';
+    const which = asked?.from_time !== undefined || asked?.to_time !== undefined ? 'the window given' : s.period ? 'the last period' : 'the last 10 % of the run';
+    const over = windowed ? ` (${span(m.over![0], m.over![1], 's')}, ${which}${m.settled ? '; settled' : ''})` : '';
+    lines.push(`${m.name} = ${val}${phase} on ${m.of}${at}${over}`);
+  }
+  if (s.probes.length) {
+    const last = a.kind === 'tran' && s.period ? ' (the last period)' : '';
+    lines.push(`probes${last}: ${s.probes.map((p) => `${p.probe}: ${p.value !== undefined ? n5(p.value, p.unit) : `${p.avg !== undefined ? `${n5(p.avg, p.unit)} avg, ` : ''}${span(p.min!, p.max!, p.unit)}`}`).join(' · ')}`);
+  }
+  for (const w of s.warnings) lines.push(`warning: ${w}`);
+  if (s.taken.length) lines.push(`taken: ${s.taken.join('; ')}`);
+  for (const n of s.notes) lines.push(`note: ${n}`);
+  lines.push(deck ? `deck:\n${s.deck.trimEnd()}` : 'deck: not shown (deck: true shows it)');
+  return lines.join('\n');
+}

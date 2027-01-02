@@ -22,5 +22,5 @@ export type { ImportSources } from './importops.ts';
 export { analyse as analyseLine, widthFor as widthForLine, gapFor as gapForLine, sideGapFor as sideGapForLine, microstripHJ, type Section as LineSection, type LineResult } from './impedance.ts';
 export { checkKicadFootprint, kicadFootprintVerdict, type KicadFootprintCheck } from './partops.ts';
 export { band, dividerBand, ledBand, parseTolerance, pctBand, rcBand, recognise, tolerancesAnswer, valueTolerance, type Band, type BandInput, type Circuit, type NotAnalysed, type Recognised, type TolFrom, type TolInput } from './tolerance.ts';
-export { benchDeck, engineError, readRaw, simMeasures, simTrace, SIM_MAX_POINTS, SIM_MIN_PERIODS, type BenchDeck, type BenchProbe, type RawPlot, type SimMeasure, type SimTrace, type SimVector } from './simulate.ts';
+export { benchDeck, engineError, readRaw, runBench, simAnswer, simMeasures, simText, simTrace, SIM_MAX_POINTS, SIM_MIN_PERIODS, SIM_MS, type BenchDeck, type BenchProbe, type EngineResult, type RawPlot, type SimAnswer, type SimError, type SimMeasure, type SimProbeStat, type SimTrace, type SimVector, type SpiceEngine } from './simulate.ts';
 export { diodeIs, readModel, spiceNetlist, spiceNodeName, spiceValue, type ModelRead, type SpiceCrossing, type SpiceNetlist, type SpiceOptions, type SpiceSelection } from './spice.ts';

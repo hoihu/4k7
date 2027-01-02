@@ -4,15 +4,20 @@
 > `Bench` type (`packages/schema/src/sim.ts`), `spiceNetlist`'s `opts.free` and `benchDeck`
 > (`packages/kernel/src/simulate.ts`), with the goldens in `packages/kernel/test/simulate/__snapshots__/`. 1b: `readRaw`,
 > `simMeasures` (the measures and the settling rule), `simTrace` and `engineError` in the same file, tested on native
-> ngspice output in `packages/kernel/test/simulate/fixtures/`. Nothing runs a deck in the app yet. It needs P2
+> ngspice output in `packages/kernel/test/simulate/fixtures/`. Step 2a is built: the `simulate` tool (`SimulateInput`,
+> `TOOL_NAMES.simulate` in `packages/schema/src/tools.ts`), `SpiceEngine`, `simAnswer`, `runBench` and `simText` in
+> `simulate.ts`, `Kernel.simulateDeck`, the optional `KernelPort.simulate` and its case in `runKernelTool`
+> (`packages/agent/src/tools.ts`), tested through a fake engine on the fixtures (`packages/agent/test/simulate.test.ts`).
+> No engine is wired in anywhere yet, so the tool answers "simulate is not available here yet". Step 2b (the headless
+> eval's native ngspice) is next. Nothing runs a deck in the app yet. It needs P2
 > ([simulation-netlist](simulation-netlist.md)), which is built except step 4 (`check:ngspice`, PR #555) and step 5b (a
 > card's model in the netlist, PR #557). It belongs to milestone 4 ("Proved before built"). P4 (benches as checks) and
 > P5 (model work) build on it. D3 (ROADMAP §8) put simulation in the core: an ngspice WebAssembly build, loaded on first
 > use, with the licences of what it bundles checked in P3.
 >
 > In short: P2 gives a flat SPICE deck of a block with its ports, supplies and unmodelled parts
-> (`spiceNetlist`, `design_query get_netlist`). Nothing runs it. There is no engine, no worker for it, no tool and no
-> plot. An engine exists as a package: `eecircuit-engine` (npm, MIT wrapper, ngspice-47 compiled with Emscripten). Its
+> (`spiceNetlist`, `design_query get_netlist`). Nothing runs it. There is no engine and no worker for it, and no
+> plot; the tool exists (step 2a) and answers that no engine is wired in. An engine exists as a package: `eecircuit-engine` (npm, MIT wrapper, ngspice-47 compiled with Emscripten). Its
 > 2.2.0 runs 4k7's goldens in Node 24 and gives ngspice's own numbers (§1, "The engine"). It is heavy, though: 24 MB
 > of JavaScript (6.8 MB gzipped) with the 7.5 MB WebAssembly and IC-process model cards inlined. Its licences go past
 > ngspice's BSD: LGPLv2 parts, MPL-2.0, ECL-2.0, Apache-2.0 and PTM cards with their own terms. P3 is therefore:
@@ -311,13 +316,18 @@ export interface SpiceEngine {
   run(deck: string, opts: { signal?: AbortSignal; timeoutMs: number }): Promise<EngineResult>;
 }
 export interface EngineResult {
-  vectors: { name: string; unit: 'time' | 'frequency' | 'voltage' | 'current'; re: Float64Array; im?: Float64Array }[];
+  vectors: SimVector[]; // { name, unit: 'time' | 'frequency' | 'voltage' | 'current' | 'notype', re, im? }
   log: string;          // stdout and stderr, for errors and notes
   ms: number;
 }
 ```
 
-`simAnswer(built, result)` turns a built bench and an engine result into the answer (below), also pure.
+`simAnswer(built, result, engine)` turns a built bench and an engine result into the answer (below), also pure: it
+gives `engineError`'s error first, so a run that answered with a meaningless voltage (no DC path) is still an error.
+`runBench(built, engine, { signal?, timeoutMs = SIM_MS })` runs the deck and calls it. An engine reports what it
+cannot do by rejecting: a `TimeoutError` (as `AbortSignal.timeout` names it) becomes `SIM_TIMEOUT`, with the limit
+and the transient's points, and anything else `SIM_ENGINE` with its message. `simText(answer, deck)` is the tool's
+text. `Kernel.simulateDeck(bench)` is `benchDeck` on the working copy, the half the kernel worker does (step 4).
 `readRaw(text)` reads ngspice's ASCII raw file (`SPICE_ASCIIRAWFILE=1 ngspice -b -r out.raw`; header `Title`,
 `Plotname`, `Flags: real | complex`, `No. Variables`, `No. Points`, `Variables:`, `Values:`, verified) into one
 `RawPlot` (`title`, `plotname`, `complex`, `vectors`) per analysis. A file that is cut short, binary, or has a value
@@ -333,7 +343,8 @@ codes, or gives nothing when the log has no error:
 | `Timestep too small`, `gmin stepping failed` without a node | `SIM_NO_CONVERGENCE` | the analysis and the time, with ngspice's line |
 | `can't find model`, `Error on line` | `SIM_DECK` | ngspice's line. This is our bug or a card model's (#557), never the agent's |
 | the timeout | `SIM_TIMEOUT` | the limit and the points it would have taken |
-| the engine fails to load | `SIM_ENGINE` | why, e.g. the chunk could not be fetched |
+| the engine fails to load or rejects | `SIM_ENGINE` | why, e.g. the chunk could not be fetched |
+| no engine is wired in (`KernelPort.simulate` absent) | none, plain text | "simulate is not available here yet: …", with `get_netlist` for an ngspice of the user's own |
 
 The codes join `RejectionCode` (`packages/schema/src/results.ts`). Every answer with an error keeps ngspice's lines
 (at most 20) under `log`, so nothing is lost in the mapping.
@@ -356,11 +367,13 @@ cheaper than a stuck one.
 - The kernel worker builds the deck (`benchDeck` needs the design), so `kernel.worker.ts` gets a `simulateDeck(bench)`
   beside `query`. The app's `KernelPort` gets an optional `simulate(bench)`. It asks the kernel worker for the deck,
   runs the engine, and calls `simAnswer` there too, so the kernel worker holds the last answer for the chat card.
-- `runKernelTool` handles `TOOL_NAMES.simulate` when the port has `simulate`, and gives null otherwise. So:
-  - the in-app agent and MCP (through the tab) get it;
+- `runKernelTool` handles `TOOL_NAMES.simulate` always (built in step 2a): through the port's `simulate` when it has
+  one, and otherwise with "simulate is not available here yet: no ngspice engine is wired into this session"
+  (`SIMULATE_UNAVAILABLE`), so every engine gets one clear answer rather than "unknown tool". So:
+  - the in-app agent and MCP (through the tab) get it once step 4 gives the app's port a `simulate`;
   - the headless eval gets it through a native engine (`spawn ngspice -b -r`, in `packages/agent/eval`) where
-    ngspice is on the PATH;
-  - everywhere else, the answer says "simulate needs the app open, or ngspice on the PATH".
+    ngspice is on the PATH (step 2b);
+  - everywhere else, the unavailable answer.
 
 **Size.** The chunk adds about 24 MB to `dist/app` (6.8 MB gzipped on the wire, which the local server sends as
 it is; whether it compresses is not checked here). The downloads and `npx` grow by that much. Nothing changes at
@@ -371,21 +384,32 @@ page load. A lean build (question 1) would be about 2.4 MB gzipped.
 The tool's text for the agent, compact and numbers first:
 
 ```
-simulate tran 0–3 ms · ngspice-47 (eecircuit-engine 2.2.0) · 1.5 s
-ripple = 2.55 mV pp on +5V (2.9982–3.0000 ms, the last period of SW; settled)
-i_ripple = 0.511 A pp on I(L1) (same window; settled)
-+5V: 4.9932 V avg, 4.9919–4.9944 V · SW: 0–12 V · I(L1): 0.743–1.254 A
-taken: SW driven by the bench, ideal 0–12 V 570 kHz duty 0.41667; +5V left free (outputs); R_load 5 Ω;
-  C7, C8: ideal, no esr; U1, D1 not simulated (not selected)
+simulate tran 0–10ms · ngspice-47 (eecircuit-engine 2.2.0) · 4.8 s
+ripple = 2.54437mV pp on +5V (9.9982–10ms, the last period; settled)
+probes (the last period): +5V: 5V avg, 4.9987–5.0012V
+taken: +5V left free (outputs): no ideal 5 V source holds it; SW driven by the bench, ideal 0V–12V 570kHz duty
+  0.41667, rise and fall 10ns (in the design: C3.2, D1.K, U1.PH); +5V loaded with 5Ω; …; not simulated (not selected): C3, D1, J2, R1, U1
+note: …
 deck: not shown (deck: true shows it)
 ```
+
+This is story 1 at 10 ms on the committed fixture (which keeps `+5V` only), through the fake engine of
+`packages/agent/test/simulate.test.ts`; the engine name and time are the WASM engine's of §1. As built (step 2a,
+`simText`): a measure has six significant digits and a probe's range five, in `formatQuantity`'s
+style (`2.54437mV`, no space). A range of a tran with a periodic source is over its last period, otherwise over the
+whole run; an ac probe's range is in dB. A measure that has not settled gives **no number**, only its note and
+"no number until it settles" (`ripple: not settled (…): run longer (stop ≥ 6ms); no number until it settles`), so
+the agent cannot report it. A measure that found nothing reads `name: none (why)`. Warnings, `taken` and P2's notes
+follow, one line each. The chat's tool line shows the measure lines.
 
 The structured answer (JSON, and what the chat card and P4 read) has:
 - `measures`;
 - `probes` with min, max, avg or the op value;
 - `trace`: per probe at most 400 buckets of min/max over x, a few kB, enough to draw and never the raw
   10⁴–10⁶ points;
-- `deck`, `taken`, `warnings`, `engine`, `ms`.
+- `deck`, `taken`, `warnings`, `notes`, `engine`, `ms`;
+- `analysis`, `period` and `asked` (the measures as the bench gave them), which the text needs for its windows
+  (`SimAnswer` in `simulate.ts`).
 
 An `ac` trace carries dB and degrees. The agent gets no picture by default (question 3), and `deck: true` puts the
 whole deck in the text.
@@ -407,8 +431,8 @@ tool lines do now. P3 adds no view, tab or panel, as §7 of the roadmap rules ou
 
 - **Tool** `simulate` (in `agentTools`, for every engine). Its input is `SimulateInput`: the `Bench`, plus
   `deck?: boolean`. Its description: "Run a bench on a block or parts in ngspice: sources on ports, loads, op /
-  tran / ac, and measures that come back as numbers, with a plot in the chat. Parts without a model are refused as
-  in get_netlist."
+  tran / ac, and measures that come back as numbers. Parts without a model are refused as in get_netlist. A measure
+  that has not settled gives no number: run longer as it says." Step 5 adds "with a plot in the chat" when there is one.
 - **Guide** (`DESIGN_GUIDE`, `packages/schema/src/guide.ts`): one bullet beside P2's sentence:
   - simulate to answer a question about a waveform or a frequency with a number;
   - a regulator without a model is simulated as its switch node or output, driven by a bench source you name in
@@ -470,7 +494,9 @@ Step 4 records this in [distribution](../distribution.md) and in `THIRD-PARTY-NO
      and README. Story 1's raws keep `+5V` only, at 12 points per period over the last 0.31 ms, to stay near 100 kB.
    - The settled/unsettled rule on a synthetic decaying sine.
    - `engineError` on the logs quoted in §1.
-   - A `simulate` through `runKernelTool` with a fake `SpiceEngine` that returns fixture vectors.
+   - A `simulate` through `runKernelTool` with a fake `SpiceEngine` that returns fixture vectors (built in step 2a,
+     `packages/agent/test/simulate.test.ts`): story 1 at 10 ms and 3 ms, story 2, story 7 across the mate, the
+     fixture logs as `SIM_*` errors, a timeout, a bench refusal, and no engine.
 2. **`npm run check:ngspice` (PR #555's script, extended).** The benches' decks run through native ngspice with
    `.meas` lines appended by the script, and `simAnswer`'s measures must agree with ngspice's within 1e-4 relative.
    The buck's ripple must be 2.55 mV ± 1 %. It skips with a note without ngspice, except in CI, as #555 does.
@@ -511,7 +537,7 @@ Each with the docs it changes, its CHANGELOG entry where the user sees something
 | Step | What | Files | Tests | Done when |
 |---|---|---|---|---|
 | 1 | Split in two. **1a (built):** `Bench`, `benchDeck`, `opts.free`, the rules and refusals, the goldens. **1b (built):** `readRaw`, the measures (`simMeasures`), the settling rule with its second test, the trace's buckets (`simTrace`), `engineError` and the codes it gives, with native-ngspice fixtures. The pure core: `benchDeck` (selection, `outputs` via `spiceNetlist` `opts.free`, sources, loads, analyses, `.save`, the rules of §3), `readRaw` (ngspice ASCII raw), measures and the settling rule, the trace's buckets, `engineError` | `kernel` `simulate.ts`, `spice.ts` (`opts.free`), `index.ts`; `schema` `sim.ts` (`Bench`); this doc | `simulate.test.ts` (§4.1): goldens of the five benches; raw and `.meas` fixtures made by native ngspice and committed; the held-rail warning; refusals (a source on an internal net or ground, too many points, fewer than ten periods, unmodelled) | A bench gives a deck that passes the lint, and fixture output gives the ripple, f₋₃dB and τ as ngspice's `.meas` does, with no browser and no ngspice |
-| 2 | The tool: `SimulateInput`, `simulate` in `agentTools`, `SpiceEngine`, `simAnswer`, `KernelPort.simulate`, `runKernelTool`, the answer's text, the `SIM_*` codes, the guide's bullet; the headless eval's native engine | `schema` `tools.ts`, `results.ts`, `guide.ts`; `kernel` `simulate.ts`; `agent` `tools.ts`, `types.ts`, `eval/headless.ts`; ops-api.md, ai-loop.md | a fake engine through `runKernelTool`; the errors mapped; `guide-ops.test.ts`; the headless engine when ngspice is on the PATH, skipped with a note otherwise | The agent and MCP get `simulate`, answered from any engine |
+| 2 | Split in two. **2a (built):** the tool path from any engine, tested with a fake one; with no engine the answer says simulation is not available here yet. **2b:** the headless eval's native engine. The tool: `SimulateInput`, `simulate` in `agentTools`, `SpiceEngine`, `simAnswer`, `KernelPort.simulate`, `runKernelTool`, the answer's text, the `SIM_*` codes, the guide's bullet; the headless eval's native engine | `schema` `tools.ts`, `results.ts`, `guide.ts`; `kernel` `simulate.ts`; `agent` `tools.ts`, `types.ts`, `eval/headless.ts`; ops-api.md, ai-loop.md | a fake engine through `runKernelTool`; the errors mapped; `guide-ops.test.ts`; the headless engine when ngspice is on the PATH, skipped with a note otherwise | The agent and MCP get `simulate`, answered from any engine |
 | 3 | `check:ngspice` runs the benches and compares measures with ngspice's `.meas` | `scripts` `check-ngspice.mjs` (after #555) | the script; skip without ngspice except in CI | The ripple is 2.55 mV ± 1 % in real ngspice, and 4k7's measures agree with `.meas` |
 | 4 | The engine in the app: `spice.worker.ts`, `spiceClient.ts`, the dynamic import, limits, abort by terminate, the port's `simulate`, `kernel.worker.ts` `simulateDeck`; the licence work of §3 | `apps/web` `package.json` (exact version), `spice.worker.ts`, `spiceClient.ts`, `kernel.worker.ts`, `app.svelte.ts`, `third-party-notices.ts`; `scripts` `check-package.mjs`; distribution.md | `spice-engine.test.ts` (eecircuit-engine in Node vs the native fixtures); `check-package` asserts ngspice's licence in the notices; by hand: the first call loads the chunk under the page's CSP | **The agent answers "what is the ripple?" with a number** in the app (P3's done-when) |
 | 5 | The plot: the `sim` chat segment, `SimCard.svelte`, kept in the project file; `picture: true` if question 3 says so | `apps/web` `ChatMessage.svelte`, `SimCard.svelte`, `app.svelte.ts`; ui.md | a unit test of the SVG's scales and marks from a fixture answer; the project file round-trips a sim segment | The user sees the ripple on a plot beside the agent's number |

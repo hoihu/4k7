@@ -100,3 +100,18 @@ describe('the tolerance bullet names only what the agent can call (docs/design/t
     for (const w of ['set_regulation', 'get_tolerances', 'set_param tolerance', 'calc divider', 'vref_min/vref_max', 'led.current', 'net.rc_time', 'basis rss', 'SPEC.VIOLATED', 'mates']) expect(bullet, w).toContain(w);
   });
 });
+
+describe('the simulate bullet names only what the agent can call (docs/design/simulator.md §3)', () => {
+  const bullet = DESIGN_GUIDE.split('\n').find((l) => l.startsWith('- Simulate:'))!;
+
+  it('its tool and the bench field it names are in every engine\'s tools', () => {
+    expect(bullet).toBeDefined();
+    for (const engine of ENGINES) {
+      const tool = agentTools(engine).find((t) => t.name === 'simulate');
+      expect(tool, engine).toBeDefined();
+      const words = offered(tool!.input_schema).words;
+      for (const w of ['outputs', 'sources', 'measures', 'deck']) expect(words.has(w), w).toBe(true);
+    }
+    for (const w of ['simulate tool', 'outputs', 'not settled', 'stop ≥', 'bench source you name']) expect(bullet, w).toContain(w);
+  });
+});

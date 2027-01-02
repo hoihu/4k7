@@ -100,21 +100,21 @@ const ENG: [number, string][] = [
   [1e-12, 'p'],
 ];
 
-/** Format with SI prefix and up to 3 significant digits: 0.0001 F → "100µF". */
-export function formatQuantity(value: number, unit = ''): string {
+/** Format with SI prefix and up to 3 (or `digits`) significant digits: 0.0001 F → "100µF". */
+export function formatQuantity(value: number, unit = '', digits = 3): string {
   if (value === 0) return `0${unit}`;
   const abs = Math.abs(value);
   for (const [mult, p] of ENG) {
     if (abs >= mult * 0.9995) {
       const v = value / mult;
-      return `${trimNum(v)}${p}${unit}`;
+      return `${trimNum(v, digits)}${p}${unit}`;
     }
   }
-  return `${trimNum(value / 1e-12)}p${unit}`;
+  return `${trimNum(value / 1e-12, digits)}p${unit}`;
 }
 
-function trimNum(v: number): string {
-  const r = Number(v.toPrecision(3));
+function trimNum(v: number, digits = 3): string {
+  const r = Number(v.toPrecision(digits));
   return String(r);
 }
 
