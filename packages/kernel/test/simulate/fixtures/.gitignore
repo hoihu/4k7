@@ -1,0 +1,2 @@
+# ngspice logs here are test fixtures (the root .gitignore ignores *.log)
+!*.log
