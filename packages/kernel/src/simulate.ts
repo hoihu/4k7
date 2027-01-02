@@ -4,7 +4,7 @@
  * Pure; it runs nothing. The rules (one driver per net, a held rail is not measured, the step, ten periods, the
  * point limit) are those of docs/design/simulator.md §3.
  */
-import { Bench, formatQuantity, type BenchInput, type BenchMeasure, type BenchSource, type Design, type QueryError } from '@4k7/schema';
+import { Bench, formatQuantity, type BenchAnalysis, type BenchInput, type BenchMeasure, type BenchSource, type Design, type QueryError } from '@4k7/schema';
 import { closest, findNet, isGroundNet, natCmp, queryError } from './doc.ts';
 import { spiceNetlist, spiceValue, type SpiceCrossing, type SpiceNetlist } from './spice.ts';
 
@@ -31,6 +31,7 @@ export interface BenchDeck {
   ports: SpiceNetlist['ports'];
   probes: BenchProbe[];
   measures: BenchMeasure[];
+  analysis: BenchAnalysis;
   /** The fastest periodic source's period (s), for measure windows. */
   period?: number;
   /** What the deck assumes, in the design's words. */
@@ -234,5 +235,307 @@ export function benchDeck(d: Design, input: BenchInput, opts: { values?: Record<
   for (const e of nl.elements) taken.push(`${e.ref}: ${e.taken}`);
   const outside = [...new Set(nl.ports.flatMap((p) => p.outside.map((o) => o.split('.')[0]!)))].sort(natCmp);
   if (outside.length) taken.push(`not simulated (not selected): ${outside.join(', ')}`);
-  return { deck: `${text.join('\n')}\n`, nodes: nl.nodes, ports: nl.ports, probes, measures, ...(fastest ? { period: fastest.period } : {}), taken, warnings, notes: nl.notes };
+  return { deck: `${text.join('\n')}\n`, nodes: nl.nodes, ports: nl.ports, probes, measures, analysis: a, ...(fastest ? { period: fastest.period } : {}), taken, warnings, notes: nl.notes };
+}
+
+// Reading what ngspice returns: the raw file, the measures, the settling rule, the trace and the errors
+// (docs/design/simulator.md §3, "Measures", "The engine boundary", "What comes back").
+
+/** One vector of a run: the scale (time, frequency) or a probe; `im` only in an ac plot. */
+export interface SimVector {
+  name: string;
+  unit: 'time' | 'frequency' | 'voltage' | 'current' | 'notype';
+  re: Float64Array;
+  im?: Float64Array;
+}
+/** One analysis of a raw file. */
+export interface RawPlot {
+  title: string;
+  plotname: string;
+  complex: boolean;
+  vectors: SimVector[];
+}
+
+const UNITS = new Set(['time', 'frequency', 'voltage', 'current']);
+/** Reads ngspice's ASCII raw file (SPICE_ASCIIRAWFILE=1 ngspice -b -r out.raw), one plot per analysis; SIM_ENGINE when it does not read. */
+export function readRaw(text: string): RawPlot[] | QueryError {
+  const lines = text.split(/\r?\n/);
+  let i = 0;
+  const bad = (why: string) => queryError(`The raw file does not read: line ${Math.min(i + 1, lines.length)}: ${why}.`, 'SIM_ENGINE', []);
+  const plots: RawPlot[] = [];
+  for (;;) {
+    while (i < lines.length && !lines[i]!.trim()) i++;
+    if (i >= lines.length) break;
+    const head = new Map<string, string>();
+    for (; i < lines.length; i++) {
+      const m = /^([A-Za-z. ]+):\s*(.*)$/.exec(lines[i]!);
+      if (!m) return bad(`expected a header line, found "${lines[i]!.slice(0, 40)}"`);
+      if (m[1] === 'Variables') break;
+      if (m[1] === 'Binary' || m[1] === 'Values') return bad(`${m[1]} before Variables`);
+      head.set(m[1]!, m[2]!.trim());
+    }
+    const nv = Number(head.get('No. Variables'));
+    const np = Number(head.get('No. Points'));
+    const flags = head.get('Flags') ?? '';
+    if (!head.has('Plotname') || !(nv >= 1) || !(np >= 0) || !Number.isInteger(nv) || !Number.isInteger(np)) return bad('the header lacks Plotname, No. Variables or No. Points');
+    const complex = /\bcomplex\b/.test(flags);
+    if (!complex && !/\breal\b/.test(flags)) return bad(`Flags "${flags}" is neither real nor complex`);
+    i++;
+    const vectors: SimVector[] = [];
+    for (let v = 0; v < nv; v++, i++) {
+      const m = /^\s*(\d+)\s+(\S+)\s+(\S+)/.exec(lines[i] ?? '');
+      if (!m || Number(m[1]) !== v) return bad(`expected variable ${v} of ${nv}`);
+      vectors.push({ name: m[2]!.toLowerCase(), unit: (UNITS.has(m[3]!) ? m[3] : 'notype') as SimVector['unit'], re: new Float64Array(np), ...(complex ? { im: new Float64Array(np) } : {}) });
+    }
+    if (/^Binary:/.test(lines[i] ?? '')) return bad('a binary raw file (set SPICE_ASCIIRAWFILE=1)');
+    if (!/^Values:\s*$/.test(lines[i] ?? '')) return bad(i >= lines.length ? 'the file ends before Values' : 'expected Values:');
+    i++;
+    for (let p = 0; p < np; p++) {
+      for (let v = 0; v < nv; v++, i++) {
+        while (i < lines.length && !lines[i]!.trim()) i++; // a .control write puts a blank line after each point
+        if (i >= lines.length) return bad(`the file ends after ${p} of ${np} points`);
+        const m = v === 0 ? /^\s*(\d+)\s+(\S+)\s*$/.exec(lines[i]!) : /^\s+(\S+)\s*$/.exec(lines[i]!);
+        if (!m || (v === 0 && Number(m[1]) !== p)) return bad(`expected ${v === 0 ? `point ${p}` : `value ${v} of point ${p}`}`);
+        const cell = m[v === 0 ? 2 : 1]!.split(',');
+        const re = Number(cell[0]);
+        const im = complex ? Number(cell[1]) : 0;
+        if (cell.length !== (complex ? 2 : 1) || !Number.isFinite(re) || !Number.isFinite(im)) return bad(`"${m[v === 0 ? 2 : 1]}" is not a ${complex ? 'complex' : 'real'} number`);
+        vectors[v]!.re[p] = re;
+        if (complex) vectors[v]!.im![p] = im;
+      }
+    }
+    plots.push({ title: head.get('Title') ?? '', plotname: head.get('Plotname')!, complex, vectors });
+  }
+  if (!plots.length) return bad('no plot');
+  return plots;
+}
+
+/** A vector's name as ngspice writes it in a raw file and in .save: i(@r4[i]) is @r4[i], vb_sw#branch is i(vb_sw). */
+const vectorKey = (name: string) => {
+  const n = name.toLowerCase().replace(/\s/g, '');
+  const at = /^i\((@.+)\)$/.exec(n);
+  const br = /^(.+)#branch$/.exec(n);
+  return at ? at[1]! : br ? `i(${br[1]})` : n;
+};
+
+export interface SimMeasure {
+  name: string;
+  of: string;
+  kind: BenchMeasure['kind'];
+  /** null when the measure finds nothing (why says what). */
+  value: number | null;
+  unit: string;
+  /** The window of a tran measure (s), or the swept range of an ac one (Hz). */
+  over?: [number, number];
+  /** ac at: the phase in degrees. */
+  phase?: number;
+  /** Windowed measures with a periodic source: whether the run had settled. */
+  settled?: boolean;
+  note?: string;
+  why?: string;
+}
+
+/** The 1 % of the settling rule. */
+const SETTLE = 0.01;
+const DB3 = 20 * Math.log10(Math.SQRT2);
+
+/** Index of the last x ≤ t (xs ascending), -1 before the first. */
+function below(xs: ArrayLike<number>, t: number): number {
+  let lo = -1;
+  let hi = xs.length;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid]! <= t) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+function interp(xs: ArrayLike<number>, ys: ArrayLike<number>, t: number): number {
+  const k = Math.max(0, Math.min(below(xs, t), xs.length - 2));
+  if (xs.length < 2) return ys[0]!;
+  const f = (t - xs[k]!) / (xs[k + 1]! - xs[k]!);
+  return ys[k]! + f * (ys[k + 1]! - ys[k]!);
+}
+/** The samples in [a, b], with values interpolated at a and b. */
+function windowOf(xs: ArrayLike<number>, ys: ArrayLike<number>, a: number, b: number) {
+  const x = [a];
+  const y = [interp(xs, ys, a)];
+  for (let k = below(xs, a) + 1; k < xs.length && xs[k]! < b; k++) if (xs[k]! > a) x.push(xs[k]!), y.push(ys[k]!);
+  x.push(b);
+  y.push(interp(xs, ys, b));
+  return { x, y };
+}
+/** pp, min, max, avg, rms over [a, b], the integrals by the trapezoid rule as ngspice's .meas does. */
+function stats(xs: ArrayLike<number>, ys: ArrayLike<number>, a: number, b: number) {
+  const { x, y } = windowOf(xs, ys, a, b);
+  let min = Infinity, max = -Infinity, s = 0, s2 = 0;
+  for (let k = 0; k < x.length; k++) {
+    min = Math.min(min, y[k]!);
+    max = Math.max(max, y[k]!);
+    if (k) {
+      const h = x[k]! - x[k - 1]!;
+      s += (h * (y[k]! + y[k - 1]!)) / 2;
+      s2 += (h * (y[k]! ** 2 + y[k - 1]! ** 2)) / 2;
+    }
+  }
+  return { pp: max - min, min, max, avg: s / (b - a), rms: Math.sqrt(s2 / (b - a)) };
+}
+/** The n-th crossing of `level` at x ≥ from, interpolated; the crossings found when there are fewer. */
+function crossing(xs: ArrayLike<number>, ys: ArrayLike<number>, level: number, edge: 'rise' | 'fall' | 'cross', n: number, from: number): number | { found: number } {
+  let found = 0;
+  for (let k = Math.max(0, below(xs, from)); k + 1 < xs.length; k++) {
+    const y0 = ys[k]! - level;
+    const y1 = ys[k + 1]! - level;
+    const rise = y0 < 0 && y1 >= 0;
+    const fall = y0 > 0 && y1 <= 0;
+    if (!(edge === 'rise' ? rise : edge === 'fall' ? fall : rise || fall)) continue;
+    const t = xs[k]! + ((xs[k + 1]! - xs[k]!) * -y0) / (y1 - y0);
+    if (t < from || ++found < n) continue;
+    return t;
+  }
+  return { found };
+}
+
+/**
+ * The bench's measures from a run's vectors (§3 "Measures"), with the settling rule on windowed ones when a
+ * periodic source drives a tran: the window against the period before it, and the one-period mean across the last
+ * 10 % of the run (it catches a filter's slow ring, which the first test does not see).
+ */
+export function simMeasures(built: Pick<BenchDeck, 'probes' | 'measures' | 'analysis' | 'period'>, vectors: SimVector[]): SimMeasure[] {
+  const a = built.analysis;
+  const byKey = new Map(vectors.map((v) => [vectorKey(v.name), v]));
+  const scale = vectors.find((v) => v.unit === (a.kind === 'ac' ? 'frequency' : 'time'))?.re;
+  const T = built.period;
+  return built.measures.map((m): SimMeasure => {
+    const p = built.probes.find((x) => x.probe.toUpperCase() === m.of.toUpperCase() || x.net?.toUpperCase() === m.of.toUpperCase());
+    const base = { name: m.name, of: p?.probe ?? m.of, kind: m.kind };
+    const none = (why: string, unit = p?.unit ?? ''): SimMeasure => ({ ...base, value: null, unit, why });
+    const vec = p && byKey.get(vectorKey(p.vector));
+    if (!p || !vec) return none(`ngspice returned no vector ${p?.vector ?? m.of}`);
+    const u = p.unit;
+    if (a.kind === 'op') return { ...base, value: vec.re[0]!, unit: u };
+    if (!scale || scale.length < 2) return none(`the run has no ${a.kind === 'ac' ? 'frequency' : 'time'} scale to measure on`);
+    const x0 = scale[0]!;
+    const x1 = scale[scale.length - 1]!;
+    const ys = a.kind === 'ac' ? Float64Array.from(vec.re, (re, k) => 20 * Math.log10(Math.hypot(re, vec.im?.[k] ?? 0))) : vec.re;
+    const q1 = (v: number, unit: string) => q(Number(v.toPrecision(3)), unit);
+    if (m.kind === 'at' || m.kind === 'gain') {
+      const at = (a.kind === 'ac' ? m.freq : m.time)!;
+      if (at < x0 || at > x1) return none(`${q1(at, a.kind === 'ac' ? 'Hz' : 's')} is outside the run (${q1(x0, a.kind === 'ac' ? 'Hz' : 's')}–${q1(x1, a.kind === 'ac' ? 'Hz' : 's')})`);
+      if (a.kind !== 'ac') return { ...base, value: interp(scale, ys, at), unit: u };
+      const phase = Float64Array.from(vec.re, (re, k) => (Math.atan2(vec.im?.[k] ?? 0, re) * 180) / Math.PI);
+      return { ...base, value: interp(scale, ys, at), unit: 'dB', ...(m.kind === 'at' ? { phase: interp(scale, phase, at) } : {}) };
+    }
+    if (m.kind === 'when' || m.kind === 'f_3db') {
+      const xu = a.kind === 'ac' ? 'Hz' : 's';
+      let level = m.value!;
+      let from = m.from_time ?? x0;
+      if (m.kind === 'f_3db') {
+        from = m.ref_freq ?? x0;
+        level = interp(scale, ys, from) - DB3;
+      }
+      const t = crossing(scale, ys, level, m.kind === 'f_3db' ? 'fall' : (m.edge ?? 'cross'), m.kind === 'f_3db' ? 1 : (m.n ?? 1), from);
+      if (typeof t === 'number') return { ...base, value: m.from_time !== undefined ? t - m.from_time : t, unit: xu };
+      const yu = a.kind === 'ac' ? 'dB' : u;
+      const range = `${q1(Math.min(...ys), yu)}–${q1(Math.max(...ys), yu)}`;
+      if (m.kind === 'f_3db') return none(`${p.probe} never falls 3 dB below its ${q1(ys[below(scale, from)] ?? ys[0]!, 'dB')} at ${q1(from, 'Hz')} up to ${q1(x1, 'Hz')}`, 'Hz');
+      return none(t.found ? `${p.probe} crosses ${q1(level, yu)} only ${t.found} time${t.found > 1 ? 's' : ''}${m.edge && m.edge !== 'cross' ? ` (${m.edge})` : ''}` : `${p.probe} never reaches ${q1(level, yu)} (${range})`, xu);
+    }
+    // pp, avg, rms, min, max over the window: one period of the fastest periodic source, else the last 10 % of the run.
+    const to = m.to_time ?? x1;
+    const from = m.from_time ?? to - (T ?? 0.1 * (x1 - ((a.kind === 'tran' && a.start) || 0)));
+    if (from < x0 - 1e-12 * x1 || to > x1 * (1 + 1e-12) || !(to > from)) return none(`the window ${q1(from, 's')}–${q1(to, 's')} is not inside the run (${q1(x0, 's')}–${q1(x1, 's')})`);
+    const kind = m.kind as 'pp' | 'avg' | 'rms' | 'min' | 'max';
+    const s = stats(scale, ys, from, to);
+    const out: SimMeasure = { ...base, value: s[kind], unit: u, over: [from, to] };
+    if (!T || a.kind !== 'tran') return out;
+    const len = to - from;
+    const longer = `run longer (stop ≥ ${q1(2 * x1, 's')})`;
+    if (from - len < x0 - 1e-12 * x1) return { ...out, settled: false, note: `not settled: there is no period before the window to compare; ${longer}` };
+    // Test 1: the same measure over the period before the window.
+    const prev = stats(scale, ys, from - len, to - len)[kind];
+    const tol1 = SETTLE * (kind === 'pp' || kind === 'rms' ? Math.abs(s[kind]) : s.pp) + 1e-15;
+    if (Math.abs(prev - s[kind]) > tol1) return { ...out, settled: false, note: `not settled (${q1(prev, u)} over the period before): ${longer}` };
+    // Test 2: the one-period mean, slid across the last 10 % of the run, moves by at most 1 % of the window's pp (or of 1 % of its mean).
+    const span = Math.max(0.1 * (x1 - ((a.kind === 'tran' && a.start) || 0)), 2 * T);
+    const cum = new Float64Array(scale.length);
+    for (let k = 1; k < scale.length; k++) cum[k] = cum[k - 1]! + ((scale[k]! - scale[k - 1]!) * (ys[k]! + ys[k - 1]!)) / 2;
+    let lo = Infinity, hi = -Infinity;
+    for (let k = below(scale, Math.max(x1 - span, x0 + T)); k < scale.length; k++) {
+      if (k < 0 || scale[k]! - T < x0) continue;
+      const mean = (cum[k]! - interp(scale, cum, scale[k]! - T)) / T;
+      lo = Math.min(lo, mean);
+      hi = Math.max(hi, mean);
+    }
+    const tol2 = SETTLE * Math.max(s.pp, SETTLE * Math.abs(s.avg)) + 1e-15;
+    if (hi - lo > tol2) return { ...out, settled: false, note: `not settled (the mean of ${p.probe} over one period still moves by ${q1(hi - lo, u)} across the last ${q1(span, 's')}: a slow ring or drift): ${longer}` };
+    return { ...out, settled: true };
+  });
+}
+
+export interface SimTrace {
+  probe: string;
+  /** V or A; an ac probe gives two traces, dB and °. */
+  unit: string;
+  /** Per bucket: its first x, and the probe's least and greatest value in it. */
+  x: number[];
+  min: number[];
+  max: number[];
+}
+/** What a plot needs of a run: per probe at most `buckets` buckets of min/max over x (log-spaced for ac). */
+export function simTrace(built: Pick<BenchDeck, 'probes' | 'analysis'>, vectors: SimVector[], buckets = 400): SimTrace[] {
+  const ac = built.analysis.kind === 'ac';
+  const scale = vectors.find((v) => v.unit === (ac ? 'frequency' : 'time'))?.re;
+  if (!scale || scale.length < 2) return [];
+  const byKey = new Map(vectors.map((v) => [vectorKey(v.name), v]));
+  const pos = (x: number) => (ac ? Math.log10(x) : x);
+  const x0 = pos(scale[0]!);
+  const width = (pos(scale[scale.length - 1]!) - x0) / buckets || 1;
+  const slot = scale.length <= buckets ? Array.from(scale, (_, k) => k) : Array.from(scale, (x) => Math.min(buckets - 1, Math.floor((pos(x) - x0) / width)));
+  const out: SimTrace[] = [];
+  const add = (probe: string, unit: string, ys: ArrayLike<number>) => {
+    const t: SimTrace = { probe, unit, x: [], min: [], max: [] };
+    let last = -1;
+    for (let k = 0; k < scale.length; k++) {
+      if (slot[k] !== last) t.x.push(scale[k]!), t.min.push(ys[k]!), t.max.push(ys[k]!), (last = slot[k]!);
+      else (t.min[t.min.length - 1] = Math.min(t.min.at(-1)!, ys[k]!)), (t.max[t.max.length - 1] = Math.max(t.max.at(-1)!, ys[k]!));
+    }
+    out.push(t);
+  };
+  for (const p of built.probes) {
+    const v = byKey.get(vectorKey(p.vector));
+    if (!v) continue;
+    if (!ac) add(p.probe, p.unit, v.re);
+    else {
+      add(p.probe, 'dB', Array.from(v.re, (re, k) => 20 * Math.log10(Math.hypot(re, v.im?.[k] ?? 0))));
+      add(p.probe, '°', Array.from(v.re, (re, k) => (Math.atan2(v.im?.[k] ?? 0, re) * 180) / Math.PI));
+    }
+  }
+  return out;
+}
+
+/** ngspice's log mapped to an error in the design's words (the table in §3), with its lines (at most 20); undefined when it reports none. */
+export function engineError(log: string, nodes: BenchDeck['nodes']): (QueryError & { log: string[] }) | undefined {
+  const lines = log.split(/\r?\n/).filter((l) => l.trim());
+  const keep = [...new Set(lines)].filter((l) => /error|warning|singular|fail|too small|can't|abort/i.test(l)).slice(0, 20);
+  const err = (msg: string, code: NonNullable<QueryError['code']>) => ({ ...queryError(msg, code, []), log: keep });
+  const netOf = (node: string) => nodes.find((n) => n.node === node.toLowerCase())?.net;
+  const singular = log.match(/singular matrix:\s*check node (\S+)/i)?.[1];
+  const branch = singular && /^(\S+)#branch$/i.exec(singular)?.[1];
+  if (branch) {
+    const m = /^(vb|v)_(.+)$/i.exec(branch);
+    const net = m && netOf(m[2]!);
+    return err(`Two sources hold the same net${net ? `: ${net} (${m![1]!.toLowerCase() === 'vb' ? "the bench's source" : 'its declared supply'} and another)` : ` (ngspice: ${branch})`}; give the net one driver.`, 'SIM_SOURCES_SHORTED');
+  }
+  if (singular) {
+    const net = netOf(singular);
+    return err(`Net ${net ?? singular} has no DC path to ground in this bench: drive it, load it, or select the part that does.`, 'SIM_NO_DC_PATH');
+  }
+  const deck = lines.find((l) => /can't find model|Error on line|unknown (model|subckt|device)|could not find a valid/i.test(l));
+  if (deck) return err(`ngspice refused the deck: ${deck.trim()}. This is a fault of 4k7's deck or of a part's model, not of the bench.`, 'SIM_DECK');
+  // Failed gmin stepping alone is not an error: ngspice goes on to source stepping and the transient op.
+  const failed = /^error|aborted/im.test(log);
+  const stuck = lines.find((l) => /timestep too small|no convergence/i.test(l)) ?? lines.find((l) => /stepping failed/i.test(l));
+  if (failed && stuck) return err(`ngspice found no solution: ${stuck.trim()}.`, 'SIM_NO_CONVERGENCE');
+  return undefined;
 }

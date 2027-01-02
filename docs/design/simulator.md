@@ -1,8 +1,10 @@
 # Simulator
 
-> Package P3 of the [roadmap](../ROADMAP.md). Status: in progress, 2027-01-01. Step 1a is built: the `Bench` type
-> (`packages/schema/src/sim.ts`), `spiceNetlist`'s `opts.free` and `benchDeck` (`packages/kernel/src/simulate.ts`), with
-> the goldens in `packages/kernel/test/simulate/__snapshots__/` (§6, row 1). Nothing runs a deck yet. It needs P2
+> Package P3 of the [roadmap](../ROADMAP.md). Status: in progress, 2027-01-02. Step 1 is built (§6, row 1). 1a: the
+> `Bench` type (`packages/schema/src/sim.ts`), `spiceNetlist`'s `opts.free` and `benchDeck`
+> (`packages/kernel/src/simulate.ts`), with the goldens in `packages/kernel/test/simulate/__snapshots__/`. 1b: `readRaw`,
+> `simMeasures` (the measures and the settling rule), `simTrace` and `engineError` in the same file, tested on native
+> ngspice output in `packages/kernel/test/simulate/fixtures/`. Nothing runs a deck in the app yet. It needs P2
 > ([simulation-netlist](simulation-netlist.md)), which is built except step 4 (`check:ngspice`, PR #555) and step 5b (a
 > card's model in the netlist, PR #557). It belongs to milestone 4 ("Proved before built"). P4 (benches as checks) and
 > P5 (model work) build on it. D3 (ROADMAP §8) put simulation in the core: an ngspice WebAssembly build, loaded on first
@@ -142,6 +144,13 @@ sources or assumptions, and are named as such.
 - A missing model gives "can't find model 'nomodel'" and "Error on line 3".
 - `.options ngbehavior=ps` in a deck gives no message either way, and ngspice still prints "Note: No compatibility
   mode selected!" before it reads the deck.
+- `.meas` with `-r` in batch mode is refused ("No .measure possible in batch mode (-b) with -r rawfile set!").
+- `-r` with `.options interp` writes the `Variables:`/`Values:` header several times; a `.control` section's `write`
+  gives a clean file, with a blank line after each point.
+- A node with no DC path gives the "singular matrix" warnings and then "Transient op finished successfully": the run
+  answers, with a meaningless voltage on that node. `engineError` treats it as an error.
+- The current of a resistor saved as `@r4[i]` is named `i(@r4[i])` in the raw file.
+- `.meas tran … WHEN … FROM=1u` gives the absolute time of the crossing, not the time after `FROM`.
 
 **What is missing**, in the order it matters:
 1. A bench: stimuli on ports, loads, an analysis, probes and measures, stated as data and written into P2's deck.
@@ -186,7 +195,7 @@ sources or assumptions, and are named as such.
    supply drives it.
 4. **An RC transient.** The same filter with `{ "kind": "pulse", "low": 0, "high": 1, "delay": 1e-6 }` on `AMP_OUT`,
    `tran` to 100 µs, and `{ "name": "tau", "of": "ADC_IN", "kind": "when", "value": 0.63212, "edge": "rise" }` gives
-   `tau = 11.0 µs` measured from t = 0. `"from_time": 1e-6` gives 10.0 µs after the step (verified: 1.10005e-05 s).
+   `tau = 11.0 µs` measured from t = 0. `"from_time": 1e-6` gives 10.0 µs after the step (verified: ngspice's `.meas` gives 1.10050e-05 s).
 5. **A measure as a number.** Each measure comes back as `{ name, value, unit, of, over }`. A measure that finds
    nothing (a `when` that never crosses) is `{ name, value: null, why: "ADC_IN never reaches 5 V (max 1.00 V)" }`,
    and the other measures stand. That is the reason 4k7 measures from the vectors itself (§3, "Measures").
@@ -277,9 +286,20 @@ hundred microseconds ending at 3 ms. This is the reason the default window is on
 The one-period rule does not see the filter's own ring, though. Step 1a's deck of story 1 starts from rest (the
 operating point with `SW` low, so `+5V` at 0 V), and native ngspice-44.2 gives a one-period pp of 2.320 mV at 3 ms
 (the period before: 2.327 mV, within 1 %), 2.545 mV at 5 ms and 2.550 mV at 10 ms. At 3 ms the LC's 7.6 kHz ring
-(Q ≈ 10 with the 5 Ω load, decaying over 2RC ≈ 0.44 ms) is still 16 mV pp over the last 100 µs. Step 1b adds a
-second test (proposed: the window's `avg` against the one a ring period or 10 % of the run earlier), and story 1's `stop`
-becomes 10 ms (about 4.8 s in the WASM engine, §1).
+(Q ≈ 10 with the 5 Ω load, decaying over 2RC ≈ 0.44 ms) is still 16 mV pp over the last 100 µs. So there is a
+second test, built in step 1b: the mean over one period, slid across the last 10 % of the run (at least two
+periods), may move by at most 1 % of the larger of the window's pp and 1 % of the window's mean. Sliding the mean,
+rather than comparing two windows, keeps a ring from hiding by aliasing. On the fixture of story 1 at 3 ms the mean
+moves by 20.5 mV across the last 300 µs (the tolerance is 0.5 mV), so the ripple is `settled: false`; at 10 ms both
+tests pass and the ripple is 2.544 mV (at the fixture's 12 points per period; §4.1). The second test is in pending
+Martin's OK on story 1's `stop` of 10 ms (about 4.8 s in the WASM engine, §1); story 1's bench above still says 3 ms.
+
+The note names the test that failed and suggests twice the run: "not settled (2.32 mV over the period before): run
+longer (stop ≥ 6 ms)", or "not settled (the mean of +5V over one period still moves by 20.5 mV across the last 300 µs:
+a slow ring or drift): run longer (stop ≥ 6 ms)". For `pp` and `rms` the 1 % of the first test is of the value; for
+`avg`, `min` and `max` it is of the window's pp. A window given by `from_time`/`to_time` is compared with the same
+span before it. A `tran` without a periodic source gets no verdict (`settled` absent). In an `ac`, `when`'s `value`
+is in dB, as `at` and `gain` answer.
 
 ### The engine boundary
 
@@ -299,8 +319,12 @@ export interface EngineResult {
 
 `simAnswer(built, result)` turns a built bench and an engine result into the answer (below), also pure.
 `readRaw(text)` reads ngspice's ASCII raw file (`SPICE_ASCIIRAWFILE=1 ngspice -b -r out.raw`; header `Title`,
-`Plotname`, `Flags: real | complex`, `No. Variables`, `No. Points`, `Variables:`, `Values:`, verified) into
-`vectors`. The native engine and the fixtures use it. `engineError(log, nodes)` maps ngspice's messages to codes:
+`Plotname`, `Flags: real | complex`, `No. Variables`, `No. Points`, `Variables:`, `Values:`, verified) into one
+`RawPlot` (`title`, `plotname`, `complex`, `vectors`) per analysis. A file that is cut short, binary, or has a value
+that is not a number is refused with `SIM_ENGINE` and the line. The native engine and the fixtures use it.
+`simMeasures(built, vectors)` and `simTrace(built, vectors)` read a `BenchDeck` (which carries its `analysis` for
+this) and the vectors; `simAnswer` (step 2) puts them together. `engineError(log, nodes)` maps ngspice's messages to
+codes, or gives nothing when the log has no error:
 
 | ngspice says | Code | The answer says |
 |---|---|---|
@@ -441,7 +465,9 @@ Step 4 records this in [distribution](../distribution.md) and in `THIRD-PARTY-NO
    - `readRaw` on fixture raw files made once by native ngspice and committed: the RC step (10 019 points, 0.98 MB;
      trimmed with a `.tran` start to a few hundred points) and an AC sweep.
    - Measures on those vectors against the numbers ngspice's `.meas` printed for the same decks, also committed
-     beside them: f₋₃dB 15.9155 kHz, t63 11.0005 µs, v at 51 µs 0.993262.
+     beside them: f₋₃dB 15.9155 kHz, t63 11.0050 µs, v at 51 µs 0.993259 (within 1e-4 relative), and story 1's ripple
+     at 3 ms and 10 ms (within 0.5 %). Built in step 1b: `packages/kernel/test/simulate/fixtures/` with its `make.sh`
+     and README. Story 1's raws keep `+5V` only, at 12 points per period over the last 0.31 ms, to stay near 100 kB.
    - The settled/unsettled rule on a synthetic decaying sine.
    - `engineError` on the logs quoted in §1.
    - A `simulate` through `runKernelTool` with a fake `SpiceEngine` that returns fixture vectors.
@@ -484,7 +510,7 @@ Each with the docs it changes, its CHANGELOG entry where the user sees something
 
 | Step | What | Files | Tests | Done when |
 |---|---|---|---|---|
-| 1 | Split in two. **1a (built):** `Bench`, `benchDeck`, `opts.free`, the rules and refusals, the goldens. **1b:** `readRaw`, the measures, the settling rule, the trace's buckets, `engineError`, with native-ngspice fixtures. The pure core: `benchDeck` (selection, `outputs` via `spiceNetlist` `opts.free`, sources, loads, analyses, `.save`, the rules of §3), `readRaw` (ngspice ASCII raw), measures and the settling rule, the trace's buckets, `engineError` | `kernel` `simulate.ts`, `spice.ts` (`opts.free`), `index.ts`; `schema` `sim.ts` (`Bench`); this doc | `simulate.test.ts` (§4.1): goldens of the five benches; raw and `.meas` fixtures made by native ngspice and committed; the held-rail warning; refusals (a source on an internal net or ground, too many points, fewer than ten periods, unmodelled) | A bench gives a deck that passes the lint, and fixture output gives the ripple, f₋₃dB and τ as ngspice's `.meas` does, with no browser and no ngspice |
+| 1 | Split in two. **1a (built):** `Bench`, `benchDeck`, `opts.free`, the rules and refusals, the goldens. **1b (built):** `readRaw`, the measures (`simMeasures`), the settling rule with its second test, the trace's buckets (`simTrace`), `engineError` and the codes it gives, with native-ngspice fixtures. The pure core: `benchDeck` (selection, `outputs` via `spiceNetlist` `opts.free`, sources, loads, analyses, `.save`, the rules of §3), `readRaw` (ngspice ASCII raw), measures and the settling rule, the trace's buckets, `engineError` | `kernel` `simulate.ts`, `spice.ts` (`opts.free`), `index.ts`; `schema` `sim.ts` (`Bench`); this doc | `simulate.test.ts` (§4.1): goldens of the five benches; raw and `.meas` fixtures made by native ngspice and committed; the held-rail warning; refusals (a source on an internal net or ground, too many points, fewer than ten periods, unmodelled) | A bench gives a deck that passes the lint, and fixture output gives the ripple, f₋₃dB and τ as ngspice's `.meas` does, with no browser and no ngspice |
 | 2 | The tool: `SimulateInput`, `simulate` in `agentTools`, `SpiceEngine`, `simAnswer`, `KernelPort.simulate`, `runKernelTool`, the answer's text, the `SIM_*` codes, the guide's bullet; the headless eval's native engine | `schema` `tools.ts`, `results.ts`, `guide.ts`; `kernel` `simulate.ts`; `agent` `tools.ts`, `types.ts`, `eval/headless.ts`; ops-api.md, ai-loop.md | a fake engine through `runKernelTool`; the errors mapped; `guide-ops.test.ts`; the headless engine when ngspice is on the PATH, skipped with a note otherwise | The agent and MCP get `simulate`, answered from any engine |
 | 3 | `check:ngspice` runs the benches and compares measures with ngspice's `.meas` | `scripts` `check-ngspice.mjs` (after #555) | the script; skip without ngspice except in CI | The ripple is 2.55 mV ± 1 % in real ngspice, and 4k7's measures agree with `.meas` |
 | 4 | The engine in the app: `spice.worker.ts`, `spiceClient.ts`, the dynamic import, limits, abort by terminate, the port's `simulate`, `kernel.worker.ts` `simulateDeck`; the licence work of §3 | `apps/web` `package.json` (exact version), `spice.worker.ts`, `spiceClient.ts`, `kernel.worker.ts`, `app.svelte.ts`, `third-party-notices.ts`; `scripts` `check-package.mjs`; distribution.md | `spice-engine.test.ts` (eecircuit-engine in Node vs the native fixtures); `check-package` asserts ngspice's licence in the notices; by hand: the first call loads the chunk under the page's CSP | **The agent answers "what is the ripple?" with a number** in the app (P3's done-when) |

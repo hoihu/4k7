@@ -1,0 +1,13 @@
+Title: * 4k7: two-board-stack, parts (d1 r4)
+Date: Sat Jan  2 02:31:22  2027
+Command: ngspice-44.2, Build Sun Jan 12 08:19:15 UTC 2025
+Plotname: Operating Point
+Flags: real
+No. Variables: 2
+No. Points: 1       
+Variables:
+	0	v(led1)	voltage
+	1	i(@r4[i])	current
+Values:
+0		3.203406347746423e+00
+	3.863746086939672e-03
