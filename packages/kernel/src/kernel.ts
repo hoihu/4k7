@@ -101,6 +101,7 @@ import { lineBoard } from './lineops.ts';
 import { padsAtPose } from './placer.ts';
 import { ruleText } from './userrules.ts';
 import { spiceNetlist } from './spice.ts';
+import { benchDeck } from './simulate.ts';
 import { tolerancesAnswer } from './tolerance.ts';
 import { BoardAmbiguousError, boardFor, boardList, boardOf, commitFocus, exportNets, findBoard, focusBoard, multiBoard, ownTrackWidth, settingsOf } from './boards.ts';
 import { cableTable, matePairs, pairsText, type CableEntry } from './mates.ts';
@@ -874,6 +875,11 @@ export class Kernel {
   /** One side of a comparison: its sheets as drawn (the analysis's where it has run) and a Look of each board. */
   private side(d: Design): Side {
     return { design: d, sheets: (this.cache.get(d)?.view ?? viewOf(d)).sheets, boards: new Map(boardList(d).map(({ id }) => [id, this.lookAt(d, id)])) };
+  }
+
+  /** A simulation bench's deck on the working copy (the simulate tool's first half; docs/design/simulator.md §3). */
+  simulateDeck(bench: unknown): ReturnType<typeof benchDeck> {
+    return benchDeck(this.draft, bench as Parameters<typeof benchDeck>[1]);
   }
 
   /* -------------------------------- queries ------------------------------- */

@@ -3,6 +3,7 @@
  * the same executor; it answers with a ToolOutcome that each engine passes on in its own format.
  */
 import { AppFeedbackInput, CalcCall, TOOL_NAMES } from '@4k7/schema';
+import { simText } from '@4k7/kernel';
 import { CalcError, calcBoard, runCalc } from './calc.ts';
 import { compactTx, describeTx } from './format.ts';
 import type { KernelPort } from './types.ts';
@@ -26,7 +27,11 @@ export interface ToolOutcome {
 
 export type ToolExecutor = (name: string, input: unknown) => Promise<ToolOutcome>;
 
-/** The tools that need only the kernel: design_query, design_edit and calc. Null for any other tool. */
+/** Where no engine is wired in (kernel.simulate absent): the app until its engine comes, the headless eval without ngspice. */
+export const SIMULATE_UNAVAILABLE =
+  'simulate is not available here yet: no ngspice engine is wired into this session. design_query get_netlist gives the selection\'s SPICE deck for an ngspice of your own, and calc gives a hand estimate; say in your reply which you used.';
+
+/** The tools that need only the kernel: design_query, design_edit, calc and simulate (through kernel.simulate). Null for any other tool. */
 export async function runKernelTool(kernel: KernelPort, name: string, input: unknown): Promise<ToolOutcome | null> {
   try {
     switch (name) {
@@ -50,6 +55,15 @@ export async function runKernelTool(kernel: KernelPort, name: string, input: unk
         const on = calcBoard(summary, parsed.data.board);
         const out = runCalc(parsed.data, summary.valueSeries, on.stackup, on.currentRise, on.ask);
         return { content: JSON.stringify(out), isError: false, label: `calc · ${parsed.data.fn}`, detail: Object.entries(out).filter(([k]) => k !== 'note').map(([k, v]) => `${k}=${v}`).join(', ') };
+      }
+      case TOOL_NAMES.simulate: {
+        if (!kernel.simulate) return { content: SIMULATE_UNAVAILABLE, isError: true, label: 'simulate', detail: 'no engine here' };
+        const a = await kernel.simulate(input);
+        if ('error' in a) return { content: JSON.stringify(a), isError: true, label: 'simulate', detail: a.error };
+        const text = simText(a, (input as { deck?: unknown })?.deck === true);
+        // the chat's line: the measures' lines (after the heading)
+        const detail = text.split('\n').slice(1, 1 + a.measures.length).join('; ');
+        return { content: text, isError: false, label: `simulate · ${a.analysis.kind}`, detail: detail || 'no measures' };
       }
       default:
         return null;

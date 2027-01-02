@@ -131,8 +131,10 @@ export type RejectionCode =
   | 'SIM_NO_CONVERGENCE'
   /** ngspice refused the deck ("can't find model", "Error on line"): 4k7's bug or a card model's, never the agent's. */
   | 'SIM_DECK'
-  /** The engine's output does not read (a raw file cut short or malformed). */
-  | 'SIM_ENGINE';
+  /** The engine's output does not read (a raw file cut short or malformed), the engine failed, or none is wired in. */
+  | 'SIM_ENGINE'
+  /** The run took longer than its limit (SIM_MS) and was stopped. */
+  | 'SIM_TIMEOUT';
 
 /**
  * A query that cannot answer (design_query): the `error` in words, the `code` of an edit's rejection where

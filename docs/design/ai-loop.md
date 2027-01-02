@@ -161,7 +161,9 @@ claude mcp add --scope user 4k7 -- node <repo>/tools/server/src/main.ts
   in the tab (`App.runTool`): `design_query`, `design_edit`, `calc`, `sourcing`, `kicad_library` (the user's KiCad
   libraries through the server: libraries, search (footprints, or symbols), show with the cross-check, all read-only; add_part, a part for the
   user's library from a KiCad symbol and its footprint checked against each other, [kicad-import](kicad-import.md) §3), `import_part`, `pending_import`,
-  `artwork`, `read_datasheet`, `get_schematic_image`, `export_schematic_pdf`, `app_feedback` (§7). Only how a turn starts and ends differs: Claude Code gets
+  `artwork`, `read_datasheet`, `get_schematic_image`, `export_schematic_pdf`, `app_feedback` (§7), `simulate` (a bench run in ngspice, answered
+  as numbers, [simulator](simulator.md) §3; `runKernelTool` runs it through the port's optional `simulate`, and where no engine is wired in,
+  today everywhere, it answers that simulation is not available here yet). Only how a turn starts and ends differs: Claude Code gets
   `get_context` (design state + canvas selection + pending changeset), `propose` (hands the working copy to the user;
   **refused while errors are open**, or while a spec item is violated without `spec_open`, commits directly in Auto mode) and, from a terminal, `wait_for_review` (blocks until
   the user accepts or rejects); the in-app agent gets the state with each message and asks with `ask_user`. A question with a `default` (one of its options) does not
