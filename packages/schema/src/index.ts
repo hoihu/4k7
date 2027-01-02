@@ -22,3 +22,4 @@ export * from './font.ts';
 export * from './gate.ts';
 export * from './review.ts';
 export * from './diff.ts';
+export * from './sim.ts';

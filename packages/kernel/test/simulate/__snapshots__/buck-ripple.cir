@@ -1,0 +1,15 @@
+* 4k7: buck-12v, parts (C7 C8 L1)
+* node p5v = net +5V (left free, declared 5 V, not held)
+* node 0 = net GND
+* node sw = net SW (port: C3.2, D1.K, U1.PH)
+C7 p5v 0 22u ; +/-20 % default
+C8 p5v 0 22u ; +/-20 % default
+L1 sw p5v 10u
+* bench: SW driven 0-12 V 570 kHz duty 0.41667
+VB_sw sw 0 PULSE(0 12 0 10n 10n 721n 1.75439u)
+* bench: +5V loaded 5 Ohm
+RL_p5v p5v 0 5
+.save v(p5v) i(l1) v(sw)
+.tran 35.1n 3m
+.options rshunt=1e12
+.end

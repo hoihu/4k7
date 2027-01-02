@@ -260,6 +260,9 @@ Monte Carlo then write decks with P1's `band` inputs (`lo`/`hi`) without `.param
 second writer. `.param` and ngspice's `agauss` are not used: P4 decides how it varies parts, and the same writer
 serves either way.
 
+P3 adds `opts.free`, net ids of rails the selection makes (a bench's `outputs`, [simulator](simulator.md) §3): such a
+rail is a port marked `free`, no `V_` line holds it, its node comment says `left free`, and a note says so.
+
 ### The model slot on the card
 
 One new optional field on `PartCard`, optional so `LIBRARY_FORMAT_VERSION` stays 1 and the design format
