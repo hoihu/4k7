@@ -1,0 +1,7 @@
+warning, can't find model 'dm_nope' from line
+    d1 led1_a 0 dm_nope
+Error on line 6 or its substitute:
+  d1 led1_a 0 dm_nope
+could not find a valid modelname
+    Simulation interrupted due to error!
+Note: No ".plot", ".print", or ".fourier" lines; no simulations run

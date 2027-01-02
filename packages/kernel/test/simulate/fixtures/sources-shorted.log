@@ -1,0 +1,18 @@
+Warning: singular matrix:  check node v_p3v3#branch
+Note: Starting dynamic gmin stepping
+Warning: singular matrix:  check node v_p3v3#branch
+Warning: singular matrix:  check node v_p3v3#branch
+Warning: singular matrix:  check node v_p3v3#branch
+Warning: singular matrix:  check node v_p3v3#branch
+Warning: singular matrix:  check node v_p3v3#branch
+Warning: Dynamic gmin stepping failed
+Note: Starting true gmin stepping
+Warning: True gmin stepping failed
+Note: Starting source stepping
+Warning: source stepping failed
+Note: Transient op started
+Error: Transient op failed, timestep too small
+Error: The operating point could not be simulated successfully.
+    Any of the following steps may fail.!
+doAnalyses: OP:  Timestep too small; cause unrecorded.
+run simulation(s) aborted

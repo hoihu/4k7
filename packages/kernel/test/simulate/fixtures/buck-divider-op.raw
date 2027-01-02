@@ -1,0 +1,11 @@
+Title: * 4k7: buck, parts (r1 r2)
+Date: Sat Jan  2 02:31:22  2027
+Command: ngspice-44.2, Build Sun Jan 12 08:19:15 UTC 2025
+Plotname: Operating Point
+Flags: real
+No. Variables: 1
+No. Points: 1       
+Variables:
+	0	v(fb)	voltage
+Values:
+0		8.052631516853489e-01

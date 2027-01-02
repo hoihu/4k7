@@ -122,7 +122,17 @@ export type RejectionCode =
   /** A reviewer's finding with the same entities and message as one it reported already. */
   | 'FINDING_REPEATED'
   /** A simulation bench over parts that have no model (listed in unmodelled): nothing runs (docs/design/simulator.md). */
-  | 'SIM_UNMODELLED';
+  | 'SIM_UNMODELLED'
+  /** ngspice: a node with no DC path to ground ("singular matrix: check node n"). */
+  | 'SIM_NO_DC_PATH'
+  /** ngspice: two ideal sources hold one net ("singular matrix: check node v1#branch"). */
+  | 'SIM_SOURCES_SHORTED'
+  /** ngspice found no solution ("Timestep too small", "gmin stepping failed") and names no node. */
+  | 'SIM_NO_CONVERGENCE'
+  /** ngspice refused the deck ("can't find model", "Error on line"): 4k7's bug or a card model's, never the agent's. */
+  | 'SIM_DECK'
+  /** The engine's output does not read (a raw file cut short or malformed). */
+  | 'SIM_ENGINE';
 
 /**
  * A query that cannot answer (design_query): the `error` in words, the `code` of an edit's rejection where
